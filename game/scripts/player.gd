@@ -15,6 +15,37 @@ const DASH_TIME := 0.18
 const DASH_CHARGES := 3
 const DASH_REGEN := 1.0
 const EYE_HEIGHT := 1.62
+const STAND_HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.0
+const EYE_CROUCH := 0.75
+const CROUCH_SPEED := 0.55  # fraction of WALK while crouched on the ground
+
+# Super dash (Space + Shift): costs 2 of 3 charges, stronger and lifts you up.
+const SUPER_COST := 2.0
+const SUPER_SPEED := 36.0
+const SUPER_TIME := 0.24
+const SUPER_LIFT := 8.0
+const SUPER_GRAVITY := 0.35  # fraction of GRAVITY applied while super dashing
+const INPUT_WINDOW := 0.1  # seconds in which Space and Shift count as one chord
+
+# Wall bounce (Space next to a wall in the air): once per airtime.
+const WALL_REACH := 0.85
+const WALL_UP := 8.4
+const WALL_PUSH := 9.0
+
+# Fast fall (Ctrl in the air) and slide (Ctrl on the ground).
+const SLAM_START := 14.0
+const SLAM_SPEED := 40.0
+const SLAM_ACCEL := 90.0
+const SLIDE_START := 15.0  # speed boost when a slide begins (limited by cooldown)
+const SLIDE_MAX := 24.0
+const SLIDE_END := 6.0
+const SLIDE_FRICTION := 9.0
+const SLIDE_STEER := 2.5
+const SLIDE_COOLDOWN := 1.2
+const SLIDE_JUMP_V := 7.6
+const AIR_CARRY_MAX := 24.0  # horizontal speed cap after slide jump / wall bounce
+const AIR_CARRY_DECEL := 0.3  # air braking multiplier while overspeed is carried
 
 var head: Node3D
 var camera: Camera3D
@@ -37,19 +68,36 @@ var _was_on_floor := true
 var _fov_base := 80.0
 var _look_delta := Vector2.ZERO
 var _snow: GPUParticles3D
+var _cs: CollisionShape3D
+var _cap: CapsuleShape3D
+var _clock := 0.0  # physics time, used for input buffering
+var _eye_y := EYE_HEIGHT
+var _crouched := false
+var _sliding := false
+var _slide_dir := Vector3.ZERO
+var _slide_speed := 0.0
+var _slide_cd := 0.0
+var _slam := false
+var _slide_queued := false  # Ctrl pressed during a dash, applied when it ends
+var _wall_ready := true
+var _air_carry := false
+var _dash_super := false
+var _dash_press_at := -100.0
+var _jump_press_at := -100.0
+var _dash_paid_from := 0.0  # charges owned when the current dash was bought
 
 
 func _ready() -> void:
 	collision_layer = Game.LAYER_PLAYER
 	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	floor_snap_length = 0.4
-	var cs := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.4
-	cap.height = 1.8
-	cs.shape = cap
-	cs.position.y = 0.9
-	add_child(cs)
+	_cs = CollisionShape3D.new()
+	_cap = CapsuleShape3D.new()
+	_cap.radius = 0.4
+	_cap.height = STAND_HEIGHT
+	_cs.shape = _cap
+	_cs.position.y = STAND_HEIGHT * 0.5
+	add_child(_cs)
 
 	head = Node3D.new()
 	head.name = "Head"
@@ -143,57 +191,46 @@ func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
 	var now := Time.get_ticks_msec() / 1000.0
+	_clock += delta
+	_slide_cd = maxf(_slide_cd - delta, 0.0)
 	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
 
 	var input := Vector2.ZERO
+	var dash_pressed := false
+	var jump_pressed := false
+	var slide_pressed := false
+	var slide_held := false
 	if controls_enabled:
 		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		dash_pressed = Input.is_action_just_pressed("dash")
+		jump_pressed = Input.is_action_just_pressed("jump")
+		slide_pressed = Input.is_action_just_pressed("slide")
+		slide_held = Input.is_action_pressed("slide")
+	else:
+		_sliding = false
+		_slam = false
+		_slide_queued = false
+	if jump_pressed:
+		_jump_press_at = _clock
 	var basis_y := Basis(Vector3.UP, _yaw)
 	var wish := (basis_y * Vector3(input.x, 0, input.y))
 	if wish.length() > 1.0:
 		wish = wish.normalized()
 
-	if controls_enabled and Input.is_action_just_pressed("dash") and dash_charges >= 1.0:
-		dash_charges -= 1.0
-		_dash_t = DASH_TIME
-		_dash_dir = wish.normalized() if wish.length() > 0.1 else -(basis_y.z)
-		invulnerable_until = now + DASH_TIME + 0.12
-		Audio.play("dash", -4.0)
-		camera.fov = _fov_base + 12.0
-
+	jump_pressed = _dash_input(dash_pressed, jump_pressed, wish, basis_y, now)
 	if _dash_t > 0.0:
-		_dash_t -= delta
-		velocity = _dash_dir * DASH_SPEED
-		velocity.y = 0.0
-		if _dash_t <= 0.0:
-			velocity = _dash_dir * WALK * 1.1
+		if slide_pressed:
+			_slide_queued = true  # Ctrl during a dash is remembered, not lost
+		_dash_step(delta, wish, basis_y, slide_held)
 	else:
-		var on_floor := is_on_floor()
-		var hv := Vector3(velocity.x, 0, velocity.z)
-		var target := wish * WALK
-		var accel := ACCEL_GROUND if on_floor else ACCEL_AIR
-		if on_floor and wish.length() < 0.05:
-			hv = hv.move_toward(Vector3.ZERO, FRICTION * WALK * delta)
-		else:
-			hv = hv.move_toward(target, accel * delta)
-		velocity.x = hv.x
-		velocity.z = hv.z
-		if not on_floor:
-			velocity.y -= GRAVITY * delta
-		elif controls_enabled and Input.is_action_just_pressed("jump"):
-			velocity.y = JUMP_V
-			Audio.play("jump", -8.0)
+		_locomotion(delta, wish, basis_y, jump_pressed, slide_pressed, slide_held)
 
+	_update_crouch(_sliding or (slide_held and _was_on_floor))
 	move_and_slide()
-
-	# landing / footsteps
+	_after_move(wish, basis_y, slide_held)
 	var on_floor_now := is_on_floor()
-	if on_floor_now and not _was_on_floor:
-		_land_dip = 0.12
-		Audio.play("land", -8.0)
-	_was_on_floor = on_floor_now
 	var hspeed := Vector2(velocity.x, velocity.z).length()
-	if on_floor_now and hspeed > 1.0:
+	if on_floor_now and not _sliding and hspeed > 1.0:
 		_step_acc += hspeed * delta
 		_bob_t += hspeed * delta * 1.3
 		if _step_acc > 2.3:
@@ -202,16 +239,276 @@ func _physics_process(delta: float) -> void:
 	_update_camera(delta, hspeed, input)
 
 
+## Shift fires at once for 1 charge. Space within INPUT_WINDOW before Shift (checked here) or
+## after it (upgrade branch) makes it a super dash that costs 2 charges in total.
+## Returns jump_pressed, cleared when the Space press was spent on a super dash.
+func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y: Basis, now: float) -> bool:
+	if dash_pressed and dash_charges >= 1.0:
+		var owned := dash_charges
+		var is_super := owned >= SUPER_COST and _clock - _jump_press_at <= INPUT_WINDOW
+		dash_charges -= SUPER_COST if is_super else 1.0
+		_dash_paid_from = owned
+		_begin_dash(wish, basis_y, now, is_super)
+		if is_super:
+			_make_super(now)
+			_jump_press_at = -100.0
+			return false
+	elif jump_pressed and _dash_t > 0.0 and not _dash_super and _dash_paid_from >= SUPER_COST \
+			and _clock - _dash_press_at <= INPUT_WINDOW:
+		dash_charges = maxf(dash_charges - (SUPER_COST - 1.0), 0.0)
+		_make_super(now)
+		_jump_press_at = -100.0
+		return false
+	return jump_pressed
+
+
+func _dash_step(delta: float, wish: Vector3, basis_y: Basis, slide_held: bool) -> void:
+	_dash_t -= delta
+	var spd := SUPER_SPEED if _dash_super else DASH_SPEED
+	velocity.x = _dash_dir.x * spd
+	velocity.z = _dash_dir.z * spd
+	if _dash_super:
+		velocity.y -= GRAVITY * SUPER_GRAVITY * delta
+	else:
+		velocity.y = 0.0
+	if _dash_t > 0.0:
+		return
+	var out := WALK * (1.4 if _dash_super else 1.1)
+	velocity.x = _dash_dir.x * out
+	velocity.z = _dash_dir.z * out
+	if not _dash_super:
+		velocity.y = 0.0
+	_dash_super = false
+	# Ctrl handed over after the dash: held on the ground -> slide, pressed in the air -> fast fall
+	if is_on_floor():
+		if slide_held and not _sliding:
+			_start_slide(wish, basis_y)
+	elif _slide_queued and controls_enabled:
+		_begin_slam()
+	_slide_queued = false
+
+
+func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void:
+	_sliding = false
+	_slam = false
+	_slide_queued = false
+	_air_carry = false
+	_dash_super = false
+	_dash_press_at = _clock
+	_dash_t = DASH_TIME
+	_dash_dir = wish.normalized() if wish.length() > 0.1 else -(basis_y.z)
+	invulnerable_until = maxf(invulnerable_until, now + DASH_TIME + 0.12)
+	if not quiet:  # a super dash plays its own sound
+		Audio.play("dash", -4.0)
+		camera.fov = _fov_base + 12.0
+
+
+## Turns the running dash into a super dash (strong, with a lift). The caller pays the charges.
+func _make_super(now: float) -> void:
+	_dash_super = true
+	_dash_t = SUPER_TIME
+	invulnerable_until = maxf(invulnerable_until, now + SUPER_TIME + 0.15)
+	velocity.y = SUPER_LIFT
+	camera.fov = _fov_base + 22.0
+	add_trauma(0.3)
+	Audio.play("dash", 0.0, 0.03)
+
+
+## Walking, air control, jumps, wall bounce, fast fall and slide (everything except dashing).
+func _locomotion(delta: float, wish: Vector3, basis_y: Basis, jump_pressed: bool, slide_pressed: bool, slide_held: bool) -> void:
+	var on_floor := is_on_floor()
+	if on_floor and velocity.y < 0.0:
+		velocity.y = 0.0
+	if slide_pressed:
+		if not on_floor:
+			if not _slam:
+				_begin_slam()
+		elif not _sliding:
+			_start_slide(wish, basis_y)
+	if _sliding and (not on_floor or not slide_held or _slide_speed < SLIDE_END):
+		_sliding = false
+		_air_carry = not on_floor
+	if _sliding:
+		_slide_step(delta, wish, jump_pressed)
+		return
+
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	var top := WALK * (CROUCH_SPEED if _crouched and on_floor else 1.0)
+	var target := wish * top
+	var accel := ACCEL_GROUND if on_floor else ACCEL_AIR
+	if not on_floor and _air_carry and hv.length() > WALK:
+		accel *= AIR_CARRY_DECEL
+	if on_floor and wish.length() < 0.05:
+		hv = hv.move_toward(Vector3.ZERO, FRICTION * WALK * delta)
+	else:
+		hv = hv.move_toward(target, accel * delta)
+	if _air_carry:
+		hv = hv.limit_length(AIR_CARRY_MAX)
+	velocity.x = hv.x
+	velocity.z = hv.z
+	if not on_floor:
+		if _slam:
+			velocity.y = maxf(velocity.y - SLAM_ACCEL * delta, -SLAM_SPEED)
+		else:
+			velocity.y -= GRAVITY * delta
+		if jump_pressed and _wall_ready:
+			var wall := _find_wall()
+			if wall != Vector3.ZERO:
+				_wall_bounce(wall)
+	elif jump_pressed:
+		velocity.y = JUMP_V
+		Audio.play("jump", -8.0)
+
+
+func _slide_step(delta: float, wish: Vector3, jump_pressed: bool) -> void:
+	if jump_pressed:
+		velocity.x = _slide_dir.x * _slide_speed * 0.95
+		velocity.z = _slide_dir.z * _slide_speed * 0.95
+		velocity.y = SLIDE_JUMP_V
+		_sliding = false
+		_air_carry = true
+		Audio.play("jump", -6.0)
+		return
+	if wish.length() > 0.1:
+		var steer := _slide_dir.lerp(wish.normalized(), clampf(delta * SLIDE_STEER, 0.0, 1.0))
+		if steer.length() > 0.05:
+			_slide_dir = steer.normalized()
+	_slide_speed = move_toward(_slide_speed, 0.0, SLIDE_FRICTION * delta)
+	velocity.x = _slide_dir.x * _slide_speed
+	velocity.z = _slide_dir.z * _slide_speed
+
+
+func _begin_slam() -> void:
+	_slam = true
+	velocity.y = minf(velocity.y, -SLAM_START)
+	Audio.play("dash", -10.0)
+
+
+## Floor bookkeeping and slide/landing reactions after move_and_slide().
+func _after_move(wish: Vector3, basis_y: Basis, slide_held: bool) -> void:
+	var on_floor_now := is_on_floor()
+	if on_floor_now:
+		# only a real touch of the floor (also during dashes) restores the wall bounce
+		_wall_ready = true
+		_air_carry = false
+	if _sliding:
+		# a wall hit bleeds the slide speed and turns the slide along the real motion
+		var hv := Vector2(velocity.x, velocity.z)
+		var hl := hv.length()
+		if (hl < _slide_speed or is_on_wall()) and hl > 0.1:
+			_slide_dir = Vector3(hv.x, 0, hv.y) / hl
+		_slide_speed = minf(_slide_speed, hl)
+	if on_floor_now and not _was_on_floor:
+		if _slam:
+			_slam = false
+			_land_dip = 0.3
+			add_trauma(0.35)
+			Audio.play("land", -2.0)
+		else:
+			_land_dip = 0.12
+			Audio.play("land", -8.0)
+		# Ctrl still held on any landing continues into a slide (not in the middle of a dash)
+		if slide_held and not _sliding and _dash_t <= 0.0:
+			_start_slide(wish, basis_y)
+	_was_on_floor = on_floor_now
+
+
+func _start_slide(wish: Vector3, basis_y: Basis) -> void:
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	var speed := hv.length()
+	var dir := -(basis_y.z)
+	if speed > 2.0:
+		dir = hv / speed
+	elif wish.length() > 0.1:
+		dir = wish.normalized()
+	if _slide_cd <= 0.0:
+		speed = maxf(speed, SLIDE_START)
+		_slide_cd = SLIDE_COOLDOWN
+	speed = minf(speed, SLIDE_MAX)
+	if speed < SLIDE_END:
+		return  # too slow: just crouch
+	_sliding = true
+	_slide_dir = dir
+	_slide_speed = speed
+	velocity.x = dir.x * speed  # apply the slide speed right away, not on the next tick
+	velocity.z = dir.z * speed
+	Audio.play("dash", -8.0, 0.1)
+
+
+## Nearest near-vertical surface around the chest, as a horizontal normal pointing away from it.
+func _find_wall() -> Vector3:
+	if is_on_wall():
+		var wn := get_wall_normal()
+		if absf(wn.y) <= 0.3:  # same steepness test as the rays below
+			wn.y = 0.0
+			if wn.length() > 0.1:
+				return wn.normalized()
+	var space := get_world_3d().direct_space_state
+	var origin := global_position + Vector3(0, 0.9, 0)
+	var best := Vector3.ZERO
+	var best_d := INF
+	for i in 8:
+		var a := TAU * float(i) / 8.0
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + Vector3(cos(a), 0, sin(a)) * WALL_REACH, collision_mask)
+		q.exclude = [get_rid()]
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		var n: Vector3 = hit["normal"]
+		if absf(n.y) > 0.3:
+			continue
+		var d := origin.distance_to(hit["position"])
+		if d < best_d:
+			best_d = d
+			best = Vector3(n.x, 0, n.z).normalized()
+	return best
+
+
+func _wall_bounce(n: Vector3) -> void:
+	_wall_ready = false
+	_slam = false
+	_air_carry = true
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	var into := hv.dot(n)
+	if into < 0.0:
+		hv -= n * into
+	hv = (hv + n * WALL_PUSH).limit_length(AIR_CARRY_MAX)
+	velocity = Vector3(hv.x, WALL_UP, hv.z)
+	_land_dip = -0.05
+	camera.fov = _fov_base + 6.0
+	add_trauma(0.15)
+	Audio.play("jump", -4.0, 0.1)
+
+
+func _update_crouch(want: bool) -> void:
+	if want and not _crouched:
+		_set_crouched(true)
+	elif not want and _crouched and _can_stand():
+		_set_crouched(false)
+
+
+func _set_crouched(c: bool) -> void:
+	_crouched = c
+	_cap.height = CROUCH_HEIGHT if c else STAND_HEIGHT
+	_cs.position.y = _cap.height * 0.5
+
+
+func _can_stand() -> bool:
+	return not test_move(global_transform, Vector3.UP * (STAND_HEIGHT - CROUCH_HEIGHT))
+
+
 func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
 	rotation.y = _yaw
 	_recoil = lerpf(_recoil, 0.0, delta * 10.0)
 	head.rotation.x = clampf(_pitch + _recoil, -1.55, 1.55)
 	_land_dip = lerpf(_land_dip, 0.0, delta * 8.0)
 	var bob := sin(_bob_t * 2.0) * 0.045 * clampf(hspeed / WALK, 0.0, 1.0)
-	head.position.y = EYE_HEIGHT + bob - _land_dip
-	var tilt := -input.x * 0.035
+	_eye_y = lerpf(_eye_y, EYE_CROUCH if _crouched else EYE_HEIGHT, minf(delta * 14.0, 1.0))
+	head.position.y = _eye_y + bob * (0.0 if _sliding else 1.0) - _land_dip
+	var tilt := -input.x * (0.07 if _sliding else 0.035)
 	camera.rotation.z = lerpf(camera.rotation.z, tilt, delta * 8.0)
-	camera.fov = lerpf(camera.fov, _fov_base, delta * 6.0)
+	var fov_goal := _fov_base + (12.0 if _slam else 7.0 if _sliding else 0.0)
+	camera.fov = lerpf(camera.fov, fov_goal, delta * 6.0)
 	_trauma = maxf(_trauma - delta * 1.6, 0.0)
 	var s := _trauma * _trauma
 	camera.h_offset = randf_range(-1, 1) * 0.08 * s
@@ -229,6 +526,11 @@ func blast_jump(dir: Vector3, power: float) -> void:
 	if is_dead:
 		return
 	_dash_t = 0.0
+	_dash_super = false
+	_slam = false
+	_sliding = false
+	_slide_queued = false
+	_air_carry = false
 	var up := maxf(dir.y, 0.0) * power
 	velocity.y = maxf(velocity.y, 0.0) * 0.5 + maxf(up, power * 0.75)
 	velocity.x += dir.x * power * 0.9
@@ -261,6 +563,8 @@ func kill(cause: String, attacker: Node3D = null) -> void:
 		return
 	is_dead = true
 	controls_enabled = false
+	_sliding = false
+	_slam = false
 	weapons.visible = false
 	velocity = Vector3.ZERO
 	_snow.reparent(get_parent())
