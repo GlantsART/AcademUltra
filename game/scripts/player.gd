@@ -14,7 +14,7 @@ const DASH_SPEED := 27.0
 const DASH_TIME := 0.18
 const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
-const DASH_REGEN := 1.0
+const DASH_REGEN := 1.25  # seconds per charge (regen is delta / DASH_REGEN)
 const EYE_HEIGHT := 1.62
 const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.0
@@ -285,6 +285,8 @@ func _physics_process(delta: float) -> void:
 	_clock += delta
 	_slide_cd = maxf(_slide_cd - delta, 0.0)
 	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
+	if absf(dash_charges - roundi(dash_charges)) < 1e-9:
+		dash_charges = roundi(dash_charges)  # float drift: 75 ticks at 60 Hz must give exactly 1.0
 
 	var input := Vector2.ZERO
 	var dash_pressed := false
