@@ -44,6 +44,7 @@ const SLIDE_CAP := SUPER_SPEED  # upper limit of a slide's starting speed (a sup
 const SLIDE_END := 6.0
 const SLIDE_FRICTION := 9.0
 const SLIDE_EXCESS_DECEL := 1.5  # extra 1/s of braking per m/s above SLIDE_MAX (smooth, not a cut)
+const SLIDE_SUPER_DECEL := 1.5  # multiplier of the whole slide friction for a slide that follows a super dash
 const SLIDE_RESTART_SPEED := 2.0  # below this (and no WASD) Ctrl on the ground is only a crouch
 const SLIDE_STEER := 2.5
 const SLIDE_COOLDOWN := 1.2
@@ -69,6 +70,7 @@ var controls_enabled := false:
 			_slam = false
 			_slide_queued = false
 			_post_dash = false
+			_super_slide = false
 			_stop_move_fx()
 var is_dead := false
 var dash_charges := float(DASH_CHARGES)
@@ -98,6 +100,7 @@ var _slide_speed := 0.0
 var _slide_cd := 0.0
 var _slam := false
 var _slide_queued := false  # Ctrl pressed during a dash, applied when it ends
+var _super_slide := false  # the current/next slide comes from a super dash: brakes harder. Reset in _after_move
 var _post_dash := false  # set when a dash ends (ground or air); while airborne, overspeed above DASH_EXIT_SPEED is braked fast. Cleared by slam, air carry, a slide, speed at the limit, a new dash or blast jump
 var _slam_fx: Array[CPUParticles3D] = []
 var _slide_fx: Array[CPUParticles3D] = []
@@ -366,6 +369,7 @@ func _dash_step(delta: float, slide_held: bool) -> void:
 	if _dash_t > 0.0:
 		return
 	# The dash speed is not cut: ground friction / the air braking in _locomotion take it down.
+	_super_slide = _dash_super
 	_dash_super = false
 	_post_dash = true
 	# Ctrl handed over after the dash: in the air -> fast fall at once; on the ground the held
@@ -468,6 +472,8 @@ func _slide_step(delta: float, wish: Vector3, jump_pressed: bool) -> void:
 		if steer.length() > 0.05:
 			_slide_dir = steer.normalized()
 	var friction := SLIDE_FRICTION + maxf(_slide_speed - SLIDE_MAX, 0.0) * SLIDE_EXCESS_DECEL
+	if _super_slide:
+		friction *= SLIDE_SUPER_DECEL
 	_slide_speed = move_toward(_slide_speed, 0.0, friction * delta)
 	velocity.x = _slide_dir.x * _slide_speed
 	velocity.z = _slide_dir.z * _slide_speed
@@ -511,6 +517,9 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 	if on_floor_now and (landed or dash_ended) and slide_held and not _sliding and _dash_t <= 0.0 \
 			and not (dash_ended and hl <= SLIDE_RESTART_SPEED):
 		_start_slide(wish)
+	# the super-dash mark lives until its slide ends; in the air it waits only for a slam / the braking state
+	if not _sliding and (on_floor_now or _air_carry or not (_post_dash or _slam)):
+		_super_slide = false
 	_was_on_floor = on_floor_now
 
 
