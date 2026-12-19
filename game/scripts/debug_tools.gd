@@ -7,11 +7,13 @@ extends Node
 var args := {}
 var frame := 0
 var _car_start := Vector3.ZERO
+var _fire_hold := 0
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = -100   # simulated input must land before the weapons read it
+	process_physics_priority = -100   # (process_priority does not affect _physics_process)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
@@ -81,9 +83,7 @@ func _process(_delta: float) -> void:
 			p.global_position = Vector3(obj.x, 0.3, obj.z) + Vector3(-6, 0, 0)
 			print("AMBIENT teleported towards objective")
 	if args.has("shoot") and frame > 30 and frame % 20 == 0:
-		Input.action_press("fire")
-	elif args.has("shoot"):
-		Input.action_release("fire")
+		_fire_pulse()
 	if args.has("kill") and frame == 60:
 		p.kill("granny", null)
 	if args.has("win") and frame == 30:
@@ -95,6 +95,25 @@ func _process(_delta: float) -> void:
 			img.save_png(String(args["shot"]))
 			print("SHOT saved ", args["shot"], " fps=", Engine.get_frames_per_second(), " grannies=", d.alive_count(), " kills=", Game.kills)
 		get_tree().quit()
+
+
+## Simulated click: "fire" is held for exactly one physics step, which is when Weapons reads it.
+func _fire_pulse() -> void:
+	Input.action_press("fire")
+	_fire_hold = 2
+
+
+func _physics_process(_delta: float) -> void:
+	# runs before Player/Weapons in the tree: release lands before the next read
+	if _fire_hold > 0:
+		_fire_hold -= 1
+		if _fire_hold == 0:
+			Input.action_release("fire")
+	# the tick after the shot still carries the impulse (Player has not moved yet)
+	var p: Player = Game.player
+	if p and args.has("_fire_y0") and not args.has("_jump") and p.weapons._cooldown > 0.0:
+		print("FLOW shotgun at feet: vel=%s y0=%.2f" % [p.velocity, float(args["_fire_y0"])])
+		args["_jump"] = args["_fire_y0"]
 
 
 ## Store finale: front-square arena -> quiet store -> crowd outside -> shotgun jump.
@@ -129,11 +148,9 @@ func _flow_test(d: Director, p: Player) -> void:
 		p.set_look(p.rotation.y, -1.45)
 		p.weapons.switch_to(0)
 	if args.has("_btn") and frame == int(args["_btn"]) + 200:
-		var y0 := p.global_position.y
+		args["_fire_y0"] = p.global_position.y
 		p.weapons._cooldown = 0.0
-		p.weapons._fire()
-		print("FLOW shotgun at feet: vel=%s y0=%.2f" % [p.velocity, y0])
-		args["_jump"] = y0
+		_fire_pulse()   # the shot happens in the next physics step; reported in _physics_process
 	if args.has("_jump") and frame == int(args["_btn"]) + 225:
 		print("FLOW after jump: height gain=%.2f" % (p.global_position.y - float(args["_jump"])))
 

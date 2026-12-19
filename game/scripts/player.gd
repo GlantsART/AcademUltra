@@ -46,11 +46,25 @@ const SLIDE_COOLDOWN := 1.2
 const SLIDE_JUMP_V := 7.6
 const AIR_CARRY_MAX := 24.0  # horizontal speed cap after slide jump / wall bounce
 const AIR_CARRY_DECEL := 0.3  # air braking multiplier while overspeed is carried
+const SLIDE_LOOP_DB := -9.0
+const SLIDE_FADE := 0.12  # seconds to fade the slide loop in/out
+const SLAM_DIP := 0.34
+const SLIDE_FX_AHEAD := 1.2  # slide spray distance in front of the player at zero speed
+const SLIDE_FX_LEAD := 0.04  # extra metres ahead per m/s of slide speed
+const MoveFx := preload("res://scripts/movement_effects.gd")
 
 var head: Node3D
 var camera: Camera3D
 var weapons: Weapons
-var controls_enabled := false
+var controls_enabled := false:
+	set(value):
+		controls_enabled = value
+		if not value:
+			# also covers the car (controls off, then PROCESS_MODE_DISABLED): no physics tick follows
+			_sliding = false
+			_slam = false
+			_slide_queued = false
+			_stop_move_fx()
 var is_dead := false
 var dash_charges := float(DASH_CHARGES)
 var invulnerable_until := 0.0
@@ -79,6 +93,11 @@ var _slide_speed := 0.0
 var _slide_cd := 0.0
 var _slam := false
 var _slide_queued := false  # Ctrl pressed during a dash, applied when it ends
+var _slam_fx: Array[CPUParticles3D] = []
+var _slide_fx: Array[CPUParticles3D] = []
+var _slide_fx_on := false
+var _slide_loop: AudioStreamPlayer
+var _slide_fade := 0.0
 var _wall_ready := true
 var _air_carry := false
 var _dash_super := false
@@ -116,6 +135,75 @@ func _ready() -> void:
 	weapons.player = self
 	camera.add_child(weapons)
 	_make_snowfall()
+	_make_move_fx()
+
+
+## Reusable emitters and the slide loop, created once. Nothing is spawned per frame.
+func _make_move_fx() -> void:
+	# hard-fall burst: a patch of ground ahead of the feet, crumbs and dust roll outward and low
+	var slam_chunks := MoveFx.slam_chunks()
+	slam_chunks.position = Vector3(0, 0.1, -1.3)
+	var slam_powder := MoveFx.slam_powder()
+	slam_powder.position = Vector3(0, 0.18, -1.3)  # dust sprites sit higher so their base doesn't cut the ground
+	for p in [slam_chunks, slam_powder]:
+		add_child(p)
+		_slam_fx.append(p)
+	# slide spray: crumb jets and low powder along the lower left / right of the view
+	for side in [-1.0, 1.0]:
+		var chunks := MoveFx.slide_chunks(side)
+		chunks.position = Vector3(side * 0.85, 0.05, -SLIDE_FX_AHEAD)
+		var powder := MoveFx.slide_powder(side)
+		powder.position = Vector3(side * 0.85, 0.23, -SLIDE_FX_AHEAD)  # raised: no ground-cut line at the sprite base
+		for p in [chunks, powder]:
+			add_child(p)
+			_slide_fx.append(p)
+	Audio.get_stream("slam_snow")  # warm the cache so the first impact doesn't hitch
+	_slide_loop = AudioStreamPlayer.new()
+	_slide_loop.name = "SlideLoop"
+	_slide_loop.stream = Audio.get_stream("slide_snow_loop", true)
+	_slide_loop.volume_db = -40.0
+	add_child(_slide_loop)
+
+
+## Slide loop volume/pitch and spray emission follow _sliding, with a short fade.
+func _update_slide_fx(delta: float) -> void:
+	var on := _sliding and controls_enabled and not is_dead
+	if on != _slide_fx_on:
+		_slide_fx_on = on
+		var ahead := SLIDE_FX_AHEAD + SLIDE_FX_LEAD * _slide_speed  # pushed forward once per slide start
+		for p in _slide_fx:
+			if on:
+				p.position.z = -ahead
+			p.emitting = on
+	_slide_fade = move_toward(_slide_fade, 1.0 if on else 0.0, delta / SLIDE_FADE)
+	if _slide_fade <= 0.0:
+		if _slide_loop.playing:
+			_slide_loop.stop()
+		return
+	if not _slide_loop.playing and _slide_loop.stream != null:
+		_slide_loop.play()
+	_slide_loop.volume_db = lerpf(-40.0, SLIDE_LOOP_DB, _slide_fade)
+	_slide_loop.pitch_scale = lerpf(0.8, 1.3, clampf(_slide_speed / SLIDE_MAX, 0.0, 1.0))
+
+
+## Immediate shut-off (death, controls off, car); the normal path fades out in _update_slide_fx.
+func _stop_move_fx() -> void:
+	_slide_fade = 0.0
+	_slide_fx_on = false
+	if _slide_loop and _slide_loop.playing:
+		_slide_loop.stop()
+	for p in _slide_fx:
+		p.emitting = false
+
+
+func _slam_impact() -> void:
+	for p in _slam_fx:
+		p.restart()
+		p.emitting = true
+	_land_dip = SLAM_DIP
+	add_trauma(0.4)
+	camera.fov = _fov_base + 5.0
+	Audio.play("slam_snow", -4.0, 0.035)
 
 
 func _make_snowfall() -> void:
@@ -206,10 +294,6 @@ func _physics_process(delta: float) -> void:
 		jump_pressed = Input.is_action_just_pressed("jump")
 		slide_pressed = Input.is_action_just_pressed("slide")
 		slide_held = Input.is_action_pressed("slide")
-	else:
-		_sliding = false
-		_slam = false
-		_slide_queued = false
 	if jump_pressed:
 		_jump_press_at = _clock
 	var basis_y := Basis(Vector3.UP, _yaw)
@@ -228,6 +312,7 @@ func _physics_process(delta: float) -> void:
 	_update_crouch(_sliding or (slide_held and _was_on_floor))
 	move_and_slide()
 	_after_move(wish, basis_y, slide_held)
+	_update_slide_fx(delta)
 	var on_floor_now := is_on_floor()
 	var hspeed := Vector2(velocity.x, velocity.z).length()
 	if on_floor_now and not _sliding and hspeed > 1.0:
@@ -399,16 +484,26 @@ func _after_move(wish: Vector3, basis_y: Basis, slide_held: bool) -> void:
 			_slide_dir = Vector3(hv.x, 0, hv.y) / hl
 		_slide_speed = minf(_slide_speed, hl)
 	if on_floor_now and not _was_on_floor:
+		var can_slide := slide_held and not _sliding and _dash_t <= 0.0
 		if _slam:
 			_slam = false
-			_land_dip = 0.3
-			add_trauma(0.35)
-			Audio.play("land", -2.0)
+			_slam_impact()
+			if wish.length() < 0.1:
+				# hard fall without WASD: stand still, no slide, no cooldown spent
+				velocity.x = 0.0
+				velocity.z = 0.0
+				can_slide = false
+			elif Vector2(velocity.x, velocity.z).dot(Vector2(wish.x, wish.z)) < 0.0:
+				velocity.x = 0.0  # old momentum against the new input: slide where WASD points
+				velocity.z = 0.0
 		else:
 			_land_dip = 0.12
 			Audio.play("land", -8.0)
-		# Ctrl still held on any landing continues into a slide (not in the middle of a dash)
-		if slide_held and not _sliding and _dash_t <= 0.0:
+			# a plain landing slides on only with momentum or input, never from a standstill
+			if Vector2(velocity.x, velocity.z).length() <= 2.0 and wish.length() < 0.1:
+				can_slide = false
+		# Ctrl still held on landing continues into a slide (not in the middle of a dash)
+		if can_slide:
 			_start_slide(wish, basis_y)
 	_was_on_floor = on_floor_now
 
@@ -432,7 +527,6 @@ func _start_slide(wish: Vector3, basis_y: Basis) -> void:
 	_slide_speed = speed
 	velocity.x = dir.x * speed  # apply the slide speed right away, not on the next tick
 	velocity.z = dir.z * speed
-	Audio.play("dash", -8.0, 0.1)
 
 
 ## Nearest near-vertical surface around the chest, as a horizontal normal pointing away from it.
@@ -562,9 +656,7 @@ func kill(cause: String, attacker: Node3D = null) -> void:
 	if is_dead:
 		return
 	is_dead = true
-	controls_enabled = false
-	_sliding = false
-	_slam = false
+	controls_enabled = false  # the setter also stops slide/slam and their effects
 	weapons.visible = false
 	velocity = Vector3.ZERO
 	_snow.reparent(get_parent())

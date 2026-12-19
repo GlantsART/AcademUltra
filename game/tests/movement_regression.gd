@@ -1,5 +1,5 @@
 extends Node3D
-## Headless-регрессия движения Player (отскок от стены, slide, суперрывок, dash).
+## Headless-регрессия движения Player (отскок от стены, slide, суперрывок, dash, жёсткое падение).
 ##
 ## Запуск (из корня репозитория):
 ##   godot --headless --path game res://tests/movement_regression.tscn
@@ -7,14 +7,17 @@ extends Node3D
 ##
 ## Реальный Player крутится в реальных шагах физики на площадке (пол + стена).
 ## Ввод имитируется настоящими InputEventKey (Space / Shift / Ctrl / W / D) через
-## Input.parse_input_event. Проверяется только наблюдаемое состояние: velocity,
-## is_on_floor/is_on_wall, dash_charges. Значения новых констант не используются —
-## везде сравнения «заметно больше/меньше» с контрольным прогоном.
+## Input.parse_input_event. Проверяется наблюдаемое состояние: velocity, is_on_floor/is_on_wall,
+## dash_charges, а также звук (slam_snow, петля слайда), камера (провал головы при ударе) и частицы
+## (эмиттеры слайда и SlamChunks/SlamPowder). Значения новых констант почти не используются —
+## в основном сравнения «заметно больше/меньше» с контрольным прогоном.
 
+const TestExit := preload("res://tests/test_exit.gd")
 const WALL_FACE_X := 1.6      # плоскость стены, нормаль смотрит в -X
 const PLAYER_RADIUS := 0.4
 const TIMEOUT_S := 120.0      # общий лимит по реальному времени
 const GAP := 3                # «небольшой интервал» между Space и Shift, в кадрах физики (~50 мс)
+const SLIDE_FX := ["SlideLoop", "SlideChunksL", "SlideChunksR", "SlidePowder", "SlidePowderR"]  # дети игрока: петля + эмиттеры
 
 var player: Player
 var _held := {}
@@ -188,7 +191,7 @@ func _finish(code: int) -> void:
 		print("RESULT: FAIL  (", _failed.size(), " of ", _checks, " checks failed)")
 		for f in _failed:
 			print("  - ", f)
-	get_tree().quit(code)
+	TestExit.quit(get_tree(), code, player)
 
 
 # ------------------------------------------------------------------ test run
@@ -200,6 +203,7 @@ func _run() -> void:
 	await _test_wall_bounce()
 	await _test_slide()
 	await _test_slide_combos()
+	await _test_hard_landing()
 	await _test_dash()
 	_finish(1 if not _failed.is_empty() else 0)
 
@@ -364,9 +368,12 @@ func _ground_trial(slide: bool) -> Dictionary:
 	await _step(12)
 	var sp_a := _hspeed()
 	var on_floor_a := player.is_on_floor()
+	var fx_a := _slide_fx()
 	await _step(10)
 	var sp_b := _hspeed()
 	release(KEY_CTRL)
+	await _step(ceili(Player.SLIDE_FADE * Engine.physics_ticks_per_second) + 3)  # затухание петли прошло
+	var fx_off := _slide_fx()
 	var stopped := await _wait_until(_cond_stopped, 120)
 	await _step(5)
 	press(KEY_W)
@@ -375,12 +382,52 @@ func _ground_trial(slide: bool) -> Dictionary:
 	release(KEY_W)
 	return {
 		"run": run_speed, "sp_a": sp_a, "sp_b": sp_b, "on_floor_a": on_floor_a,
-		"stopped": stopped, "run_after": run_after,
+		"stopped": stopped, "run_after": run_after, "fx_a": fx_a, "fx_off": fx_off,
 	}
+
+
+## Сколько из SLIDE_FX сейчас активно (петля играет / эмиттер излучает); -1, если какого-то узла нет вообще.
+func _slide_fx() -> int:
+	var n := 0
+	for nm in SLIDE_FX:
+		var node = player.get_node_or_null(nm)
+		if node == null:
+			return -1
+		var on: bool = node.playing if node is AudioStreamPlayer else node.emitting
+		n += 1 if on else 0
+	return n
+
+
+## Slide на ходу, затем controls_enabled=false: эффекты гаснут сразу и через 2 тика. Возвращает [до, сразу, позже].
+func _slide_fx_cut_trial() -> Array:
+	await _place(Vector3(60.0, 0.02, 100.0))
+	press(KEY_W)
+	await _step(25)
+	press(KEY_CTRL)
+	await _step(6)
+	var before := _slide_fx()
+	player.controls_enabled = false
+	var now := _slide_fx()
+	await _step(2)
+	var later := _slide_fx()
+	player.controls_enabled = true
+	_release_all()
+	await _wait_until(_cond_stopped, 120)
+	return [before, now, later]
 
 
 func _test_slide() -> void:
 	_section("slide (Ctrl)")
+	# звуки: slam_snow одиночный, петля скольжения зациклена на всю длину (в сэмплах, не в байтах данных)
+	var slam := Audio.get_stream("slam_snow") as AudioStreamWAV
+	_check(slam != null and slam.loop_mode == AudioStreamWAV.LOOP_DISABLED, "slam_snow is loaded and not looped")
+	var sl := player.get_node_or_null("SlideLoop") as AudioStreamPlayer
+	var lw: AudioStreamWAV = sl.stream as AudioStreamWAV if sl else null
+	var want: float = lw.get_length() * lw.mix_rate if lw else 0.0
+	_check(lw != null and lw.loop_mode == AudioStreamWAV.LOOP_FORWARD and want > 0.0
+			and absf(lw.loop_end - want) <= maxf(16.0, want * 0.02),
+		"SlideLoop loops over its whole length (loop_end ~ length * mix_rate)", "loop_end %d, expected ~%.0f" % [lw.loop_end if lw else -1, want])
+
 	var fc := await _fall_trial(false)
 	var fs := await _fall_trial(true)
 	_check(bool(fs["airborne"]) and bool(fc["airborne"]), "fall test stays in the air", "arena height ok")
@@ -404,6 +451,13 @@ func _test_slide() -> void:
 	_check(float(gs["sp_b"]) > 1.0, "slide keeps going while Ctrl is held",
 		"speed 0.4 s after releasing W: %.2f (no slide: %.2f)" % [gs["sp_b"], gc["sp_b"]])
 	_check(bool(gs["stopped"]), "release Ctrl -> slide ends (player stops)")
+	var all_fx := SLIDE_FX.size()  # петля + все эмиттеры; в detail — число активных (-1: узел не найден)
+	_check(gs["fx_a"] == all_fx, "sliding -> SlideLoop playing and all slide emitters on", "active %d of %d" % [gs["fx_a"], all_fx])
+	_check(gc["fx_a"] == 0, "no slide -> slide effects stay off", "active %d" % gc["fx_a"])
+	_check(gs["fx_off"] == 0, "release Ctrl + fade-out -> slide loop and emitters are off", "active %d" % gs["fx_off"])
+	var cut := await _slide_fx_cut_trial()
+	_check(cut == [all_fx, 0, 0], "controls_enabled=false mid-slide -> effects off at once and stay off",
+		"active before / at once / +2 ticks: %s" % [cut])
 	var base := float(gc["run"])
 	_check(float(gs["run_after"]) > base * 0.8 and float(gs["run_after"]) < base * 1.2, "after slide normal walking speed returns",
 		"walk %.2f, after slide %.2f" % [base, gs["run_after"]])
@@ -490,6 +544,117 @@ func _test_slide_combos() -> void:
 		"Shift + Ctrl held on the ground -> slide after the dash ends",
 		"speed 0.6 s after dash start: with Ctrl %.2f vs without %.2f" % [ds["sp_end"], dc["sp_end"]])
 	_check(bool(ds["stopped"]), "release Ctrl -> post-dash slide ends")
+
+
+# ------------------------------------------------------------------ hard landing without WASD
+
+## Жёсткое падение со 60 м (Ctrl нажат строго в воздухе, через ctrl_delay тиков) на чистой точке арены.
+## mode: "w" — W зажат (контроль: слайд сохраняется), "still" — без WASD, "w_released" — W отпущен за ~3 тика до касания.
+## После касания 17 тиков следим за XZ-скоростью и смещением от точки касания. ok = падение дошло до пола и осталось на нём.
+func _hard_land_trial(mode: String, ctrl_delay: int) -> Dictionary:
+	await _place(Vector3(-80.0, 0.02, 80.0))
+	await _step(ceili(Player.SLIDE_COOLDOWN * Engine.physics_ticks_per_second) + 12)  # кулдаун слайда истёк
+	Audio.stop_all()  # чужой звук удара не засчитается (микшер идёт не в такт physics)
+	await _place_air(Vector3(-80.0, 60.0, 80.0))
+	if mode != "still":
+		press(KEY_W)
+	await _step(ctrl_delay)
+	press(KEY_CTRL)
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	var snd_pre := _slam_sound_playing()
+	var ok := not player.is_on_floor()
+	var head_y := player.head.position.y  # камера на предыдущем тике
+	var rel := 0  # тиков от отпускания W (в воздухе) до касания; 0 — не отпускали
+	var air_speed := 0.0
+	for i in 400:
+		if mode == "w_released" and rel == 0 and player.velocity.y < -1.0 \
+				and player.global_position.y + player.velocity.y * dt * 3.0 <= 0.0 and not player.is_on_floor():
+			release(KEY_W)
+			rel = 1
+		await _step(1)
+		rel += 1 if rel > 0 else 0
+		if player.is_on_floor():
+			break
+		air_speed = _hspeed()
+		head_y = player.head.position.y
+	var snd := _slam_sound_playing()  # один скан, на первом тике касания
+	var fx := _slam_fx()
+	var dip := head_y - player.head.position.y
+	var touch := player.global_position
+	var sp0 := _hspeed()
+	var max_sp := sp0
+	var disp := 0.0
+	for i in 17:
+		await _step(1)
+		max_sp = maxf(max_sp, _hspeed())
+		disp = maxf(disp, Vector2(player.global_position.x - touch.x, player.global_position.z - touch.z).length())
+	ok = ok and player.is_on_floor()
+	_release_all()
+	await _step(3)
+	return {"ok": ok, "rel": rel, "air": air_speed, "sp0": sp0, "max_sp": max_sp, "disp": disp,
+		"snd": snd, "snd_pre": snd_pre, "dip": dip, "fx": fx}
+
+
+## Играет ли сейчас именно slam_snow среди AudioStreamPlayer-детей автолоада Audio.
+func _slam_sound_playing() -> bool:
+	var snd := Audio.get_stream("slam_snow")
+	for ch in Audio.get_children():
+		var ap := ch as AudioStreamPlayer
+		if ap != null and ap.playing and ap.stream == snd:
+			return true
+	return false
+
+
+## Сколько из SlamChunks / SlamPowder (one_shot) излучает сейчас; -1, если какого-то узла нет.
+func _slam_fx() -> int:
+	var n := 0
+	for nm in ["SlamChunks", "SlamPowder"]:
+		var e := player.get_node_or_null(nm) as CPUParticles3D
+		if e == null:
+			return -1
+		n += 1 if e.emitting and e.one_shot else 0
+	return n
+
+
+func _fmt_land(r: Dictionary) -> String:
+	return "air speed %.2f, speed at touch %.2f, max speed %.2f, max XZ shift %.2f m" % [r.air, r.sp0, r.max_sp, r.disp]
+
+
+func _stays_put(r: Dictionary) -> bool:
+	return r.ok and r.max_sp < 0.1 and r.disp < 0.1
+
+
+func _test_hard_landing() -> void:
+	_section("hard landing with Ctrl, no WASD")
+	# контроль: с W слайд сохраняется (заодно доказывает, что проверка движение видит)
+	var ctl := await _hard_land_trial("w", 0)
+	_check(ctl.ok and ctl.sp0 > 2.0 and ctl.disp > 2.0, "control: W + Ctrl hard landing still slides", _fmt_land(ctl))
+
+	var a := await _hard_land_trial("still", 0)
+	_check(a.ok, "no WASD: hard fall reaches the floor with Ctrl pressed in the air")
+	_check(_stays_put(a), "no WASD + Ctrl held after touch -> stays in place (no slide)", _fmt_land(a))
+	_check(a.snd and not a.snd_pre, "hard landing plays slam_snow (not playing before the fall)", "at touch %s, before %s" % [a.snd, a.snd_pre])
+	_check(a.dip > 0.1, "hard landing dips the camera on the first touch tick", "head y drop %.3f m" % a.dip)
+	_check(a.fx == 2, "hard landing: SlamChunks and SlamPowder (one_shot) both emit on the first touch tick", "emitting %d of 2 (-1: node missing)" % a.fx)
+	var b := await _hard_land_trial("still", 10)  # повтор: Ctrl снят, снова нажат только в падении
+	_check(b.ok, "repeat: Ctrl pressed again only in the air, reaches the floor")
+	_check(_stays_put(b), "repeat after release/re-press of Ctrl in the air -> stays in place", _fmt_land(b))
+
+	var c := await _hard_land_trial("w_released", 0)  # W отпущен прямо перед касанием, скорость осталась
+	_check(c.rel >= 2 and c.air > 3.0, "setup: W released in the air just before touch, residual speed remains", _fmt_land(c))
+	_check(_stays_put(c), "no WASD at touch with residual speed + Ctrl -> no slide, stays at the touch point", _fmt_land(c))
+
+	# сразу после той посадки (кулдаун слайда не тратился и ещё не мог истечь): W+Ctrl с места -> полный слайд
+	press(KEY_W)
+	press(KEY_CTRL)
+	await _step(4)
+	var fresh := _hspeed()
+	var fresh_fx := _slide_fx()
+	_release_all()
+	await _step(3)
+	_check(c.ok and fresh > Player.SLIDE_START * 0.9 and fresh_fx == SLIDE_FX.size(),
+		"W+Ctrl from standstill right after the no-WASD hard landing -> full slide (cooldown not spent)",
+		"speed %.2f (start boost %.1f, walk %.1f), slide effects on %d of %d" % [fresh, Player.SLIDE_START, Player.WALK, fresh_fx, SLIDE_FX.size()])
 
 
 # ------------------------------------------------------------------ dash / super dash

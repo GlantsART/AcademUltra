@@ -2,35 +2,192 @@ class_name Effects
 extends RefCounted
 ## Blood, decals, impacts. Effects.root must be set by main.gd.
 
+const MoveFx := preload("res://scripts/movement_effects.gd")
 const MAX_DECALS := 260
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
 static var _splat_textures: Array[Texture2D] = []
-static var _blood_drop_mat: StandardMaterial3D
-static var _snow_drop_mat: StandardMaterial3D
-static var _spark_mat: StandardMaterial3D
-static var _drop_mesh: BoxMesh
-static var _proc_cache := {}
+static var _blood_mesh: BoxMesh
+# Small fixed pools for impacts and blood (reuse impact nodes and meshes across shots).
+const POOL_PUFF := 12
+const POOL_SPARK := 12
+const POOL_BLOOD := 16
+const POOL_BLOOD_BIG := 8
+const POOL_TRACER := 6
+const TRACER_FADE := 0.07
+static var _puff_pool: Array[CPUParticles3D] = []
+static var _spark_pool: Array[CPUParticles3D] = []
+static var _blood_pool: Array[CPUParticles3D] = []
+static var _blood_big_pool: Array[CPUParticles3D] = []
+static var _puff_i := 0
+static var _spark_i := 0
+static var _blood_i := 0
+static var _blood_big_i := 0
+static var _tracers: _TracerPool
+
+
+## Container (child of root, freed with it) for every pooled node, and the tracer pool itself:
+## one shared unit-length box, one material per slot, fade driven by _process
+## (no Tween / timer per shot, so a reused slot can never be hidden by a stale tween).
+class _TracerPool extends Node3D:
+	var meshes: Array[MeshInstance3D] = []
+	var mats: Array[StandardMaterial3D] = []
+	var ages: Array[float] = []
+	var next := 0
+	var active := 0
+
+	func _ready() -> void:
+		set_process(false)
+
+	func fire(from: Vector3, to: Vector3, length: float) -> void:
+		var i := next
+		next = (next + 1) % meshes.size()
+		var mi := meshes[i]
+		if not is_instance_valid(mi):
+			return
+		var d := (to - from) / length
+		var up := Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT
+		var b := Basis.looking_at(d, up).scaled_local(Vector3(1.0, 1.0, length))
+		mi.global_transform = Transform3D(b, (from + to) * 0.5)
+		mats[i].albedo_color.a = 1.0
+		if ages[i] < 0.0:
+			active += 1
+		ages[i] = 0.0
+		mi.visible = true
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		for i in meshes.size():
+			if ages[i] < 0.0:
+				continue
+			# alpha first, then age: a fresh tracer is drawn at full alpha for at least one frame
+			var a := 1.0 - ages[i] / Effects.TRACER_FADE
+			if a <= 0.0:
+				ages[i] = -1.0
+				active -= 1
+				if is_instance_valid(meshes[i]):
+					meshes[i].visible = false
+			else:
+				mats[i].albedo_color.a = a
+				ages[i] += delta
+		if active <= 0:
+			set_process(false)
 
 
 static func reset(new_root: Node3D) -> void:
+	_free_pools()
 	root = new_root
 	_decals.clear()
 	if _splat_textures.is_empty():
 		for i in 5:
 			_splat_textures.append(_make_splat(i))
-	_blood_drop_mat = StandardMaterial3D.new()
-	_blood_drop_mat.albedo_color = Color(0.6, 0.02, 0.02)
-	_blood_drop_mat.roughness = 0.3
-	_blood_drop_mat.emission_enabled = true
-	_blood_drop_mat.emission = Color(0.25, 0.0, 0.0)
-	_snow_drop_mat = Models.mat(Color(1, 1, 1), 1.0)
-	_spark_mat = StandardMaterial3D.new()
-	_spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_spark_mat.albedo_color = Color(1.0, 0.8, 0.4)
-	_drop_mesh = BoxMesh.new()
-	_drop_mesh.size = Vector3(0.06, 0.06, 0.06)
+	var blood_mat := StandardMaterial3D.new()
+	blood_mat.albedo_color = Color(0.6, 0.02, 0.02)
+	blood_mat.roughness = 0.3
+	blood_mat.emission_enabled = true
+	blood_mat.emission = Color(0.25, 0.0, 0.0)
+	_blood_mesh = _drop_box(blood_mat)
+	_build_pools()
+
+
+static func _drop_box(mat: Material) -> BoxMesh:
+	var m := BoxMesh.new()
+	m.size = Vector3(0.06, 0.06, 0.06)
+	m.material = mat
+	return m
+
+
+static func _free_pools() -> void:
+	if is_instance_valid(_tracers):
+		_tracers.queue_free()  # takes every pooled child with it
+	_puff_pool = []
+	_spark_pool = []
+	_blood_pool = []
+	_blood_big_pool = []
+	_puff_i = 0
+	_spark_i = 0
+	_blood_i = 0
+	_blood_big_i = 0
+	_tracers = null
+
+
+static func _build_pools() -> void:
+	if not is_instance_valid(root):
+		return
+	_tracers = _TracerPool.new()
+	_tracers.name = "FxPool"
+	root.add_child(_tracers)
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_mat.albedo_color = Color(1.0, 0.8, 0.4)
+	var spark_mesh := _drop_box(spark_mat)
+	# snow puffs share the small faceted crumb (with near-camera dither fade) used by the movement fx
+	var crumb := MoveFx.crumb_mesh()
+	for i in POOL_PUFF:
+		_puff_pool.append(_make_pooled(14, 4.0, 40.0, 0.7, 1.2, 8.0, crumb))
+	for i in POOL_SPARK:
+		_spark_pool.append(_make_pooled(10, 7.0, 35.0, 0.35, 0.5, 6.0, spark_mesh))
+	for i in POOL_BLOOD:
+		_blood_pool.append(_make_pooled(24, 6.0, 55.0, 1.3, 1.0, 14.0, _blood_mesh))
+	for i in POOL_BLOOD_BIG:
+		_blood_big_pool.append(_make_pooled(80, 9.0, 55.0, 1.3, 1.4, 14.0, _blood_mesh))
+	# tracers: shared unit-length box (length comes from scale), own material per slot
+	var tm := BoxMesh.new()
+	tm.size = Vector3(0.025, 0.025, 1.0)
+	for i in POOL_TRACER:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.85, 0.5)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var mi := MeshInstance3D.new()
+		mi.mesh = tm
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		_tracers.add_child(mi)
+		_tracers.meshes.append(mi)
+		_tracers.mats.append(m)
+		_tracers.ages.append(-1.0)
+
+
+## Idle one-shot CPU emitter, same parameters as the former per-hit GPU burst.
+static func _make_pooled(amount: int, speed: float, spread: float, life: float, scale_v: float, gravity: float, mesh: Mesh) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.one_shot = true
+	p.amount = amount
+	p.lifetime = life
+	p.explosiveness = 0.95
+	p.local_coords = false
+	p.direction = Vector3(0, 0, -1)
+	p.spread = spread
+	p.initial_velocity_min = speed * 0.4
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -gravity, 0)
+	p.scale_amount_min = 0.5 * scale_v
+	p.scale_amount_max = 1.6 * scale_v
+	p.damping_min = 1.0
+	p.damping_max = 3.0
+	p.mesh = mesh
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tracers.add_child(p)
+	return p
+
+
+static func _fire_pooled(p: CPUParticles3D, pos: Vector3, dir: Vector3, amount := 0) -> void:
+	if not is_instance_valid(p) or not p.is_inside_tree():
+		return
+	if amount > 0 and p.amount != amount:
+		p.amount = amount
+	var b := Basis.IDENTITY
+	if dir.length() > 0.01:
+		var d := dir.normalized()
+		var up := Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT
+		b = Basis.looking_at(d, up)
+	p.global_transform = Transform3D(b, pos)
+	p.restart()
+	p.emitting = true
 
 
 ## Procedural splat texture: a blob with droplets around it.
@@ -60,49 +217,14 @@ static func _make_splat(seed_i: int) -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
-static func _particles(pos: Vector3, dir: Vector3, amount: int, speed: float, spread: float, life: float, mat: Material, scale_v := 1.0, gravity := 14.0) -> GPUParticles3D:
-	if root == null:
-		return null
-	var p := GPUParticles3D.new()
-	p.one_shot = true
-	p.amount = amount
-	p.lifetime = life
-	p.explosiveness = 0.95
-	var key := "%d_%.1f_%.1f_%.2f_%.1f" % [amount, speed, spread, scale_v, gravity]
-	var pm: ParticleProcessMaterial
-	if _proc_cache.has(key):
-		pm = _proc_cache[key]
-	else:
-		pm = ParticleProcessMaterial.new()
-		pm.direction = Vector3(0, 0, -1)
-		pm.spread = spread
-		pm.initial_velocity_min = speed * 0.4
-		pm.initial_velocity_max = speed
-		pm.gravity = Vector3(0, -gravity, 0)
-		pm.scale_min = 0.5 * scale_v
-		pm.scale_max = 1.6 * scale_v
-		pm.damping_min = 1.0
-		pm.damping_max = 3.0
-		_proc_cache[key] = pm
-	p.process_material = pm
-	var mesh := _drop_mesh.duplicate() as BoxMesh
-	mesh.material = mat
-	p.draw_pass_1 = mesh
-	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(p)
-	p.global_position = pos
-	if dir.length() > 0.01:
-		var d := dir.normalized()
-		var up := Vector3.UP if absf(d.y) < 0.95 else Vector3.RIGHT
-		p.global_basis = Basis.looking_at(d, up)
-	p.emitting = true
-	var t := root.get_tree().create_timer(life + 0.5)
-	t.timeout.connect(p.queue_free)
-	return p
-
-
 static func blood_burst(pos: Vector3, dir: Vector3, amount := 40, big := false) -> void:
-	_particles(pos, dir, amount, 9.0 if big else 6.0, 55.0, 1.3, _blood_drop_mat, 1.4 if big else 1.0)
+	if is_instance_valid(root):
+		if big and not _blood_big_pool.is_empty():
+			_fire_pooled(_blood_big_pool[_blood_big_i], pos, dir, amount)
+			_blood_big_i = (_blood_big_i + 1) % _blood_big_pool.size()
+		elif not big and not _blood_pool.is_empty():
+			_fire_pooled(_blood_pool[_blood_i], pos, dir, amount)
+			_blood_i = (_blood_i + 1) % _blood_pool.size()
 	# stains on the snow around the hit
 	var n := 3 if big else 1
 	for i in n:
@@ -114,22 +236,18 @@ static func blood_burst(pos: Vector3, dir: Vector3, amount := 40, big := false) 
 static func blood_spurt(attach: Node3D, local_pos: Vector3, local_dir: Vector3, duration := 2.5) -> void:
 	if root == null or attach == null:
 		return
-	var p := GPUParticles3D.new()
+	var p := CPUParticles3D.new()
 	p.amount = 60
 	p.lifetime = 0.9
-	var pm := ParticleProcessMaterial.new()
-	pm.direction = local_dir.normalized()
-	pm.spread = 14.0
-	pm.initial_velocity_min = 2.5
-	pm.initial_velocity_max = 5.0
-	pm.gravity = Vector3(0, -12, 0)
-	pm.scale_min = 0.5
-	pm.scale_max = 1.3
-	p.process_material = pm
+	p.direction = local_dir.normalized()
+	p.spread = 14.0
+	p.initial_velocity_min = 2.5
+	p.initial_velocity_max = 5.0
+	p.gravity = Vector3(0, -12, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.3
 	p.local_coords = false
-	var mesh := _drop_mesh.duplicate() as BoxMesh
-	mesh.material = _blood_drop_mat
-	p.draw_pass_1 = mesh
+	p.mesh = _blood_mesh
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	attach.add_child(p)
 	p.position = local_pos
@@ -173,35 +291,28 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 
 
 static func snow_puff(pos: Vector3, normal: Vector3) -> void:
-	_particles(pos, normal, 14, 4.0, 40.0, 0.7, _snow_drop_mat, 1.2, 8.0)
+	if _puff_pool.is_empty() or not is_instance_valid(root):
+		return
+	var p := _puff_pool[_puff_i]
+	_puff_i = (_puff_i + 1) % _puff_pool.size()
+	_fire_pooled(p, pos, normal)
 
 
 static func sparks(pos: Vector3, normal: Vector3) -> void:
-	_particles(pos, normal, 10, 7.0, 35.0, 0.35, _spark_mat, 0.5, 6.0)
+	if _spark_pool.is_empty() or not is_instance_valid(root):
+		return
+	var p := _spark_pool[_spark_i]
+	_spark_i = (_spark_i + 1) % _spark_pool.size()
+	_fire_pooled(p, pos, normal)
 
 
 static func tracer(from: Vector3, to: Vector3) -> void:
-	if root == null:
+	if not is_instance_valid(root) or not is_instance_valid(_tracers):
 		return
 	var len := from.distance_to(to)
-	if len < 1.0:
+	if len < 1.0 or not _tracers.is_inside_tree():
 		return
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.025, 0.025, len)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(1.0, 0.85, 0.5)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm.material = m
-	mi.mesh = bm
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(mi)
-	mi.global_position = (from + to) * 0.5
-	mi.look_at(to, Vector3.UP if absf((to - from).normalized().y) < 0.95 else Vector3.RIGHT)
-	var tw := mi.create_tween()
-	tw.tween_property(m, "albedo_color:a", 0.0, 0.07)
-	tw.tween_callback(mi.queue_free)
+	_tracers.fire(from, to, len)
 
 
 ## Converts a body part into a flying physics piece.

@@ -39,15 +39,18 @@ func get_stream(sound: String, loop := false) -> AudioStream:
 	if ResourceLoader.exists(path):
 		s = load(path)
 		if s is AudioStreamWAV:
-			var wav: AudioStreamWAV = (s as AudioStreamWAV).duplicate()
-			if loop:
-				var bytes_per := (2 if wav.format == AudioStreamWAV.FORMAT_16_BITS else 1) * (2 if wav.stereo else 1)
-				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-				wav.loop_begin = 0
-				wav.loop_end = int(wav.data.size() / bytes_per)
-			else:
-				wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
-			s = wav
+			var src := s as AudioStreamWAV
+			# One-shot already imported without a loop: use the shared resource as is (no duplicate, no mutation).
+			if loop or src.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+				var wav: AudioStreamWAV = src.duplicate()
+				if loop:
+					# loop_end is in sample frames; data may be compressed, so derive it from length * rate.
+					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+					wav.loop_begin = 0
+					wav.loop_end = roundi(src.get_length() * src.mix_rate)
+				else:
+					wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+				s = wav
 	_cache[key] = s
 	return s
 
