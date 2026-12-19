@@ -14,6 +14,9 @@ const LAYER_ENEMY := 4
 const LAYER_HITBOX := 8
 const LAYER_DEBRIS := 16
 const LAYER_VEHICLE := 32
+## Extra bit on the static colliders that grannies' navigation is baked from (the real map leaves tree
+## trunks out: tens of thousands of tiny holes made the navigation map take ~50 s to build).
+const LAYER_NAV := 512
 
 signal state_changed(new_state: int)
 signal kills_changed(kills: int)

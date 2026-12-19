@@ -3,6 +3,7 @@ extends Node
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
+##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 ## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
 
@@ -20,8 +21,25 @@ func _ready() -> void:
 	print("DEBUG args: ", args)
 
 
+var _ft_last := 0
+var _ft_max := 0
+var _ft_t0 := 0
+
+
 func _process(_delta: float) -> void:
 	frame += 1
+	if args.has("frametrace"):
+		var now := Time.get_ticks_msec()
+		if _ft_t0 == 0:
+			_ft_t0 = now
+		if _ft_last > 0:
+			_ft_max = maxi(_ft_max, now - _ft_last)
+		if frame <= 30:
+			print("FTF frame=%d dt_ms=%d t=%d" % [frame, now - _ft_last if _ft_last > 0 else -1, now])
+		_ft_last = now
+		if frame % 30 == 0:
+			print("FT t=%.1fs frame=%d max_frame_ms=%d fps=%d state=%d" % [(now - _ft_t0) / 1000.0, frame, _ft_max, Engine.get_frames_per_second(), Game.state])
+			_ft_max = 0
 	var d: Director = Game.director
 	var p: Player = Game.player
 	if d == null or p == null:
@@ -92,6 +110,10 @@ func _process(_delta: float) -> void:
 		Input.action_release("fire")
 	if args.has("kill") and frame == 60:
 		p.kill("granny", null)
+	if args.has("restarttest") and frame == 200 and not Engine.has_meta("restarted"):
+		Engine.set_meta("restarted", true)   # once: the reloaded scene makes a new debug node
+		print("RESTART now")
+		Game.restart()
 	if args.has("win") and frame == 30:
 		d._finish(true)
 	var frames := int(args.get("frames", "0"))
@@ -177,7 +199,24 @@ func _escape_test(d: Director, p: Player) -> void:
 	var fwd := c.forward()
 	fwd.y = 0
 	var ang := fwd.normalized().signed_angle_to(to.normalized(), Vector3.UP)
-	Input.action_press("move_forward", 0.8 if absf(ang) < 0.5 else 0.45)
+	# slow down before sharp turns: look at the road 35 m ahead
+	var ahead_at := d._highway_progress(c.global_position).x + 35.0
+	var ahead := hw[hw.size() - 1]
+	var acc2 := 0.0
+	for i in hw.size() - 1:
+		var seg2 := hw[i].distance_to(hw[i + 1])
+		if acc2 + seg2 >= ahead_at:
+			ahead = hw[i].lerp(hw[i + 1], (ahead_at - acc2) / maxf(seg2, 0.01))
+			break
+		acc2 += seg2
+	var bend := absf(fwd.normalized().signed_angle_to(Vector3(ahead.x - q.x, 0, ahead.y - q.y).normalized(), Vector3.UP))
+	var speed := c.linear_velocity.length()
+	Input.action_release("move_back")
+	if bend > 0.45 and speed > 14.0:
+		Input.action_release("move_forward")
+		Input.action_press("move_back", 0.6)
+	else:
+		Input.action_press("move_forward", 0.8 if absf(ang) < 0.5 else 0.45)
 	Input.action_release("move_left")
 	Input.action_release("move_right")
 	if ang > 0.04:

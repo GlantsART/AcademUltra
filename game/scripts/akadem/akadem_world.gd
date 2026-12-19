@@ -56,7 +56,8 @@ var domes: Array[Node3D] = []
 var boundary_body: StaticBody3D     # invisible wall around the play area
 
 var _body: StaticBody3D
-var _col_faces := PackedVector3Array()  # trunks, props, rinks: committed as one trimesh
+var _col_faces := PackedVector3Array()  # props, rinks: committed as one trimesh
+var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of the navigation mesh
 var _store := {}                        # game mode: door, out, half width, depth of the store model
 
 
@@ -81,6 +82,7 @@ func build() -> void:
 
 	_body = StaticBody3D.new()
 	_body.name = "Collision"
+	_body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
 	add_child(_body)
 	for n in ["Labels", "Beacons", "Signs", "Details"]:
 		var node := Node3D.new()
@@ -110,6 +112,17 @@ func build() -> void:
 	cs.name = "SmallThings"
 	cs.shape = shape
 	_body.add_child(cs)
+	if not _trunk_faces.is_empty():
+		var trunks := StaticBody3D.new()
+		trunks.name = "TreeTrunks"
+		trunks.collision_layer = Game.LAYER_WORLD
+		var ts := ConcavePolygonShape3D.new()
+		ts.backface_collision = true
+		ts.set_faces(_trunk_faces)
+		var tcs := CollisionShape3D.new()
+		tcs.shape = ts
+		trunks.add_child(tcs)
+		add_child(trunks)
 	print("AKADEM_TIMES ", " ".join(times))
 	print("AKADEM_BUILT ms=", Time.get_ticks_msec() - t0, " buildings=", data.get("buildings", []).size(),
 		" roads=", data.get("roads", []).size(), " trees=", data.get("trees", []).size() / 5,
@@ -525,6 +538,7 @@ func _build_buildings() -> void:
 			(g["play"] as SurfaceTool).commit(mesh)
 			mats.append(fmat)
 			var body := StaticBody3D.new()
+			body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
 			var cs := CollisionShape3D.new()
 			cs.shape = mesh.create_trimesh_shape()
 			body.add_child(cs)
@@ -742,7 +756,7 @@ func _build_stops() -> void:
 		n.transform = xf
 		details_root.add_child(n)
 		if play:
-			Models.ensure_box_collision(n, 1, 0.3)
+			Models.ensure_box_collision(n, Game.LAYER_WORLD | Game.LAYER_NAV, 0.3)
 		poles.append(xf * Transform3D(Basis(Vector3.UP, PI), Vector3(2.7, 0, -1.3)))
 		# name board on the roof edge, facing the road (local -Z)
 		var name := String(s.get("name", ""))
@@ -985,7 +999,7 @@ func _build_trees() -> void:
 			for k in 6:
 				var a := ring[k] + Vector2(x, z)
 				var b := ring[(k + 1) % 6] + Vector2(x, z)
-				_col_faces.append_array([Vector3(a.x, 0, a.y), Vector3(b.x, 0, b.y), Vector3(b.x, 6, b.y),
+				_trunk_faces.append_array([Vector3(a.x, 0, a.y), Vector3(b.x, 0, b.y), Vector3(b.x, 6, b.y),
 					Vector3(a.x, 0, a.y), Vector3(b.x, 6, b.y), Vector3(a.x, 6, a.y)])
 	for k in TREE_MODELS.size():
 		var near_end := TREE_NEAR if k != 4 else 140.0
@@ -1049,6 +1063,7 @@ func _build_boundary() -> void:
 		faces.append_array([a0, b0, b1, a0, b1, a1])
 	boundary_body = StaticBody3D.new()
 	boundary_body.name = "Boundary"
+	boundary_body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)

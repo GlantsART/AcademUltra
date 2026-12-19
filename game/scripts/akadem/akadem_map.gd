@@ -61,10 +61,15 @@ func _place_store(y: Dictionary) -> void:
 	var basis := Basis(Vector3.UP, atan2(-out.x, -out.z))   # local -Z (the front) looks out
 	yarche.transform = Transform3D(basis, door - basis * Vector3(box.get_center().x, 0.0, box.position.z))
 	_finish_yarche()
+	for c in yarche.find_children("*", "CollisionObject3D", true, false):
+		(c as CollisionObject3D).collision_layer |= Game.LAYER_NAV
 
 
 # ------------------------------------------------------------ navigation: baked in the background
-# (until it is ready, grannies run straight at the player and spawn without snapping)
+# Tiles bake on worker threads and the navigation map then rebuilds on a thread of its own (the default
+# async iterations): nothing here may block the main thread, or the window freezes. Until it is ready,
+# grannies run straight at the player and spawn without snapping. Tree trunks are left out of the mesh
+# (Game.LAYER_NAV): their thousands of little holes made the rebuild take ~50 s.
 
 func _bake_nav() -> void:
 	_nav_t0 = Time.get_ticks_msec()
@@ -76,9 +81,6 @@ func _bake_nav() -> void:
 	NavigationServer3D.map_set_cell_size(map_rid, 0.5)
 	NavigationServer3D.map_set_cell_height(map_rid, 0.25)
 	NavigationServer3D.map_set_edge_connection_margin(map_rid, 1.0)
-	# With background map updates (the default), Godot 4.7 answers every query on this many regions with a
-	# far-away tile corner; the map is static, so it updates in place.
-	NavigationServer3D.map_set_use_async_iterations(map_rid, false)
 	# One region over the whole district is too big for Recast (it comes out empty), so it is baked in tiles.
 	# border_size crops the mesh by that much inside the baking box: grow the box by it, and neighbouring
 	# tiles meet exactly on the tile lines and connect.
@@ -98,33 +100,10 @@ func _bake_nav() -> void:
 			NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _tile_baked.bind(region, nm))
 
 
-## A tile that is perfectly flat (open snow, roads) has bounds of zero height, and the navigation map then
-## answers every closest-point and path query with a corner of such a tile (Godot 4.7). A tiny separate
-## triangle 0.3 m up in the tile's corner gives the bounds some height; nothing can reach it.
-func _unflatten(nm: NavigationMesh) -> void:
-	var vs := nm.get_vertices()
-	if vs.is_empty():
-		return
-	var lo := vs[0].y
-	var hi := vs[0].y
-	var corner := vs[0]
-	for v in vs:
-		lo = minf(lo, v.y)
-		hi = maxf(hi, v.y)
-		if v.x + v.z < corner.x + corner.z:
-			corner = v
-	if hi - lo > 0.05:
-		return
-	var n := vs.size()
-	vs.append_array([corner + Vector3(0.05, 0.3, 0.05), corner + Vector3(0.05, 0.3, 0.15), corner + Vector3(0.15, 0.3, 0.05)])
-	nm.set_vertices(vs)
-	nm.add_polygon(PackedInt32Array([n, n + 1, n + 2]))
-
-
 func _nav_settings() -> NavigationMesh:
 	var nm := NavigationMesh.new()
 	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	nm.geometry_collision_mask = 1
+	nm.geometry_collision_mask = Game.LAYER_NAV   # houses, store, props, boundary — not tree trunks
 	nm.cell_size = 0.5
 	nm.cell_height = 0.25
 	nm.agent_radius = 0.5
@@ -135,11 +114,10 @@ func _nav_settings() -> NavigationMesh:
 	return nm
 
 
-## Tiles finish one by one on worker threads. The map is rebuilt on the main thread (see _bake_nav) every
-## time a region changes, and one rebuild of the whole district takes a while: handing tiles over as they come
-## rebuilt it dozens of times in a row and froze the game at start. So all tiles go in together, in one frame.
+## Tiles finish one by one on worker threads; all of them go to the map together, in one frame, so the
+## map rebuilds once. It is ready when a query near the spawn really lands on the mesh (until the rebuild
+## is done, queries return points from an older, partial map).
 func _tile_baked(region: NavigationRegion3D, nm: NavigationMesh) -> void:
-	_unflatten(nm)
 	_baked.append([region, nm])
 	_tiles_left -= 1
 	_nav_polys += nm.get_polygon_count()
@@ -149,9 +127,13 @@ func _tile_baked(region: NavigationRegion3D, nm: NavigationMesh) -> void:
 		(pair[0] as NavigationRegion3D).navigation_mesh = pair[1]
 	_baked.clear()
 	var t0 := Time.get_ticks_msec()
-	# the regions take their meshes when the navigation map syncs on a physics frame
-	await get_tree().physics_frame
-	await get_tree().physics_frame
+	var map_rid := get_world_3d().navigation_map
+	var probe := spawn_xf.origin
+	while is_inside_tree():
+		await get_tree().physics_frame
+		var q := NavigationServer3D.map_get_closest_point(map_rid, probe)
+		if NavigationServer3D.map_get_regions(map_rid).size() > 1 and Vector2(q.x - probe.x, q.z - probe.z).length() < 4.0:
+			break
 	is_nav_ready = true
 	nav_ready.emit()
-	print("NAV_BAKED tiles ms=", t0 - _nav_t0, " map_sync ms=", Time.get_ticks_msec() - t0, " polygons=", _nav_polys)
+	print("NAV_BAKED tiles ms=", t0 - _nav_t0, " map_build ms=", Time.get_ticks_msec() - t0, " polygons=", _nav_polys)
