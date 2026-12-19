@@ -1,0 +1,12 @@
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: openai-codex
+    model: gpt-6.2-astra
+- id: openai-codex-auth
+  name: "dsh-openai-codex-auth"
+  config:
+    proxyMode: host
+- id: credentials
+  name: "@deepseek-ai/dsh-credentials-local"
+  disabled: false

@@ -1,0 +1,329 @@
+﻿00:00.140  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a34432'
+00:00.140  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:49:41 | INFO: Starting glTF 2.0 export
+18:49:41 | INFO: Extracting primitive: Body
+18:49:41 | INFO: Primitives created: 12
+18:49:41 | INFO: Extracting primitive: Wheel_FL
+18:49:41 | INFO: Primitives created: 4
+18:49:41 | INFO: Extracting primitive: Wheel_FR
+18:49:41 | INFO: Primitives created: 4
+18:49:41 | INFO: Extracting primitive: Wheel_RL
+18:49:41 | INFO: Primitives created: 4
+18:49:41 | INFO: Extracting primitive: Wheel_RR
+18:49:41 | INFO: Primitives created: 4
+18:49:41 | INFO: Finished glTF 2.0 export in 0.0648646354675293 s
+00:06.203  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_lada_a.png'
+
+ASSET_OK car_lada_a tris=2972
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.727, 1.215, 0.292)
+  Wheel_FR location=(0.727, 1.215, 0.292)
+  Wheel_RL location=(-0.727, -1.210, 0.292)
+  Wheel_RR location=(0.727, -1.210, 0.292)
+18:49:46 | INFO: Starting glTF 2.0 export
+18:49:46 | INFO: Extracting primitive: Body
+18:49:46 | INFO: Primitives created: 12
+18:49:46 | INFO: Extracting primitive: Wheel_FL
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_FR
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_RL
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_RR
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Finished glTF 2.0 export in 0.04556584358215332 s
+00:06.422  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_lada_b.png'
+
+ASSET_OK car_lada_b tris=2972
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.727, 1.215, 0.292)
+  Wheel_FR location=(0.727, 1.215, 0.292)
+  Wheel_RL location=(-0.727, -1.210, 0.292)
+  Wheel_RR location=(0.727, -1.210, 0.292)
+18:49:46 | INFO: Starting glTF 2.0 export
+18:49:46 | INFO: Extracting primitive: Body
+18:49:46 | INFO: Primitives created: 12
+18:49:46 | INFO: Extracting primitive: Wheel_FL
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_FR
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_RL
+18:49:46 | INFO: Primitives created: 4
+18:49:46 | INFO: Extracting primitive: Wheel_RR
+18:49:46 | INFO: Primitives created: 4
+18:49:47 | INFO: Finished glTF 2.0 export in 0.07444190979003906 s
+00:06.672  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_lada_c.png'
+
+ASSET_OK car_lada_c tris=2972
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.727, 1.215, 0.292)
+  Wheel_FR location=(0.727, 1.215, 0.292)
+  Wheel_RL location=(-0.727, -1.210, 0.292)
+  Wheel_RR location=(0.727, -1.210, 0.292)
+18:49:47 | INFO: Starting glTF 2.0 export
+18:49:47 | INFO: Extracting primitive: Body
+18:49:47 | INFO: Primitives created: 11
+18:49:47 | INFO: Extracting primitive: Wheel_FL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_FR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Finished glTF 2.0 export in 0.07867765426635742 s
+00:06.937  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_lada_wreck.png'
+
+ASSET_OK car_lada_wreck tris=3024
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.727, 1.215, 0.216)
+  Wheel_FR location=(0.727, 1.215, 0.216)
+  Wheel_RL location=(-0.727, -1.210, 0.216)
+  Wheel_RR location=(0.727, -1.210, 0.216)
+18:49:47 | INFO: Starting glTF 2.0 export
+18:49:47 | INFO: Extracting primitive: Body
+18:49:47 | INFO: Primitives created: 12
+18:49:47 | INFO: Extracting primitive: Wheel_FL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_FR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Finished glTF 2.0 export in 0.04879951477050781 s
+00:07.172  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_niva_a.png'
+
+ASSET_OK car_niva_a tris=2964
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.726, 1.085, 0.348)
+  Wheel_FR location=(0.726, 1.085, 0.348)
+  Wheel_RL location=(-0.726, -1.115, 0.348)
+  Wheel_RR location=(0.726, -1.115, 0.348)
+18:49:47 | INFO: Starting glTF 2.0 export
+18:49:47 | INFO: Extracting primitive: Body
+18:49:47 | INFO: Primitives created: 12
+18:49:47 | INFO: Extracting primitive: Wheel_FL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_FR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Finished glTF 2.0 export in 0.08101677894592285 s
+00:07.422  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_niva_b.png'
+
+ASSET_OK car_niva_b tris=2964
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.726, 1.085, 0.348)
+  Wheel_FR location=(0.726, 1.085, 0.348)
+  Wheel_RL location=(-0.726, -1.115, 0.348)
+  Wheel_RR location=(0.726, -1.115, 0.348)
+18:49:47 | INFO: Starting glTF 2.0 export
+18:49:47 | INFO: Extracting primitive: Body
+18:49:47 | INFO: Primitives created: 12
+18:49:47 | INFO: Extracting primitive: Wheel_FL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_FR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RL
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Extracting primitive: Wheel_RR
+18:49:47 | INFO: Primitives created: 4
+18:49:47 | INFO: Finished glTF 2.0 export in 0.04714179039001465 s
+00:07.656  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_niva_c.png'
+
+ASSET_OK car_niva_c tris=2964
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.726, 1.085, 0.348)
+  Wheel_FR location=(0.726, 1.085, 0.348)
+  Wheel_RL location=(-0.726, -1.115, 0.348)
+  Wheel_RR location=(0.726, -1.115, 0.348)
+18:49:48 | INFO: Starting glTF 2.0 export
+18:49:48 | INFO: Extracting primitive: Body
+18:49:48 | INFO: Primitives created: 11
+18:49:48 | INFO: Extracting primitive: Wheel_FL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_FR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Finished glTF 2.0 export in 0.07709622383117676 s
+00:07.922  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_niva_wreck.png'
+
+ASSET_OK car_niva_wreck tris=3016
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.726, 1.085, 0.258)
+  Wheel_FR location=(0.726, 1.085, 0.258)
+  Wheel_RL location=(-0.726, -1.115, 0.258)
+  Wheel_RR location=(0.726, -1.115, 0.258)
+18:49:48 | INFO: Starting glTF 2.0 export
+18:49:48 | INFO: Extracting primitive: Body
+18:49:48 | INFO: Primitives created: 12
+18:49:48 | INFO: Extracting primitive: Wheel_FL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_FR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Finished glTF 2.0 export in 0.04832744598388672 s
+00:08.140  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_moskvich_a.png'
+
+ASSET_OK car_moskvich_a tris=2872
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.688, 1.210, 0.291)
+  Wheel_FR location=(0.688, 1.210, 0.291)
+  Wheel_RL location=(-0.688, -1.190, 0.291)
+  Wheel_RR location=(0.688, -1.190, 0.291)
+18:49:48 | INFO: Starting glTF 2.0 export
+18:49:48 | INFO: Extracting primitive: Body
+18:49:48 | INFO: Primitives created: 12
+18:49:48 | INFO: Extracting primitive: Wheel_FL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_FR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Finished glTF 2.0 export in 0.08397173881530762 s
+00:08.406  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_moskvich_b.png'
+
+ASSET_OK car_moskvich_b tris=2872
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.688, 1.210, 0.291)
+  Wheel_FR location=(0.688, 1.210, 0.291)
+  Wheel_RL location=(-0.688, -1.190, 0.291)
+  Wheel_RR location=(0.688, -1.190, 0.291)
+18:49:48 | INFO: Starting glTF 2.0 export
+18:49:48 | INFO: Extracting primitive: Body
+18:49:48 | INFO: Primitives created: 12
+18:49:48 | INFO: Extracting primitive: Wheel_FL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_FR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RL
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Extracting primitive: Wheel_RR
+18:49:48 | INFO: Primitives created: 4
+18:49:48 | INFO: Finished glTF 2.0 export in 0.04499483108520508 s
+00:08.625  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_moskvich_c.png'
+
+ASSET_OK car_moskvich_c tris=2872
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.688, 1.210, 0.291)
+  Wheel_FR location=(0.688, 1.210, 0.291)
+  Wheel_RL location=(-0.688, -1.190, 0.291)
+  Wheel_RR location=(0.688, -1.190, 0.291)
+18:49:49 | INFO: Starting glTF 2.0 export
+18:49:49 | INFO: Extracting primitive: Body
+18:49:49 | INFO: Primitives created: 11
+18:49:49 | INFO: Extracting primitive: Wheel_FL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_FR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Finished glTF 2.0 export in 0.08276104927062988 s
+00:08.890  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_moskvich_wreck.png'
+
+ASSET_OK car_moskvich_wreck tris=2924
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-0.688, 1.210, 0.215)
+  Wheel_FR location=(0.688, 1.210, 0.215)
+  Wheel_RL location=(-0.688, -1.190, 0.215)
+  Wheel_RR location=(0.688, -1.190, 0.215)
+18:49:49 | INFO: Starting glTF 2.0 export
+18:49:49 | INFO: Extracting primitive: Body
+18:49:49 | INFO: Primitives created: 14
+18:49:49 | INFO: Extracting primitive: Wheel_FL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_FR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Finished glTF 2.0 export in 0.049440622329711914 s
+00:09.125  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_paz_a.png'
+
+ASSET_OK car_paz_a tris=3066
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-1.068, 1.770, 0.463)
+  Wheel_FR location=(1.068, 1.770, 0.463)
+  Wheel_RL location=(-1.068, -1.830, 0.463)
+  Wheel_RR location=(1.068, -1.830, 0.463)
+18:49:49 | INFO: Starting glTF 2.0 export
+18:49:49 | INFO: Extracting primitive: Body
+18:49:49 | INFO: Primitives created: 14
+18:49:49 | INFO: Extracting primitive: Wheel_FL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_FR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Finished glTF 2.0 export in 0.09174346923828125 s
+00:09.390  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_paz_b.png'
+
+ASSET_OK car_paz_b tris=3066
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-1.068, 1.770, 0.463)
+  Wheel_FR location=(1.068, 1.770, 0.463)
+  Wheel_RL location=(-1.068, -1.830, 0.463)
+  Wheel_RR location=(1.068, -1.830, 0.463)
+18:49:49 | INFO: Starting glTF 2.0 export
+18:49:49 | INFO: Extracting primitive: Body
+18:49:49 | INFO: Primitives created: 14
+18:49:49 | INFO: Extracting primitive: Wheel_FL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_FR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RL
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Extracting primitive: Wheel_RR
+18:49:49 | INFO: Primitives created: 4
+18:49:49 | INFO: Finished glTF 2.0 export in 0.04838681221008301 s
+00:09.625  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_paz_c.png'
+
+ASSET_OK car_paz_c tris=3066
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-1.068, 1.770, 0.463)
+  Wheel_FR location=(1.068, 1.770, 0.463)
+  Wheel_RL location=(-1.068, -1.830, 0.463)
+  Wheel_RR location=(1.068, -1.830, 0.463)
+18:49:50 | INFO: Starting glTF 2.0 export
+18:49:50 | INFO: Extracting primitive: Body
+18:49:50 | INFO: Primitives created: 13
+18:49:50 | INFO: Extracting primitive: Wheel_FL
+18:49:50 | INFO: Primitives created: 4
+18:49:50 | INFO: Extracting primitive: Wheel_FR
+18:49:50 | INFO: Primitives created: 4
+18:49:50 | INFO: Extracting primitive: Wheel_RL
+18:49:50 | INFO: Primitives created: 4
+18:49:50 | INFO: Extracting primitive: Wheel_RR
+18:49:50 | INFO: Primitives created: 4
+18:49:50 | INFO: Finished glTF 2.0 export in 0.08626031875610352 s
+00:09.890  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\car_paz_wreck.png'
+
+ASSET_OK car_paz_wreck tris=3134
+  Body location=(0.000, 0.000, 0.000)
+  Wheel_FL location=(-1.068, 1.770, 0.343)
+  Wheel_FR location=(1.068, 1.770, 0.343)
+  Wheel_RL location=(-1.068, -1.830, 0.343)
+  Wheel_RR location=(1.068, -1.830, 0.343)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

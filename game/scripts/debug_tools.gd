@@ -1,0 +1,186 @@
+extends Node
+## Command-line test hooks (after "--"):
+##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store
+##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win
+## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
+
+var args := {}
+var frame := 0
+var _car_start := Vector3.ZERO
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_priority = -100   # simulated input must land before the weapons read it
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	print("DEBUG args: ", args)
+
+
+func _process(_delta: float) -> void:
+	frame += 1
+	var d: Director = Game.director
+	var p: Player = Game.player
+	if d == null or p == null:
+		return
+	if frame == 5:
+		if args.has("skipintro"):
+			Audio.stop_all()
+			d._end_intro()
+		_apply_view(args.get("view", "player"))
+		if args.has("grannies"):
+			var n := int(args["grannies"])
+			var fwd := p.forward()
+			fwd.y = 0
+			fwd = fwd.normalized()
+			for i in n:
+				var side := fwd.cross(Vector3.UP)
+				var g := d.spawn_granny(p.global_position + fwd * (7.0 + i * 1.5) + side * (float(i % 3) - 1.0) * 2.2, (i % 3) + 1)
+				g.state = Granny.S.AMBUSH if args.has("freeze") else Granny.S.CHASE
+		if args.has("flowtest"):
+			d.wp_index = Game.map.waypoints.size() - 1
+			d._show_waypoint()
+			p.global_position = d._front_point() + Vector3(0, 0.2, 0)
+		if args.has("cartest"):
+			p.global_position = Game.car.global_position + Vector3(2, 0, 0)
+			if args.has("crowd"):
+				d.phase = Director.Phase.BUTTON
+				p.global_position = Game.map.red_button.global_position + Vector3(0, 0, 0.5)
+				d.on_interact()   # press the button: timer + crowd
+				p.global_position = Game.car.global_position + Vector3(2, 0, 0)
+			d.phase = Director.Phase.ESCAPE_FOOT
+			d.on_interact()
+			_car_start = Game.car.global_position
+			if args.has("runover"):
+				var c: GetawayCar = Game.car
+				for i in 8:
+					var g := d.spawn_granny(c.global_position + c.forward() * (14.0 + i * 3.0) + c.global_basis.x * randf_range(-0.6, 0.6), (i % 3) + 1)
+					g.state = Granny.S.AMBUSH
+	if args.has("cartest") and frame > 5:
+		Input.action_press("move_forward")
+		if frame > 120 and not args.has("runover"):
+			Input.action_press("move_left")
+		if frame == 119 or frame == 240:
+			var c: GetawayCar = Game.car
+			var moved := c.global_position - _car_start
+			print("CARTEST frame=%d speed_fwd=%.2f moved_along_forward=%.2f yaw=%.2f vel=%s" % [frame, c.linear_velocity.dot(c.forward()), moved.dot(c.forward()), c.global_rotation.y, c.linear_velocity])
+	if args.has("flowtest") and frame > 5:
+		_flow_test(d, p)
+	if args.has("ambienttest") and frame > 5:
+		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 5.0
+		if frame % 120 == 0:
+			var wander := 0
+			for g in d.grannies:
+				if is_instance_valid(g) and g.is_alive() and g.state == Granny.S.WANDER:
+					wander += 1
+			print("AMBIENT frame=%d t=%.0f alive=%d wandering=%d nearest=%.1f arena=%s kills=%d/%d budget=%d" % [frame, d.elapsed, d.alive_count(), wander, _nearest(d, p), d.arena_active, d.arena_kills, d.arena_target, d.arena_budget])
+		if frame == int(args.get("jumpat", "1800")):
+			# run off: strays must not trail behind
+			var obj := d.objective_position()
+			p.global_position = Vector3(obj.x, 0.3, obj.z) + Vector3(-6, 0, 0)
+			print("AMBIENT teleported towards objective")
+	if args.has("shoot") and frame > 30 and frame % 20 == 0:
+		Input.action_press("fire")
+	elif args.has("shoot"):
+		Input.action_release("fire")
+	if args.has("kill") and frame == 60:
+		p.kill("granny", null)
+	if args.has("win") and frame == 30:
+		d._finish(true)
+	var frames := int(args.get("frames", "0"))
+	if frames > 0 and frame == frames:
+		if args.has("shot"):
+			var img := get_viewport().get_texture().get_image()
+			img.save_png(String(args["shot"]))
+			print("SHOT saved ", args["shot"], " fps=", Engine.get_frames_per_second(), " grannies=", d.alive_count(), " kills=", Game.kills)
+		get_tree().quit()
+
+
+## Store finale: front-square arena -> quiet store -> crowd outside -> shotgun jump.
+func _flow_test(d: Director, p: Player) -> void:
+	p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 5.0
+	if frame % 30 == 0:
+		print("FLOW frame=%d phase=%d arena=%s front_cleared=%s budget=%d kills=%d/%d alive=%d crowd=%s in_store=%s" % [
+			frame, d.phase, d.arena_active, d._front_cleared, d.arena_budget, d.arena_kills, d.arena_target,
+			d.alive_count(), d._crowd_spawned, Game.map.in_yarche(p.global_position)])
+	# kill the front wave as it arrives
+	if d.phase == Director.Phase.ROUTE and d.arena_active and frame % 10 == 0:
+		for g in d.grannies:
+			if is_instance_valid(g) and g.is_alive():
+				g.take_hit("Head", 100.0, Vector3.FORWARD, g.global_position)
+				break
+	if d.phase == Director.Phase.ROUTE and d._front_cleared and not args.has("_door"):
+		args["_door"] = frame
+		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
+	if d.phase == Director.Phase.ROUTE and args.has("_door") and frame == int(args["_door"]) + 10:
+		d._advance()   # (the door waypoint is behind him now)
+	if d.phase == Director.Phase.BUTTON and not args.has("_btn"):
+		args["_btn"] = frame
+	if args.has("_btn") and frame == int(args["_btn"]) + 60:
+		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
+		d.on_interact()
+		print("FLOW pressed button, alive=%d in_store=%s" % [d.alive_count(), Game.map.in_yarche(p.global_position)])
+	if args.has("_btn") and frame == int(args["_btn"]) + 150:
+		print("FLOW still inside: crowd=%s alive=%d" % [d._crowd_spawned, d.alive_count()])
+		p.global_position = Game.map.yarche_door + Vector3(0, 0.2, 0)
+	if args.has("_btn") and frame == int(args["_btn"]) + 160:
+		print("FLOW stepped out: crowd=%s alive=%d dist_to_car=%.1f" % [d._crowd_spawned, d.alive_count(), p.global_position.distance_to(Game.car.global_position)])
+		p.set_look(p.rotation.y, -1.45)
+		p.weapons.switch_to(0)
+	if args.has("_btn") and frame == int(args["_btn"]) + 200:
+		var y0 := p.global_position.y
+		p.weapons._cooldown = 0.0
+		p.weapons._fire()
+		print("FLOW shotgun at feet: vel=%s y0=%.2f" % [p.velocity, y0])
+		args["_jump"] = y0
+	if args.has("_jump") and frame == int(args["_btn"]) + 225:
+		print("FLOW after jump: height gain=%.2f" % (p.global_position.y - float(args["_jump"])))
+
+
+func _nearest(d: Director, p: Player) -> float:
+	var best := INF
+	for g in d.grannies:
+		if is_instance_valid(g) and g.is_alive():
+			best = minf(best, g.global_position.distance_to(p.global_position))
+	return best
+
+
+func _apply_view(view: String) -> void:
+	var p: Player = Game.player
+	var m: MapBuilder = Game.map
+	match view:
+		"top":
+			var cam := Camera3D.new()
+			var r := MapBuilder._rect_of(m.town_poly)
+			add_child(cam)
+			cam.global_position = Vector3(r.get_center().x, maxf(r.size.x, r.size.y) * 0.95, r.get_center().y + 1.0)
+			cam.look_at(Vector3(r.get_center().x, 0, r.get_center().y), Vector3.FORWARD)
+			cam.far = 5000
+			cam.make_current()
+		"yarche":
+			var door := m.yarche_door
+			var dir := (door - m.yarche.global_position)
+			dir.y = 0
+			dir = dir.normalized()
+			p.global_position = door + dir * 22.0
+			p.set_look(atan2(dir.x, dir.z), 0.08)
+		"store":
+			var dir2 := (m.yarche_door - m.yarche.global_position)
+			dir2.y = 0
+			dir2 = dir2.normalized()
+			p.global_position = m.yarche_door - dir2 * 4.0
+			p.set_look(atan2(dir2.x, dir2.z), -0.1)
+		"car":
+			var c: GetawayCar = Game.car
+			p.global_position = c.global_position + c.global_basis.x * 6.0 + c.global_basis.z * 4.0
+			var to := c.global_position - p.global_position
+			p.set_look(atan2(-to.x, -to.z), -0.15)
+		"forest":
+			var pt := m.town_poly[0]
+			var c := MapBuilder._rect_of(m.town_poly).get_center()
+			var out := pt + (pt - c).normalized() * 40.0
+			p.global_position = Vector3(out.x, 0.5, out.y)
+		"elevated":
+			p.global_position += Vector3(0, 25, 0)
+			p.set_look(p.rotation.y, -0.35)

@@ -1,0 +1,346 @@
+class_name Weapons
+extends Node3D
+## First-person shotgun + AK-74. Infinite reserve ammo, magazines need reloading.
+
+signal ammo_changed(weapon_name: String, mag: int, mag_size: int, reloading: bool)
+
+const VIEW_SHADER := preload("res://scripts/viewmodel.gdshader")
+const FLASH_SHADER := preload("res://scripts/flash.gdshader")
+
+const DEFS := [
+	{
+		"id": "shotgun", "title": "Дробовик", "pellets": 10, "spread_deg": 5.0, "damage": 34.0,
+		"knockback": 1.9, "interval": 0.82, "mag": 6, "reload": 1.45, "range": 70.0, "auto": false,
+		"offset": Vector3(0.16, -0.2, -0.5), "recoil": 0.085, "kick": 0.11, "sound": "shotgun_shot",
+	},
+	{
+		"id": "ak74", "title": "АК-74", "pellets": 1, "spread_deg": 1.1, "damage": 34.0,
+		"interval": 0.095, "mag": 30, "reload": 1.6, "range": 160.0, "auto": true,
+		"offset": Vector3(0.15, -0.19, -0.46), "recoil": 0.018, "kick": 0.035, "sound": "ak_shot",
+	},
+]
+
+var player: Player
+var current := 0
+var mags: Array[int] = []
+var models: Array[Node3D] = []
+var _parts: Array[Dictionary] = []   # per weapon: pump, magazine nodes and their rest positions
+var _cooldown := 0.0
+var _reload_t := -1.0
+var _switch_t := 0.0
+var _kick := 0.0
+var _sway := Vector3.ZERO
+var _spread_bloom := 0.0
+var _flash: MeshInstance3D
+var _flash_light: OmniLight3D
+var _flash_t := 0.0
+var _pump_t := -1.0
+
+
+func _ready() -> void:
+	for d in DEFS:
+		mags.append(int(d["mag"]))
+		var m := Models.instance(String(d["id"]))
+		add_child(m)
+		_prepare_viewmodel(m)
+		m.scale = Vector3.ONE * 0.8
+		m.position = d["offset"]
+		m.visible = false
+		models.append(m)
+		var info := {}
+		var pump := Models.find_prefix(m, "Pump")
+		var mag := Models.find_prefix(m, "Magazine")
+		if pump:
+			info["pump"] = pump
+			info["pump_rest"] = pump.position
+		if mag:
+			info["mag"] = mag
+			info["mag_rest"] = mag.position
+		var muzzle := Models.find_prefix(m, "Muzzle")
+		if muzzle == null:
+			muzzle = Node3D.new()
+			muzzle.position = Vector3(0, 0.06, -0.75)
+			m.add_child(muzzle)
+		info["muzzle"] = muzzle
+		_parts.append(info)
+	models[current].visible = true
+
+	_flash = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.45, 0.45)
+	var fm := ShaderMaterial.new()
+	fm.shader = FLASH_SHADER
+	qm.material = fm
+	_flash.mesh = qm
+	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flash.visible = false
+	add_child(_flash)
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color(1.0, 0.75, 0.4)
+	_flash_light.omni_range = 9.0
+	_flash_light.light_energy = 0.0
+	add_child(_flash_light)
+	_emit_ammo()
+
+
+## Replace imported materials with the always-on-top viewmodel shader, keep colours.
+func _prepare_viewmodel(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh:
+			for i in mi.mesh.get_surface_count():
+				var src: Material = mi.get_active_material(i)
+				var sm := ShaderMaterial.new()
+				sm.shader = VIEW_SHADER
+				if src is BaseMaterial3D:
+					var b := src as BaseMaterial3D
+					sm.set_shader_parameter("albedo", b.albedo_color)
+					sm.set_shader_parameter("roughness", b.roughness)
+					sm.set_shader_parameter("metallic", b.metallic)
+					if b.emission_enabled:
+						sm.set_shader_parameter("emission", b.emission)
+						sm.set_shader_parameter("emission_energy", b.emission_energy_multiplier)
+				mi.set_surface_override_material(i, sm)
+	for c in n.get_children():
+		_prepare_viewmodel(c)
+
+
+func def() -> Dictionary:
+	return DEFS[current]
+
+
+func switch_to(i: int) -> void:
+	if i == current or _switch_t > 0.0:
+		return
+	_reload_t = -1.0
+	_pump_t = -1.0
+	_reset_parts()
+	models[current].visible = false
+	current = i
+	models[current].visible = true
+	_switch_t = 0.3
+	_cooldown = maxf(_cooldown, 0.25)
+	Audio.play("weapon_switch", -6.0)
+	_emit_ammo()
+
+
+func reload() -> void:
+	var d := def()
+	if _reload_t >= 0.0 or mags[current] >= int(d["mag"]):
+		return
+	_reload_t = 0.0
+	_pump_t = -1.0
+	Audio.play("shotgun_reload" if d["id"] == "shotgun" else "ak_reload", -2.0, 0.0)
+	_emit_ammo()
+
+
+func _process(delta: float) -> void:
+	_cooldown -= delta
+	_switch_t = maxf(_switch_t - delta, 0.0)
+	_spread_bloom = maxf(_spread_bloom - delta * 3.0, 0.0)
+	var d := def()
+
+	if _reload_t >= 0.0:
+		_reload_t += delta
+		if _reload_t >= float(d["reload"]):
+			_reload_t = -1.0
+			mags[current] = int(d["mag"])
+			_reset_parts()
+			_emit_ammo()
+
+	if player and player.controls_enabled and _reload_t < 0.0 and _switch_t <= 0.0:
+		var want := Input.is_action_pressed("fire") if d["auto"] else Input.is_action_just_pressed("fire")
+		if want and _cooldown <= 0.0:
+			if mags[current] > 0:
+				_fire()
+			else:
+				_cooldown = 0.3
+				Audio.play("dry_fire", -6.0)
+				reload()
+
+	# flash
+	_flash_t -= delta
+	if _flash_t <= 0.0:
+		_flash.visible = false
+		_flash_light.light_energy = 0.0
+	_animate(delta)
+
+
+func _fire() -> void:
+	var d := def()
+	_cooldown = float(d["interval"])
+	mags[current] -= 1
+	_kick = float(d["kick"])
+	player.add_recoil(float(d["recoil"]) * randf_range(0.8, 1.2))
+	player.add_trauma(0.18 if d["id"] == "shotgun" else 0.05)
+	Audio.play(String(d["sound"]), -1.0 if d["id"] == "shotgun" else -4.0, 0.05)
+	if d["id"] == "shotgun":
+		_pump_t = 0.0
+
+	var muzzle: Node3D = _parts[current]["muzzle"]
+	_flash.global_position = muzzle.global_position
+	_flash.global_basis = player.camera.global_basis
+	_flash.rotate_object_local(Vector3.FORWARD, randf() * TAU)
+	_flash.scale = Vector3.ONE * (1.6 if d["id"] == "shotgun" else 1.0)
+	_flash.visible = true
+	_flash_light.global_position = muzzle.global_position
+	_flash_light.light_energy = 4.0
+	_flash_t = 0.05
+
+	var cam := player.camera
+	var from := cam.global_position
+	var space := get_world_3d().direct_space_state
+	var spread := deg_to_rad(float(d["spread_deg"]) + _spread_bloom)
+	var hits := {}
+	var pushes := {}   # granny id -> [granny, pellet count, summed direction]
+	for i in int(d["pellets"]):
+		var dir := -cam.global_basis.z
+		var a := randf() * TAU
+		var r := sqrt(randf()) * spread
+		dir = dir.rotated(cam.global_basis.x, sin(a) * r).rotated(cam.global_basis.y, cos(a) * r)
+		var to := from + dir * float(d["range"])
+		var q := PhysicsRayQueryParameters3D.create(from, to, Game.LAYER_WORLD | Game.LAYER_HITBOX)
+		q.collide_with_areas = true
+		q.exclude = [player.get_rid()]
+		var res := space.intersect_ray(q)
+		var end := to
+		if res:
+			end = res.position
+			var col: Object = res.collider
+			if col is Area3D and col.has_meta("granny"):
+				var g = col.get_meta("granny")
+				if is_instance_valid(g):
+					var part := String(col.get_meta("part"))
+					var key := "%d_%s" % [g.get_instance_id(), part]
+					hits[key] = hits.get(key, [g, part, 0.0, dir, res.position])
+					hits[key][2] += float(d["damage"])
+					var gid: int = g.get_instance_id()
+					pushes[gid] = pushes.get(gid, [g, 0, Vector3.ZERO])
+					pushes[gid][1] += 1
+					pushes[gid][2] += dir
+			else:
+				if res.position.y < 0.15:
+					Effects.snow_puff(res.position, res.normal)
+				else:
+					Effects.sparks(res.position, res.normal)
+		if d["id"] == "ak74" or i % 3 == 0:
+			Effects.tracer(muzzle.global_position, end)
+	# apply grouped damage so a shotgun blast acts as one big hit per body part
+	var any_hit := false
+	for k in hits:
+		var h: Array = hits[k]
+		if is_instance_valid(h[0]):
+			h[0].take_hit(h[1], h[2], h[3], h[4])
+			any_hit = true
+	# the blast throws grannies (and what is left of them) back
+	var kb := float(d.get("knockback", 0.0))
+	if kb > 0.0:
+		for gid in pushes:
+			var p: Array = pushes[gid]
+			if is_instance_valid(p[0]):
+				var dist: float = from.distance_to(p[0].global_position)
+				var falloff := clampf(1.3 - dist / 22.0, 0.35, 1.2)
+				p[0].knockback((p[2] as Vector3).normalized(), minf(float(p[1]) * kb * falloff, 17.0))
+	if any_hit and Game.hud:
+		Game.hud.hit_marker()
+	if d["id"] == "shotgun":
+		_shotgun_jump(cam, space)
+	if d["id"] == "ak74":
+		_spread_bloom = minf(_spread_bloom + 0.35, 3.0)
+	_emit_ammo()
+
+
+## Shooting the ground under your feet throws you up (and away from the shot),
+## enough to jump over a granny.
+func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
+	var aim := -cam.global_basis.z
+	if aim.y > -0.55:
+		return
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position + aim * 3.4, Game.LAYER_WORLD)
+	q.exclude = [player.get_rid()]
+	if space.intersect_ray(q).is_empty() and not player.is_on_floor():
+		return
+	var steep := clampf((-aim.y - 0.55) / 0.45, 0.0, 1.0)
+	player.blast_jump(-aim, lerpf(9.0, 12.5, steep))
+
+
+func _reset_parts() -> void:
+	var info: Dictionary = _parts[current]
+	if info.has("pump"):
+		info["pump"].position = info["pump_rest"]
+	if info.has("mag"):
+		info["mag"].position = info["mag_rest"]
+		info["mag"].visible = true
+
+
+func sway(look: Vector2, speed01: float, bob_t: float, delta: float) -> void:
+	var target := Vector3(-look.x * 0.0006, look.y * 0.0006, 0).limit_length(0.05)
+	_sway = _sway.lerp(target, delta * 8.0)
+	var m: Node3D = models[current]
+	var base: Vector3 = def()["offset"]
+	var bob := Vector3(cos(bob_t) * 0.012, absf(sin(bob_t)) * 0.016, 0) * clampf(speed01, 0.0, 1.0)
+	m.position = base + _sway + bob + Vector3(0, 0, _kick)
+
+
+func _animate(delta: float) -> void:
+	var m: Node3D = models[current]
+	var d := def()
+	var info: Dictionary = _parts[current]
+	_kick = lerpf(_kick, 0.0, delta * 14.0)
+	var rot := Vector3(_kick * 2.2, 0, 0)
+
+	# switching: weapon comes up from below
+	if _switch_t > 0.0:
+		rot.x -= _switch_t * 2.5
+		m.position.y -= _switch_t * 0.6
+
+	# shotgun pump after each shot
+	if _pump_t >= 0.0 and info.has("pump"):
+		_pump_t += delta
+		var t := _pump_t - 0.18
+		if t > 0.0 and t < 0.4:
+			if t - delta <= 0.0:
+				Audio.play("shotgun_pump", -5.0, 0.03)
+			var k := sin(t / 0.4 * PI)
+			info["pump"].position = info["pump_rest"] + Vector3(0, 0, 0.13 * k)
+			rot.x += 0.05 * k
+		elif t >= 0.4:
+			info["pump"].position = info["pump_rest"]
+			_pump_t = -1.0
+
+	if _reload_t >= 0.0:
+		var total := float(d["reload"])
+		var p := _reload_t / total
+		var tilt := sin(clampf(p, 0, 1) * PI)
+		rot += Vector3(-0.25 * tilt, 0.25 * tilt, 0.55 * tilt)
+		m.position.y -= 0.06 * tilt
+		if d["id"] == "ak74" and info.has("mag"):
+			var mag: Node3D = info["mag"]
+			var rest: Vector3 = info["mag_rest"]
+			if p < 0.25:
+				mag.position = rest + Vector3(0, -0.5 * (p / 0.25), 0)
+			elif p < 0.45:
+				mag.visible = false
+			elif p < 0.7:
+				mag.visible = true
+				mag.position = rest + Vector3(0, -0.4 * (1.0 - (p - 0.45) / 0.25), 0)
+			else:
+				mag.position = rest
+				if p > 0.78 and p < 0.9:
+					rot.z += 0.1 * sin((p - 0.78) / 0.12 * PI)
+		elif d["id"] == "shotgun":
+			# shells pushed in: small bounces, then pump
+			var bounce := absf(sin(p * PI * 6.0)) * 0.03 if p < 0.75 else 0.0
+			m.position.y -= bounce
+			if info.has("pump") and p >= 0.78:
+				var k := sin((p - 0.78) / 0.22 * PI)
+				info["pump"].position = info["pump_rest"] + Vector3(0, 0, 0.13 * maxf(k, 0.0))
+	m.rotation = rot
+
+
+func _emit_ammo() -> void:
+	var d := def()
+	ammo_changed.emit(String(d["title"]), mags[current], int(d["mag"]), _reload_t >= 0.0)
+	if Game.hud:
+		Game.hud.set_ammo(String(d["title"]), mags[current], int(d["mag"]), _reload_t >= 0.0)

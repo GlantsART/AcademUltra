@@ -1,0 +1,117 @@
+extends Node3D
+## Entry point: bright winter day, district, player, car, director, HUD.
+
+var map: MapBuilder
+var player: Player
+var car: GetawayCar
+var hud: Hud
+var director: Director
+
+
+func _ready() -> void:
+	randomize()
+	Game.main = self
+	Effects.reset(self)
+	_build_environment()
+
+	map = MapBuilder.new()
+	map.name = "Map"
+	add_child(map)
+	map.build()
+	Game.map = map
+
+	hud = Hud.new()
+	hud.name = "HUD"
+	add_child(hud)
+	Game.hud = hud
+
+	player = Player.new()
+	player.name = "Player"
+	add_child(player)
+	player.global_position = map.spawn_xf.origin + Vector3(0, 0.2, 0)
+	var yaw := map.spawn_xf.basis.get_euler().y
+	player.set_look(yaw, -0.05)
+	Game.player = player
+
+	car = GetawayCar.new()
+	car.name = "Niva"
+	add_child(car)
+	car.global_transform = Transform3D(map.getaway_xf.basis, map.getaway_xf.origin + Vector3(0, 0.6, 0))
+	Game.car = car
+
+	director = Director.new()
+	director.name = "Director"
+	director.setup(map, player, car)
+	Game.director = director
+	add_child(director)
+
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not OS.get_cmdline_user_args().is_empty():
+		var dbg: Node = load("res://scripts/debug_tools.gd").new()
+		dbg.name = "Debug"
+		add_child(dbg)
+
+
+func _build_environment() -> void:
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	# low winter sun, warm, from the south-east
+	sun.rotation = Vector3(deg_to_rad(-24.0), deg_to_rad(140.0), 0.0)
+	sun.light_color = Color(1.0, 0.93, 0.82)
+	sun.light_energy = 1.55
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.04
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 220.0
+	sun.light_volumetric_fog_energy = 1.8
+	add_child(sun)
+
+	var env := Environment.new()
+	var sky := Sky.new()
+	var psky := ProceduralSkyMaterial.new()
+	psky.sky_top_color = Color(0.36, 0.58, 0.88)
+	psky.sky_horizon_color = Color(0.83, 0.89, 0.97)
+	psky.ground_horizon_color = Color(0.85, 0.89, 0.95)
+	psky.ground_bottom_color = Color(0.9, 0.93, 0.97)
+	psky.sun_angle_max = 25.0
+	psky.sun_curve = 0.12
+	sky.sky_material = psky
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.05
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.05
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 1.6
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.1
+	# aerial haze + volumetric fog for sun shafts through trees and between houses
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.82, 0.88, 0.97)
+	env.fog_density = 0.0009
+	env.fog_aerial_perspective = 0.4
+	env.fog_sky_affect = 0.15
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.0055
+	env.volumetric_fog_albedo = Color(0.95, 0.96, 1.0)
+	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_length = 120.0
+	env.volumetric_fog_detail_spread = 1.5
+	env.volumetric_fog_ambient_inject = 0.15
+	env.volumetric_fog_sky_affect = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.04
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and Game.state != Game.State.DEAD:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

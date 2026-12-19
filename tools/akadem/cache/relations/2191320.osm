@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="openstreetmap-cgimap 2.1.1 (1050820 spike-07.openstreetmap.org)" copyright="OpenStreetMap and contributors" attribution="http://www.openstreetmap.org/copyright" license="http://opendatacommons.org/licenses/odbl/1-0/">
+ <node id="699538125" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:57Z" user="Kaylee" uid="233726" lat="54.8423338" lon="83.1046051"/>
+ <node id="699538127" visible="true" version="3" changeset="68203166" timestamp="2019-03-16T13:37:21Z" user="Dharma-ae" uid="314664" lat="54.8424589" lon="83.1039670"/>
+ <node id="699538130" visible="true" version="2" changeset="9246488" timestamp="2011-09-08T15:15:17Z" user="zebooka" uid="472114" lat="54.8417305" lon="83.1044607"/>
+ <node id="699538131" visible="true" version="2" changeset="9246488" timestamp="2011-09-08T15:15:17Z" user="zebooka" uid="472114" lat="54.8422365" lon="83.1045091"/>
+ <node id="699538148" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:58Z" user="Kaylee" uid="233726" lat="54.8422856" lon="83.1051631"/>
+ <node id="699538149" visible="true" version="2" changeset="9357106" timestamp="2011-09-21T04:21:40Z" user="zebooka" uid="472114" lat="54.8422171" lon="83.1053407"/>
+ <node id="699538150" visible="true" version="2" changeset="9246488" timestamp="2011-09-08T15:15:17Z" user="zebooka" uid="472114" lat="54.8422722" lon="83.1057118"/>
+ <node id="699538155" visible="true" version="2" changeset="68203166" timestamp="2019-03-16T13:37:21Z" user="Dharma-ae" uid="314664" lat="54.8425497" lon="83.1039748"/>
+ <node id="699538156" visible="true" version="3" changeset="68203166" timestamp="2019-03-16T13:37:21Z" user="Dharma-ae" uid="314664" lat="54.8426960" lon="83.1040248"/>
+ <node id="699538157" visible="true" version="3" changeset="68203166" timestamp="2019-03-16T13:37:21Z" user="Dharma-ae" uid="314664" lat="54.8428097" lon="83.1041643"/>
+ <node id="699538159" visible="true" version="2" changeset="9246700" timestamp="2011-09-08T15:42:17Z" user="zebooka" uid="472114" lat="54.8428491" lon="83.1042697"/>
+ <node id="699538164" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:58Z" user="Kaylee" uid="233726" lat="54.8429804" lon="83.1049748"/>
+ <node id="699538165" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:58Z" user="Kaylee" uid="233726" lat="54.8424201" lon="83.1055257"/>
+ <node id="699538172" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:58Z" user="Kaylee" uid="233726" lat="54.8416812" lon="83.1062859"/>
+ <node id="699538176" visible="true" version="1" changeset="4444302" timestamp="2010-04-17T04:36:58Z" user="Kaylee" uid="233726" lat="54.8418378" lon="83.1061918"/>
+ <node id="1439012984" visible="true" version="1" changeset="9357106" timestamp="2011-09-21T04:21:25Z" user="zebooka" uid="472114" lat="54.8421721" lon="83.1054389"/>
+ <node id="1439012986" visible="true" version="1" changeset="9357106" timestamp="2011-09-21T04:21:25Z" user="zebooka" uid="472114" lat="54.8421838" lon="83.1053299"/>
+ <node id="1439012990" visible="true" version="1" changeset="9357106" timestamp="2011-09-21T04:21:25Z" user="zebooka" uid="472114" lat="54.8422136" lon="83.1054524"/>
+ <node id="1439012991" visible="true" version="1" changeset="9357106" timestamp="2011-09-21T04:21:25Z" user="zebooka" uid="472114" lat="54.8422181" lon="83.1054715">
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="1439013002" visible="true" version="2" changeset="122586085" timestamp="2022-06-19T16:42:48Z" user="Dharma-ae" uid="314664" lat="54.8423758" lon="83.1054090">
+  <tag k="access" v="private"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <way id="55672774" visible="true" version="4" changeset="11648132" timestamp="2012-05-20T04:56:43Z" user="Miroff" uid="217899">
+  <nd ref="699538131"/>
+  <nd ref="699538149"/>
+  <nd ref="1439012986"/>
+  <nd ref="1439012984"/>
+  <nd ref="1439012990"/>
+  <nd ref="1439012991"/>
+  <nd ref="699538150"/>
+  <nd ref="699538176"/>
+  <nd ref="699538172"/>
+  <nd ref="699538130"/>
+  <nd ref="699538131"/>
+  <tag k="barrier" v="fence"/>
+ </way>
+ <way id="55672778" visible="true" version="3" changeset="11648132" timestamp="2012-05-20T04:56:43Z" user="Miroff" uid="217899">
+  <nd ref="699538127"/>
+  <nd ref="699538155"/>
+  <nd ref="699538156"/>
+  <nd ref="699538157"/>
+  <nd ref="699538159"/>
+  <nd ref="699538164"/>
+  <nd ref="699538165"/>
+  <nd ref="1439013002"/>
+  <nd ref="699538148"/>
+  <nd ref="699538125"/>
+  <nd ref="699538127"/>
+  <tag k="barrier" v="fence"/>
+ </way>
+ <relation id="2191320" visible="true" version="1" changeset="11648132" timestamp="2012-05-20T04:56:32Z" user="Miroff" uid="217899">
+  <member type="way" ref="55672774" role="outer"/>
+  <member type="way" ref="55672778" role="outer"/>
+  <tag k="amenity" v="kindergarten"/>
+  <tag k="name" v="Детский сад №304"/>
+  <tag k="type" v="multipolygon"/>
+  <tag k="website" v="http://ds-304.nios.ru/"/>
+ </relation>
+</osm>

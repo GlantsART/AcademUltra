@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="openstreetmap-cgimap 2.1.1 (1073195 spike-07.openstreetmap.org)" copyright="OpenStreetMap and contributors" attribution="http://www.openstreetmap.org/copyright" license="http://opendatacommons.org/licenses/odbl/1-0/">
+ <node id="659779365" visible="true" version="3" changeset="6439684" timestamp="2010-11-23T13:55:02Z" user="Magomogo" uid="237045" lat="54.8475640" lon="83.1127532"/>
+ <node id="659779367" visible="true" version="7" changeset="104694258" timestamp="2021-05-14T15:40:57Z" user="Dharma-ae" uid="314664" lat="54.8475651" lon="83.1123997">
+  <tag k="access" v="yes"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="659779374" visible="true" version="1" changeset="4025283" timestamp="2010-03-03T14:23:04Z" user="siberiano" uid="237049" lat="54.8480183" lon="83.1126414"/>
+ <node id="659779375" visible="true" version="2" changeset="58804722" timestamp="2018-05-09T01:56:44Z" user="xscvxc" uid="605402" lat="54.8481307" lon="83.1128917"/>
+ <node id="659779387" visible="true" version="1" changeset="4025283" timestamp="2010-03-03T14:23:04Z" user="siberiano" uid="237049" lat="54.8481199" lon="83.1130593"/>
+ <node id="659779388" visible="true" version="1" changeset="4025283" timestamp="2010-03-03T14:23:04Z" user="siberiano" uid="237049" lat="54.8481743" lon="83.1129874"/>
+ <node id="1474759391" visible="true" version="1" changeset="9613447" timestamp="2011-10-21T02:18:14Z" user="Magomogo" uid="237045" lat="54.8475669" lon="83.1122294"/>
+ <node id="1474759392" visible="true" version="1" changeset="9613447" timestamp="2011-10-21T02:18:14Z" user="Magomogo" uid="237045" lat="54.8477203" lon="83.1122472"/>
+ <node id="1474759393" visible="true" version="2" changeset="62304029" timestamp="2018-09-05T08:57:45Z" user="Dharma-ae" uid="314664" lat="54.8479241" lon="83.1124646"/>
+ <node id="1474759394" visible="true" version="1" changeset="9613447" timestamp="2011-10-21T02:18:14Z" user="Magomogo" uid="237045" lat="54.8480006" lon="83.1138176"/>
+ <node id="1474759395" visible="true" version="2" changeset="76572213" timestamp="2019-11-04T07:13:58Z" user="Dharma-ae" uid="314664" lat="54.8482230" lon="83.1135102">
+  <tag k="access" v="no"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="1474759396" visible="true" version="2" changeset="62304029" timestamp="2018-09-05T08:57:45Z" user="Dharma-ae" uid="314664" lat="54.8482822" lon="83.1134301"/>
+ <node id="5884314476" visible="true" version="1" changeset="62304029" timestamp="2018-09-05T08:57:45Z" user="Dharma-ae" uid="314664" lat="54.8479655" lon="83.1125413"/>
+ <node id="5884314478" visible="true" version="2" changeset="104694258" timestamp="2021-05-14T15:40:58Z" user="Dharma-ae" uid="314664" lat="54.8479824" lon="83.1125726">
+  <tag k="access" v="yes"/>
+  <tag k="barrier" v="entrance"/>
+ </node>
+ <node id="8731381056" visible="true" version="1" changeset="104694258" timestamp="2021-05-14T15:40:57Z" user="Dharma-ae" uid="314664" lat="54.8478555" lon="83.1123914"/>
+ <way id="134092944" visible="true" version="1" changeset="9613447" timestamp="2011-10-21T02:18:15Z" user="Magomogo" uid="237045">
+  <nd ref="1474759394"/>
+  <nd ref="659779365"/>
+  <nd ref="659779367"/>
+  <nd ref="1474759391"/>
+  <tag k="barrier" v="fence"/>
+ </way>
+ <way id="134092945" visible="true" version="2" changeset="62304029" timestamp="2018-09-05T08:57:45Z" user="Dharma-ae" uid="314664">
+  <nd ref="1474759396"/>
+  <nd ref="659779387"/>
+  <nd ref="659779388"/>
+  <nd ref="659779375"/>
+  <nd ref="659779374"/>
+ </way>
+ <way id="623042104" visible="true" version="2" changeset="104694258" timestamp="2021-05-14T15:40:58Z" user="Dharma-ae" uid="314664">
+  <nd ref="659779374"/>
+  <nd ref="5884314478"/>
+  <nd ref="5884314476"/>
+  <nd ref="1474759393"/>
+  <nd ref="8731381056"/>
+  <nd ref="1474759392"/>
+  <nd ref="1474759391"/>
+  <tag k="barrier" v="fence"/>
+ </way>
+ <way id="623042105" visible="true" version="1" changeset="62304029" timestamp="2018-09-05T08:57:45Z" user="Dharma-ae" uid="314664">
+  <nd ref="1474759394"/>
+  <nd ref="1474759395"/>
+  <nd ref="1474759396"/>
+  <tag k="barrier" v="fence"/>
+ </way>
+ <relation id="1801789" visible="true" version="3" changeset="68946636" timestamp="2019-04-06T08:42:59Z" user="Владимир К" uid="2853561">
+  <member type="way" ref="134092944" role="outer"/>
+  <member type="way" ref="623042105" role="outer"/>
+  <member type="way" ref="134092945" role="outer"/>
+  <member type="way" ref="623042104" role="outer"/>
+  <tag k="amenity" v="parking"/>
+  <tag k="operator" v="Институт ядерной физики им. Будкера"/>
+  <tag k="type" v="multipolygon"/>
+ </relation>
+</osm>

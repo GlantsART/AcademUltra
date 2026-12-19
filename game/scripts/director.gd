@@ -1,0 +1,725 @@
+class_name Director
+extends Node
+## Story flow: phone call -> route through the district (arenas) -> red button in "Ярче!" ->
+## run to the car -> drive out along the highway before the timer ends -> ending.
+
+enum Phase { INTRO, ROUTE, BUTTON, ESCAPE_FOOT, DRIVE, ENDED }
+
+const ESCAPE_TIME := 120.0
+const FOREST_WARN := 2.0
+const FOREST_DEATH := 6.5
+const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
+const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
+const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
+const FRONT_RADIUS := 15.0
+const CROWD_SIZE := 32           # waiting outside when the player leaves the store
+
+var map: MapBuilder
+var player: Player
+var car: GetawayCar
+var phase := Phase.INTRO
+var grannies: Array = []
+var wp_index := 0
+var arena_active := false
+var arena_kills := 0
+var arena_target := 0
+var arena_center := Vector3.ZERO
+var arena_budget := 0           # arena grannies still to spawn
+var _arena_wave_t := 0.0
+var _front_stage := false       # the running arena is the one in front of the store
+var _front_cleared := false
+var _crowd_spawned := false
+var _despawn_t := 1.0
+var timer_left := ESCAPE_TIME
+var elapsed := 0.0          # time since the call ended
+var _spawn_t := 3.0
+var _outside_t := 0.0
+var _ambush_done := false
+var _marker: MeshInstance3D
+var _intro_lines: Array = []
+var _intro_i := -1
+var _intro_t := 0.0
+var _beep_t := 0.0
+var _mutter: AudioStreamPlayer
+
+
+func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
+	map = m
+	player = p
+	car = c
+
+
+func _ready() -> void:
+	_marker = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.6
+	cm.bottom_radius = 0.9
+	cm.height = 80.0
+	cm.radial_segments = 12
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mm.albedo_color = Color(1.0, 0.8, 0.15, 0.35)
+	mm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cm.material = mm
+	_marker.mesh = cm
+	_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_marker.visible = false
+	add_child(_marker)
+	Audio.start_loop("wind_loop", -20.0)
+	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+	_load_intro()
+	_start_intro()
+
+
+# ------------------------------------------------------------------ intro phone call
+
+func _load_intro() -> void:
+	var path := "res://data/agent_lines.json"
+	if FileAccess.file_exists(path):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Array:
+			_intro_lines = d
+	if _intro_lines.is_empty():
+		_intro_lines = [{"file": "", "text": "Антон, прорвись к «Ярче!», нажми красную кнопку и уезжай из города.", "duration": 5.0}]
+
+
+func _start_intro() -> void:
+	phase = Phase.INTRO
+	Game.set_state(Game.State.INTRO)
+	player.controls_enabled = true
+	_intro_i = -1
+	_intro_t = 0.0
+	Audio.play("phone_ring", -2.0, 0.0)
+	Game.hud.show_phone_ringing()
+
+
+func _process_intro(delta: float) -> void:
+	_intro_t += delta
+	if _intro_i == -1:
+		if _intro_t > 3.2 or Input.is_action_just_pressed("interact"):
+			Audio.play("phone_pickup", -4.0, 0.0)
+			_next_line()
+		return
+	if Input.is_action_just_pressed("skip"):
+		Audio.stop_all()
+		Audio.start_loop("wind_loop", -20.0)
+		_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+		_end_intro()
+		return
+	var line: Dictionary = _intro_lines[_intro_i]
+	if _intro_t > float(line.get("duration", 4.0)) + 0.35:
+		_next_line()
+
+
+func _next_line() -> void:
+	_intro_i += 1
+	_intro_t = 0.0
+	if _intro_i >= _intro_lines.size():
+		_end_intro()
+		return
+	var line: Dictionary = _intro_lines[_intro_i]
+	var f := String(line.get("file", ""))
+	if f != "":
+		var snd := f.trim_prefix("res://assets/audio/").trim_suffix(".wav")
+		Audio.play(snd, 0.0, 0.0)
+	Game.hud.show_phone_line(String(line.get("text", "")))
+
+
+func _end_intro() -> void:
+	Audio.play("phone_hangup", -6.0, 0.0)
+	Game.hud.hide_phone()
+	phase = Phase.ROUTE
+	Game.set_state(Game.State.PLAY)
+	Audio.play_music("music_combat_loop", true, -11.0)
+	wp_index = 0
+	_show_waypoint()
+
+
+# ------------------------------------------------------------------ main loop
+
+func _process(delta: float) -> void:
+	if player == null or Game.hud == null or Game.director != self:
+		return   # scene is being reloaded
+	if player.is_dead:
+		Game.hud.set_arrow(false, 0.0, 0.0)
+		return
+	if phase == Phase.INTRO:
+		_process_intro(delta)
+		_forest_check(delta)
+		return
+	if phase == Phase.ENDED:
+		return
+	elapsed += delta
+	grannies = grannies.filter(func(g): return is_instance_valid(g))
+	_update_mutter()
+
+	match phase:
+		Phase.ROUTE:
+			if arena_active:
+				_arena_spawn(delta)
+			else:
+				_ambient_spawn(delta)
+				_despawn_strays(delta)
+			_route_logic()
+			_forest_check(delta)
+		Phase.BUTTON:
+			# the store is quiet: nobody spawns until the button is pressed and he is back outside
+			var near := player.global_position.distance_to(map.red_button.global_position) < 2.8
+			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else "")
+			_forest_check(delta)
+		Phase.ESCAPE_FOOT, Phase.DRIVE:
+			_escape_logic(delta)
+			if phase == Phase.ESCAPE_FOOT:
+				_forest_check(delta)
+	_update_hud_arrow()
+
+
+func _update_mutter() -> void:
+	if _mutter:
+		var alive := 0
+		for g in grannies:
+			if g.is_alive():
+				alive += 1
+		_mutter.volume_db = lerpf(_mutter.volume_db, -40.0 + clampf(alive / 30.0, 0.0, 1.0) * 26.0 if alive > 0 else -80.0, 0.02)
+
+
+func _route_logic() -> void:
+	if wp_index >= map.waypoints.size():
+		return
+	if arena_active:
+		Game.hud.set_objective_sub("Бабок повержено: %d / %d" % [arena_kills, arena_target])
+		if arena_budget <= 0 and alive_count() == 0:
+			arena_active = false
+			Audio.play("hint", -2.0, 0.0)
+			if _front_stage:
+				_front_stage = false
+				_front_cleared = true
+				Game.hud.flash_message("Площадка чиста! Заходи в «Ярче!»")
+				_show_waypoint()
+			else:
+				Game.hud.flash_message("Двор зачищен!")
+				_advance()
+		return
+	var wp: Dictionary = map.waypoints[wp_index]
+	var pos := MapBuilder.v3(wp["pos"])
+	var radius := float(wp.get("radius", 12.0))
+	if _is_store_wp() and not _front_cleared:
+		pos = _front_point()
+		radius = FRONT_RADIUS
+	var d := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
+	Game.hud.set_objective_sub("%d м" % int(d))
+	if d < radius:
+		if _is_store_wp() and not _front_cleared:
+			_start_arena(pos, FRONT_EXTRA, true)
+			Game.hud.set_objective("Перебей всех бабок перед «Ярче!»")
+			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
+			return
+		var k := int(wp.get("arena_kills", 0))
+		if k > 0:
+			_start_arena(pos, k, false)
+			Game.hud.set_objective("Отбейся от бабок!")
+			Game.hud.flash_message("ЗАСАДА!")
+		else:
+			_advance()
+
+
+func _is_store_wp() -> bool:
+	return wp_index == map.waypoints.size() - 1
+
+
+## Square in front of the store entrance, where the last fight happens.
+func _front_point() -> Vector3:
+	var out := map.yarche_door - map.yarche.global_position if map.yarche else Vector3.FORWARD
+	out.y = 0.0
+	var p := map.yarche_door + out.normalized() * 9.0
+	return Vector3(p.x, 0.0, p.z)
+
+
+## An arena has a fixed number of grannies: those already chasing nearby join it, the rest
+## arrive in packs from different sides. It ends when all of them are dead, so nobody is
+## left over to follow the player to the next yard.
+func _start_arena(center: Vector3, k: int, front: bool) -> void:
+	arena_active = true
+	arena_center = center
+	_front_stage = front
+	arena_kills = 0
+	var adopted := 0
+	for g in grannies:
+		if not is_instance_valid(g) or not g.is_alive():
+			continue
+		if g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
+			g.arena = true
+			g.start_chase(false)
+			adopted += 1
+		else:
+			g.queue_free()
+	arena_target = adopted + k if front else maxi(k, adopted)
+	arena_budget = arena_target - adopted
+	_marker.visible = false
+	Audio.play("granny_scream_2", 0.0, 0.0)
+	_spawn_arena_pack(mini(5, arena_budget))
+	_arena_wave_t = 2.0
+
+
+func _advance() -> void:
+	wp_index += 1
+	if wp_index >= map.waypoints.size():
+		phase = Phase.BUTTON
+		_marker.visible = true
+		_marker.global_position = map.red_button.global_position + Vector3(0, 40, 0)
+		Game.hud.set_objective("Нажми красную кнопку в глубине магазина")
+		Game.hud.set_objective_sub("")
+		Audio.play("hint", -2.0, 0.0)
+		return
+	_show_waypoint()
+
+
+func _show_waypoint() -> void:
+	if wp_index >= map.waypoints.size():
+		_advance()
+		return
+	var wp: Dictionary = map.waypoints[wp_index]
+	_marker.visible = true
+	if _is_store_wp() and not _front_cleared:
+		_marker.global_position = _front_point() + Vector3(0, 40, 0)
+		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
+	else:
+		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
+		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
+	Audio.play("hint", -4.0, 0.0)
+
+
+func objective_position() -> Vector3:
+	match phase:
+		Phase.ROUTE:
+			if _is_store_wp() and not _front_cleared:
+				return _front_point()
+			if wp_index < map.waypoints.size():
+				return MapBuilder.v3(map.waypoints[wp_index]["pos"])
+		Phase.BUTTON:
+			return map.red_button.global_position
+		Phase.ESCAPE_FOOT:
+			return car.global_position
+		Phase.DRIVE:
+			if map.highway.size() > 0:
+				var e := map.highway[map.highway.size() - 1]
+				return Vector3(e.x, 0, e.y)
+	return Vector3.INF
+
+
+func _update_hud_arrow() -> void:
+	var target := objective_position()
+	if target == Vector3.INF or (phase == Phase.ROUTE and arena_active):
+		Game.hud.set_arrow(false, 0.0, 0.0)
+		return
+	var from := player.global_position
+	var fwd := player.forward()
+	if phase == Phase.DRIVE:
+		from = car.global_position
+		fwd = car.forward()
+	var to := target - from
+	to.y = 0.0
+	fwd.y = 0.0
+	var ang := fwd.normalized().signed_angle_to(to.normalized(), Vector3.UP)
+	Game.hud.set_arrow(true, -ang, to.length())
+
+
+# ------------------------------------------------------------------ spawning
+
+func nearby_grannies(pos: Vector3, r: float) -> Array:
+	var out := []
+	var r2 := r * r
+	for g in grannies:
+		if is_instance_valid(g) and g.is_alive() and g.global_position.distance_squared_to(pos) < r2:
+			out.append(g)
+	return out
+
+
+func alive_count() -> int:
+	var n := 0
+	for g in grannies:
+		if is_instance_valid(g) and g.is_alive():
+			n += 1
+	return n
+
+
+## What grannies run at: the player on foot, the getaway car once he drives.
+func chase_target() -> Vector3:
+	if phase == Phase.DRIVE and car:
+		return car.global_position
+	return player.global_position
+
+
+## Between arenas: a few grannies loiter ahead along the route and only chase
+## when the player comes close; they give up when he outruns them.
+func _ambient_spawn(delta: float) -> void:
+	_spawn_t -= delta
+	if _spawn_t > 0.0:
+		return
+	var t := clampf(elapsed / 540.0, 0.0, 1.0)  # ramps up over ~9 minutes
+	var cap := int(lerpf(5.0, 10.0, t))
+	_spawn_t = lerpf(5.5, 3.0, t) * randf_range(0.7, 1.3)
+	var alive := alive_count()
+	if alive >= cap:
+		return
+	# keep the next arena (and the store square) for its own wave
+	var obj := objective_position()
+	if obj != Vector3.INF and player.global_position.distance_to(obj) < 60.0:
+		if _is_store_wp() or int(map.waypoints[wp_index].get("arena_kills", 0)) > 0:
+			return
+	var p := _pick_spawn_point(obj)
+	if p == Vector3.INF:
+		return
+	var group := mini(randi_range(1, 2) + (1 if randf() < t else 0), cap - alive)
+	for i in group:
+		var s := _snap_nav(p + Vector3(randf_range(-3.0, 3.0), 0, randf_range(-3.0, 3.0)))
+		if s != Vector3.INF:
+			spawn_granny(s, 0, Granny.S.WANDER)
+
+
+## Strays that fell far behind and are out of sight disappear instead of trailing along.
+func _despawn_strays(delta: float) -> void:
+	_despawn_t -= delta
+	if _despawn_t > 0.0:
+		return
+	_despawn_t = 1.0
+	var pp := player.global_position
+	for g in grannies:
+		if not is_instance_valid(g) or not g.is_alive() or g.arena:
+			continue
+		var d: float = g.global_position.distance_to(pp)
+		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
+		if far and not _visible_from_player(g.global_position):
+			grannies.erase(g)
+			g.queue_free()
+			return   # one per tick is plenty
+
+
+func _is_behind(p: Vector3) -> bool:
+	var obj := objective_position()
+	if obj == Vector3.INF:
+		return false
+	var to_obj := obj - player.global_position
+	var to_p := p - player.global_position
+	to_obj.y = 0.0
+	to_p.y = 0.0
+	return to_obj.normalized().dot(to_p.normalized()) < -0.2
+
+
+func _arena_spawn(delta: float) -> void:
+	if arena_budget <= 0:
+		return
+	var alive := alive_count()
+	if alive <= 2:
+		_arena_wave_t = minf(_arena_wave_t, 0.8)   # don't leave him standing in an empty yard
+	_arena_wave_t -= delta
+	if _arena_wave_t > 0.0:
+		return
+	var cap := clampi(6 + arena_target / 4, 8, 16)
+	if alive >= cap:
+		_arena_wave_t = 0.5
+		return
+	_arena_wave_t = randf_range(1.8, 3.2)
+	_spawn_arena_pack(mini(randi_range(2, 4), cap - alive))
+
+
+## A pack runs in from one side; the next pack picks another side.
+func _spawn_arena_pack(n: int) -> void:
+	var base := randf() * TAU
+	if _front_stage and map.yarche:
+		# never from inside or behind the store
+		var out := map.yarche_door - map.yarche.global_position
+		base = atan2(out.z, out.x) + randf_range(-1.3, 1.3)
+	for i in n:
+		if arena_budget <= 0:
+			return
+		if _spawn_near_arena(arena_center, base + randf_range(-0.5, 0.5)):
+			arena_budget -= 1
+		elif _spawn_near_arena(arena_center, randf() * TAU, 14.0):
+			arena_budget -= 1
+		else:
+			arena_budget -= 1   # nowhere to put her: skip, so the arena can still end
+
+
+func _pick_spawn_point(obj: Vector3) -> Vector3:
+	var pp := player.global_position
+	var to_obj := (obj - pp) if obj != Vector3.INF else player.forward()
+	to_obj.y = 0
+	to_obj = to_obj.normalized()
+	var best := Vector3.INF
+	var best_score := -INF
+	var candidates: Array[Vector3] = []
+	for z in map.spawn_zones:
+		var c := MapBuilder.v3(z["center"])
+		var dist := c.distance_to(pp)
+		if dist > 32.0 and dist < 80.0:
+			var r := float(z.get("radius", 8.0))
+			candidates.append(c + Vector3(randf_range(-r, r), 0, randf_range(-r, r)))
+	for i in 10:
+		var a := randf() * TAU
+		var d := randf_range(34.0, 65.0)
+		candidates.append(pp + Vector3(cos(a), 0, sin(a)) * d)
+	for c in candidates:
+		if not map.in_town(c) or map.in_yarche(c, 2.0):
+			continue
+		var snapped := _snap_nav(c)
+		if snapped == Vector3.INF:
+			continue
+		var to := (snapped - pp)
+		to.y = 0
+		var score := randf() * 0.6
+		score += to.normalized().dot(to_obj) * 0.9   # prefer ahead, on the way
+		if not _visible_from_player(snapped):
+			score += 0.7
+		if score > best_score:
+			best_score = score
+			best = snapped
+	return best
+
+
+func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
+	for attempt in 6:
+		var a := angle + randf_range(-0.35, 0.35) * attempt
+		var p := center + Vector3(cos(a), 0, sin(a)) * randf_range(min_r, min_r + 16.0)
+		if p.distance_to(player.global_position) < 16.0 or not map.in_town(p) or map.in_yarche(p, 2.0):
+			continue
+		var s := _snap_nav(p)
+		if s != Vector3.INF:
+			var g := spawn_granny(s)
+			g.arena = true
+			return true
+	return false
+
+
+func _snap_nav(p: Vector3) -> Vector3:
+	if not map.is_nav_ready:
+		return Vector3(p.x, 0.1, p.z)
+	var nav_map := map.get_world_3d().navigation_map
+	var s := NavigationServer3D.map_get_closest_point(nav_map, p)
+	if s.distance_to(Vector3(p.x, s.y, p.z)) > 4.0:
+		return Vector3.INF
+	return s + Vector3(0, 0.1, 0)
+
+
+func _visible_from_player(p: Vector3) -> bool:
+	var space := map.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(player.eye_position(), p + Vector3(0, 1.2, 0), Game.LAYER_WORLD)
+	return space.intersect_ray(q).is_empty()
+
+
+func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> Granny:
+	var g := Granny.new()
+	g.setup(variant if variant > 0 else randi_range(1, 3), player)
+	g.state = start_state
+	g.home = pos
+	get_parent().add_child(g)
+	g.global_position = pos
+	g.rotation.y = randf() * TAU
+	grannies.append(g)
+	return g
+
+
+func on_granny_killed(_g: Granny) -> void:
+	if arena_active:
+		arena_kills += 1
+
+
+# ------------------------------------------------------------------ forest
+
+func _forest_check(delta: float) -> void:
+	if player.is_dead or _ambush_done:
+		return
+	if map.in_town(player.global_position):
+		if _outside_t > FOREST_WARN:
+			Game.hud.flash_message("")
+		_outside_t = 0.0
+		return
+	_outside_t += delta
+	if _outside_t > FOREST_WARN and _outside_t - delta <= FOREST_WARN:
+		Game.hud.flash_message("Не уходи в лес… там что-то есть")
+		Audio.play("heartbeat", -2.0, 0.0)
+		Audio.play("crow_1", -6.0)
+	if _outside_t > FOREST_WARN + 1.5 and fmod(_outside_t, 1.0) < delta:
+		Audio.play("heartbeat", 0.0, 0.0)
+	if _outside_t > FOREST_DEATH:
+		_forest_ambush()
+
+
+func _forest_ambush() -> void:
+	_ambush_done = true
+	var fwd := player.forward()
+	fwd.y = 0
+	fwd = fwd.normalized()
+	var p := player.global_position + fwd * 2.4
+	var g := spawn_granny(p, randi_range(1, 3))
+	g.state = Granny.S.AMBUSH
+	g.look_at(player.global_position, Vector3.UP)
+	g.rotate_y(PI)
+	Audio.play("granny_jump", 6.0, 0.0)
+	Audio.play("granny_scream_1", 4.0, 0.0)
+	player.controls_enabled = false
+	get_tree().create_timer(0.35).timeout.connect(func():
+		if is_instance_valid(player) and not player.is_dead:
+			player.kill("forest", g))
+
+
+# ------------------------------------------------------------------ button / escape
+
+func on_interact() -> void:
+	if phase == Phase.BUTTON and player.global_position.distance_to(map.red_button.global_position) < 2.8:
+		_press_button()
+	elif phase == Phase.ESCAPE_FOOT and player.global_position.distance_to(car.global_position) < 4.2:
+		_enter_car()
+
+
+func _press_button() -> void:
+	phase = Phase.ESCAPE_FOOT
+	Game.hud.set_prompt("")
+	Audio.play("button_press", 2.0, 0.0)
+	var tw := map.red_button.create_tween()
+	tw.tween_property(map.red_button, "position:y", map.red_button.position.y - 0.06, 0.08)
+	tw.tween_property(map.red_button, "position:y", map.red_button.position.y, 0.2)
+	timer_left = ESCAPE_TIME
+	Audio.start_loop("siren_loop", -14.0)
+	Audio.play_music("music_drive_loop", true, -9.0)
+	Game.hud.show_timer(true)
+	Game.hud.set_objective("Беги к оранжевой «Ниве» у входа!")
+	Game.hud.flash_message("ОТСЧЁТ ПОШЁЛ!")
+	_marker.visible = true
+	_marker.global_position = car.global_position + Vector3(0, 40, 0)
+	_crowd_spawned = false
+	_spawn_t = 0.0
+	# the crowd appears only when he steps outside (see _escape_logic)
+
+
+## He is out of the store: a crowd pours in from beyond the car. They stand screaming for
+## a moment, so he can reach the car first and then mow them down.
+func _spawn_escape_crowd() -> void:
+	_crowd_spawned = true
+	_spawn_t = 5.0   # reinforcements only after the crowd had its moment
+	Audio.play("granny_scream_2", 2.0, 0.0)
+	Game.hud.flash_message("ТОЛПА! Прыгай в «Ниву» и дави!")
+	var car_p := car.global_position
+	var away := car_p - map.yarche_door
+	away.y = 0.0
+	var base := atan2(away.z, away.x)
+	var n := 0
+	for attempt in CROWD_SIZE * 3:
+		if n >= CROWD_SIZE:
+			break
+		var a := base + randf_range(-1.7, 1.7)
+		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(16.0, 38.0)
+		if p.distance_to(player.global_position) < 18.0 or map.in_yarche(p, 3.0):
+			continue
+		var s := _snap_nav(p)
+		if s == Vector3.INF:
+			continue
+		var g := spawn_granny(s, 0, Granny.S.WANDER)
+		g.leash = INF
+		g.aggro_radius = 8.0
+		g.wake_delay = randf_range(1.8, 4.0)
+		g.look_at(Vector3(car_p.x, g.global_position.y, car_p.z), Vector3.UP)
+		g.rotate_y(PI)
+		n += 1
+
+
+## Reinforcements keep coming while he is still on foot by the car.
+func _escape_trickle(delta: float) -> void:
+	_spawn_t -= delta
+	if _spawn_t > 0.0:
+		return
+	_spawn_t = randf_range(2.5, 3.5)
+	if alive_count() >= CROWD_SIZE + 6:
+		return
+	var car_p := car.global_position
+	for i in randi_range(2, 3):
+		var a := randf() * TAU
+		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(28.0, 45.0)
+		if p.distance_to(player.global_position) < 20.0 or map.in_yarche(p, 3.0) or not map.in_town(p):
+			continue
+		var s := _snap_nav(p)
+		if s != Vector3.INF:
+			var g := spawn_granny(s)
+			g.leash = INF
+
+
+func _enter_car() -> void:
+	phase = Phase.DRIVE
+	Game.set_state(Game.State.DRIVE)
+	Game.hud.set_prompt("")
+	player.controls_enabled = false
+	player.visible = false
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+	player.collision_layer = 0
+	car.enter()
+	_marker.visible = false
+	Audio.play("car_door", 0.0, 0.0)
+	Game.hud.set_objective("Гони по шоссе из города!")
+	Game.hud.set_objective_sub("W/S — газ/тормоз · A/D — руль · Пробел — ручник")
+
+
+func _escape_logic(delta: float) -> void:
+	timer_left -= delta
+	Game.hud.set_timer(timer_left)
+	_beep_t -= delta
+	if _beep_t <= 0.0:
+		_beep_t = 1.0 if timer_left > 15.0 else 0.4
+		Audio.play("timer_beep", -10.0 if timer_left > 15.0 else -4.0, 0.0)
+	if phase == Phase.ESCAPE_FOOT:
+		var near := player.global_position.distance_to(car.global_position) < 4.2
+		Game.hud.set_prompt("[E] Сесть в машину" if near else "")
+		if not _crowd_spawned:
+			if not map.in_yarche(player.global_position):
+				_spawn_escape_crowd()
+		else:
+			_escape_trickle(delta)
+	elif phase == Phase.DRIVE:
+		var progress := _highway_progress(car.global_position)
+		Game.hud.set_objective_sub("До безопасной зоны: %d м" % int(progress.y))
+		if progress.y < 40.0:
+			_finish(true)
+			return
+	if timer_left <= 0.0:
+		_finish(false)
+
+
+## x = distance travelled along the highway, y = distance left to its end
+func _highway_progress(p: Vector3) -> Vector2:
+	var hw := map.highway
+	if hw.size() < 2:
+		return Vector2(0, 0)
+	var q := Vector2(p.x, p.z)
+	var best_d := INF
+	var best_along := 0.0
+	var acc := 0.0
+	var total := 0.0
+	for i in hw.size() - 1:
+		total += hw[i].distance_to(hw[i + 1])
+	for i in hw.size() - 1:
+		var a := hw[i]
+		var b := hw[i + 1]
+		var c := Geometry2D.get_closest_point_to_segment(q, a, b)
+		var d := c.distance_to(q)
+		if d < best_d:
+			best_d = d
+			best_along = acc + a.distance_to(c)
+		acc += a.distance_to(b)
+	return Vector2(best_along, total - best_along)
+
+
+func _finish(won: bool) -> void:
+	phase = Phase.ENDED
+	Audio.stop_loop("siren_loop")
+	Game.hud.show_timer(false)
+	Game.hud.set_prompt("")
+	for g in grannies:
+		if is_instance_valid(g):
+			g.set_physics_process(false)
+	if won:
+		Game.set_state(Game.State.ENDING)
+		EndingSequence.play(get_parent(), map, car, true)
+	else:
+		Game.set_state(Game.State.ENDING)
+		EndingSequence.play(get_parent(), map, car if car.active else null, false)

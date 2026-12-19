@@ -1,0 +1,14 @@
+# Готовые сборки .exe весят ~118 МБ — GitHub не принимает файлы больше 100 МБ.
+# Пересобираются командой из README.md.
+build/*.exe
+
+# Кэш движка Godot — генерируется заново при открытии проекта
+game/.godot/
+
+# Python
+__pycache__/
+*.pyc
+
+# Windows
+Thumbs.db
+desktop.ini

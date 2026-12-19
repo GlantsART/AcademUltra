@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="openstreetmap-cgimap 2.1.1 (1053769 spike-07.openstreetmap.org)" copyright="OpenStreetMap and contributors" attribution="http://www.openstreetmap.org/copyright" license="http://opendatacommons.org/licenses/odbl/1-0/">
+ <node id="618152011" visible="true" version="3" changeset="141387926" timestamp="2023-09-17T15:47:56Z" user="Dharma-ae" uid="314664" lat="54.8315885" lon="83.1012753"/>
+ <node id="659125292" visible="true" version="4" changeset="141387926" timestamp="2023-09-17T15:47:56Z" user="Dharma-ae" uid="314664" lat="54.8320283" lon="83.1027156"/>
+ <node id="659125301" visible="true" version="3" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8319624" lon="83.1037168"/>
+ <node id="660435717" visible="true" version="2" changeset="53114195" timestamp="2017-10-20T21:57:57Z" user="siberiano" uid="237049" lat="54.8313281" lon="83.1018791"/>
+ <node id="660435718" visible="true" version="2" changeset="53114195" timestamp="2017-10-20T21:57:57Z" user="siberiano" uid="237049" lat="54.8311805" lon="83.1018537"/>
+ <node id="660435727" visible="true" version="1" changeset="4035787" timestamp="2010-03-04T20:03:37Z" user="siberiano" uid="237049" lat="54.8312944" lon="83.1032499"/>
+ <node id="660435730" visible="true" version="2" changeset="53114195" timestamp="2017-10-20T21:57:57Z" user="siberiano" uid="237049" lat="54.8313784" lon="83.1023925"/>
+ <node id="660435731" visible="true" version="2" changeset="53114195" timestamp="2017-10-20T21:57:57Z" user="siberiano" uid="237049" lat="54.8313747" lon="83.1025723"/>
+ <node id="660435733" visible="true" version="2" changeset="53114195" timestamp="2017-10-20T21:57:57Z" user="siberiano" uid="237049" lat="54.8313188" lon="83.1020413"/>
+ <node id="660435735" visible="true" version="1" changeset="4035787" timestamp="2010-03-04T20:03:37Z" user="siberiano" uid="237049" lat="54.8314323" lon="83.1032667"/>
+ <node id="660435741" visible="true" version="1" changeset="4035787" timestamp="2010-03-04T20:03:37Z" user="siberiano" uid="237049" lat="54.8312868" lon="83.1034380"/>
+ <node id="660435747" visible="true" version="1" changeset="4035787" timestamp="2010-03-04T20:03:37Z" user="siberiano" uid="237049" lat="54.8314247" lon="83.1034548"/>
+ <node id="697221878" visible="true" version="3" changeset="141387926" timestamp="2023-09-17T15:47:56Z" user="Dharma-ae" uid="314664" lat="54.8318505" lon="83.1021334"/>
+ <node id="697221879" visible="true" version="2" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8310340" lon="83.1017420"/>
+ <node id="1010071797" visible="true" version="3" changeset="141387926" timestamp="2023-09-17T15:47:56Z" user="Dharma-ae" uid="314664" lat="54.8307087" lon="83.1018538"/>
+ <node id="1010071838" visible="true" version="4" changeset="134681655" timestamp="2023-04-09T10:21:32Z" user="Dharma-ae" uid="314664" lat="54.8314750" lon="83.1036178">
+  <tag k="access" v="private"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="5918005777" visible="true" version="2" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8312985" lon="83.1015853">
+  <tag k="access" v="private"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="10816508806" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8312889" lon="83.1021684"/>
+ <node id="10816508807" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8313198" lon="83.1022784"/>
+ <node id="10816508808" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8313198" lon="83.1028229"/>
+ <node id="10816508809" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8313368" lon="83.1029355"/>
+ <node id="10816508810" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8313986" lon="83.1030428"/>
+ <node id="10816508811" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8312703" lon="83.1030670"/>
+ <node id="10816508812" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8312116" lon="83.1029060"/>
+ <node id="10816508813" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8311344" lon="83.1027907"/>
+ <node id="10816508814" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8309922" lon="83.1025681"/>
+ <node id="10816508815" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8309335" lon="83.1023642"/>
+ <node id="10816508816" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8309351" lon="83.1021845"/>
+ <node id="10816508817" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8310139" lon="83.1020021"/>
+ <node id="10816508818" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8310880" lon="83.1018922"/>
+ <node id="10816508819" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8308495" lon="83.1034866"/>
+ <node id="10816508827" visible="true" version="2" changeset="141387926" timestamp="2023-09-17T15:47:56Z" user="Dharma-ae" uid="314664" lat="54.8307622" lon="83.1023267"/>
+ <node id="10816508829" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8318009" lon="83.1036841"/>
+ <node id="10816508834" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8318453" lon="83.1036931">
+  <tag k="access" v="private"/>
+  <tag k="barrier" v="gate"/>
+ </node>
+ <node id="10816508835" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8314480" lon="83.1014496"/>
+ <node id="10816508836" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8311807" lon="83.1016722"/>
+ <node id="10816508837" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664" lat="54.8308408" lon="83.1030214"/>
+ <way id="597300474" visible="true" version="5" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664">
+  <nd ref="618152011"/>
+  <nd ref="697221878"/>
+  <nd ref="659125292"/>
+  <nd ref="659125301"/>
+  <nd ref="10816508834"/>
+  <nd ref="10816508829"/>
+  <nd ref="1010071838"/>
+  <nd ref="10816508819"/>
+  <nd ref="10816508837"/>
+  <nd ref="10816508827"/>
+  <nd ref="1010071797"/>
+  <nd ref="697221879"/>
+  <nd ref="10816508836"/>
+  <nd ref="5918005777"/>
+  <nd ref="10816508835"/>
+  <nd ref="618152011"/>
+  <tag k="landuse" v="residential"/>
+ </way>
+ <way id="1163053117" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664">
+  <nd ref="660435718"/>
+  <nd ref="10816508818"/>
+  <nd ref="10816508817"/>
+  <nd ref="10816508816"/>
+  <nd ref="10816508815"/>
+  <nd ref="10816508814"/>
+  <nd ref="10816508813"/>
+  <nd ref="10816508812"/>
+  <nd ref="10816508811"/>
+  <nd ref="660435727"/>
+  <nd ref="660435741"/>
+  <nd ref="660435747"/>
+  <nd ref="660435735"/>
+  <nd ref="10816508810"/>
+  <nd ref="10816508809"/>
+  <nd ref="10816508808"/>
+  <nd ref="660435731"/>
+  <nd ref="660435730"/>
+  <nd ref="10816508807"/>
+  <nd ref="10816508806"/>
+  <nd ref="660435733"/>
+  <nd ref="660435717"/>
+  <nd ref="660435718"/>
+ </way>
+ <relation id="15730404" visible="true" version="1" changeset="134981153" timestamp="2023-04-16T15:54:52Z" user="Dharma-ae" uid="314664">
+  <member type="way" ref="597300474" role="outer"/>
+  <member type="way" ref="1163053117" role="inner"/>
+  <tag k="natural" v="wood"/>
+  <tag k="type" v="multipolygon"/>
+ </relation>
+</osm>

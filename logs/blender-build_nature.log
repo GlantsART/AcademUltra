@@ -1,0 +1,97 @@
+﻿00:00.140  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:00.140  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+00:00.781  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:00.781  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:49:32 | INFO: Starting glTF 2.0 export
+18:49:32 | INFO: Extracting primitive: pine_tall
+18:49:32 | INFO: Primitives created: 8
+18:49:32 | INFO: Finished glTF 2.0 export in 0.0337979793548584 s
+00:06.000  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\pine_tall.png'
+
+ASSET_OK pine_tall tris=598
+00:06.046  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:06.046  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  pine_tall location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:37 | INFO: Starting glTF 2.0 export
+18:49:37 | INFO: Extracting primitive: pine_mid
+18:49:37 | INFO: Primitives created: 8
+18:49:37 | INFO: Finished glTF 2.0 export in 0.024365901947021484 s
+00:06.250  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\pine_mid.png'
+
+ASSET_OK pine_mid tris=598
+00:06.296  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:06.296  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  pine_mid location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:37 | INFO: Starting glTF 2.0 export
+18:49:37 | INFO: Extracting primitive: spruce
+18:49:37 | INFO: Primitives created: 7
+18:49:37 | INFO: Finished glTF 2.0 export in 0.019399166107177734 s
+00:06.484  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\spruce.png'
+
+ASSET_OK spruce tris=376
+00:06.531  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:06.531  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  spruce location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:37 | INFO: Starting glTF 2.0 export
+18:49:37 | INFO: Extracting primitive: birch
+18:49:37 | INFO: Primitives created: 5
+18:49:37 | INFO: Finished glTF 2.0 export in 0.01608419418334961 s
+00:06.703  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\birch.png'
+
+ASSET_OK birch tris=800
+00:06.765  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:06.765  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  birch location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:38 | INFO: Starting glTF 2.0 export
+18:49:38 | INFO: Extracting primitive: bush_snow
+18:49:38 | INFO: Primitives created: 8
+18:49:38 | INFO: Finished glTF 2.0 export in 0.05979180335998535 s
+00:07.000  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\bush_snow.png'
+
+ASSET_OK bush_snow tris=1420
+00:07.046  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:07.046  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  bush_snow location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:38 | INFO: Starting glTF 2.0 export
+18:49:38 | INFO: Extracting primitive: snowdrift_1
+18:49:38 | INFO: Primitives created: 2
+18:49:38 | INFO: Finished glTF 2.0 export in 0.03396344184875488 s
+00:07.234  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\snowdrift_1.png'
+
+ASSET_OK snowdrift_1 tris=124
+00:07.296  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:07.296  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  snowdrift_1 location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:38 | INFO: Starting glTF 2.0 export
+18:49:38 | INFO: Extracting primitive: snowdrift_2
+18:49:38 | INFO: Primitives created: 2
+18:49:38 | INFO: Finished glTF 2.0 export in 0.007909536361694336 s
+00:07.453  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\snowdrift_2.png'
+
+ASSET_OK snowdrift_2 tris=108
+00:07.500  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a30300'
+00:07.500  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+  snowdrift_2 location=(0.0, 0.0, 0.0)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:38 | INFO: Starting glTF 2.0 export
+18:49:38 | INFO: Extracting primitive: snowdrift_3
+18:49:38 | INFO: Primitives created: 2
+18:49:38 | INFO: Finished glTF 2.0 export in 0.009368419647216797 s
+00:07.718  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\snowdrift_3.png'
+
+ASSET_OK snowdrift_3 tris=172
+  snowdrift_3 location=(0.0, 0.0, 0.0)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

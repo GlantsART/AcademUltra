@@ -1,0 +1,583 @@
+class_name Granny
+extends CharacterBody3D
+## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
+## a headshot pops the head, torso hits make her flinch and eventually kill her.
+
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER }
+
+const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
+const LIMB_HP := 30.0
+const TORSO_HP := 100.0
+const LEAP_RANGE := 6.5
+const LEAP_SPEED := 15.0
+const KILL_RADIUS := 1.05
+const SEP_RADIUS := 1.9
+const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
+
+var variant := 1
+var state := S.CHASE
+## Set by the director before add_child.
+var arena := false            # part of an arena wave: never gives up the chase
+var aggro_radius := 26.0      # a wandering granny notices the player this close
+var leash := 55.0             # a chasing granny gives up when the player is this far
+var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
+var home := Vector3.INF       # where a wandering granny loiters
+var speed := 5.6
+var torso_hp := TORSO_HP
+var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
+var lost := {}           # part name -> true
+var model: Node3D
+var parts := {}          # name -> Node3D
+var rest := {}           # name -> Transform3D (local)
+var hitboxes := {}       # name -> Area3D
+var boxes := {}          # name -> AABB of the part's own meshes (local)
+var target: Player
+
+var _phase := randf() * TAU
+var _state_t := 0.0
+var _flinch := 0.0
+var _flinch_dir := 1.0
+var _path := PackedVector3Array()
+var _path_i := 0
+var _repath_t := randf() * 0.5
+var _leap_cd := randf_range(0.5, 1.5)
+var _scream_t := randf_range(1.0, 5.0)
+var _twitch := Vector3.ZERO
+var _twitch_t := 0.0
+var _hop := 0.0
+var _hp_scale := 1.0
+var _dead_t := 0.0
+# each granny runs her own way: flank side, zigzag and speed bursts
+var _seed := randf() * TAU
+var _flank := randf_range(-1.0, 1.0)
+var _flank_t := randf_range(1.5, 4.0)
+var _weave_f := randf_range(1.3, 2.8)
+var _weave_a := randf_range(0.3, 0.75)
+var _burst := 1.0
+var _burst_t := randf_range(0.5, 2.5)
+var _wander_goal := Vector3.INF
+var _wander_t := 0.0
+
+
+func setup(v: int, player: Player) -> void:
+	variant = v
+	target = player
+
+
+func _ready() -> void:
+	collision_layer = Game.LAYER_ENEMY
+	collision_mask = Game.LAYER_WORLD
+	floor_snap_length = 0.5
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.5
+	cs.shape = cap
+	cs.position.y = 0.75
+	add_child(cs)
+
+	model = Models.instance("granny_%d" % variant)
+	add_child(model)
+	model.scale = Vector3.ONE * randf_range(0.93, 1.07)
+	speed = randf_range(5.0, 6.3)
+	for p in PARTS:
+		var n := Models.find(model, p)
+		if n == null:
+			n = Models.find_prefix(model, p)
+		if n:
+			parts[p] = n
+	# head and arms ride on the torso so bending the torso moves them
+	if parts.has("Torso"):
+		for p in ["Head", "Arm_L", "Arm_R"]:
+			if parts.has(p) and parts[p].get_parent() != parts["Torso"]:
+				parts[p].reparent(parts["Torso"], true)
+	for p in parts:
+		rest[p] = parts[p].transform
+		_make_hitbox(p)
+
+
+func _make_hitbox(p: String) -> void:
+	var node: Node3D = parts[p]
+	var box := Models.local_aabb(node)
+	if box.size == Vector3.ZERO:
+		return
+	# only this part's own meshes (children parts were reparented under the torso)
+	var own := AABB()
+	var first := true
+	for c in node.get_children():
+		if c is MeshInstance3D:
+			var b: AABB = (c as MeshInstance3D).transform * (c as MeshInstance3D).mesh.get_aabb()
+			own = b if first else own.merge(b)
+			first = false
+	if node is MeshInstance3D:
+		var b2: AABB = (node as MeshInstance3D).mesh.get_aabb()
+		own = b2 if first else own.merge(b2)
+		first = false
+	if first:
+		own = box
+	boxes[p] = own
+	var a := Area3D.new()
+	a.name = "Hit_" + p
+	a.collision_layer = Game.LAYER_HITBOX
+	a.collision_mask = 0
+	a.monitoring = false
+	a.set_meta("granny", self)
+	a.set_meta("part", p)
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	var pad := 1.25 if p == "Head" else 1.1
+	sh.size = (own.size * pad).max(Vector3.ONE * 0.12)
+	cs.shape = sh
+	cs.position = own.get_center()
+	a.add_child(cs)
+	node.add_child(a)
+	hitboxes[p] = a
+
+
+func legs_left() -> int:
+	return int(not lost.has("Leg_L")) + int(not lost.has("Leg_R"))
+
+
+func is_alive() -> bool:
+	return state != S.DYING and state != S.DEAD
+
+
+# ------------------------------------------------------------------ damage
+
+func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void:
+	if not is_alive() or lost.has(part):
+		return
+	Audio.play_at(Audio.pick("hit_flesh", 3), point, -2.0)
+	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
+	if state == S.WANDER:
+		start_chase(true)
+	if part == "Torso" and damage >= GIB_DAMAGE:
+		# point-blank shotgun: she bursts apart along the blast
+		Audio.play_at(Audio.pick("gore_splat", 3), point, 2.0)
+		Effects.blood_burst(point, dir + Vector3.UP * 0.4, 80, true)
+		var push := dir.normalized() * clampf(damage / 18.0, 8.0, 18.0)
+		for p in PARTS.duplicate():
+			if parts.has(p):
+				_detach(p, push * randf_range(0.6, 1.1) + Vector3(randf_range(-2.5, 2.5), randf_range(3.0, 7.0), randf_range(-2.5, 2.5)))
+		_die(dir, true)
+		return
+	match part:
+		"Head":
+			_detach("Head", dir * 7.0 + Vector3.UP * 6.0)
+			Audio.play_at("head_pop", point, 2.0)
+			if parts.has("Torso"):
+				Effects.blood_spurt(parts["Torso"], _neck_local(), Vector3.UP, 3.0)
+			_die(dir, true)
+		"Torso":
+			torso_hp -= damage
+			_flinch = clampf(_flinch + damage / 60.0, 0.0, 1.0)
+			_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0
+			_state_t = minf(_state_t, 0.0)
+			velocity *= 0.3
+			if torso_hp <= 0.0:
+				Effects.blood_burst(point, dir, 60, true)
+				_die(dir, false)
+			else:
+				Audio.play_at(Audio.pick("granny_scream", 4), global_position, -4.0, 0.15)
+		_:
+			limb_hp[part] = limb_hp.get(part, LIMB_HP) - damage
+			if limb_hp[part] <= 0.0:
+				_detach(part, dir * 6.0 + Vector3.UP * 4.0)
+				Audio.play_at("limb_rip", point, 0.0)
+				var stump_parent: Node3D = parts["Torso"] if part.begins_with("Arm") and parts.has("Torso") else model
+				var stump_pos: Vector3 = rest[part].origin if part.begins_with("Leg") else (parts["Torso"].transform.affine_inverse() * rest[part]).origin if parts.has("Torso") else rest[part].origin
+				Effects.blood_spurt(stump_parent, stump_pos, Vector3.DOWN if part.begins_with("Leg") else Vector3(sign(stump_pos.x), -0.3, 0), 2.5)
+				if legs_left() == 0:
+					speed = 1.6
+				elif part.begins_with("Leg"):
+					speed *= 0.62
+				Audio.play_at(Audio.pick("granny_scream", 4), global_position, 0.0, 0.2)
+
+
+func _neck_local() -> Vector3:
+	if rest.has("Head") and parts.has("Torso"):
+		return (rest["Head"] as Transform3D).origin
+	return Vector3(0, 0.6, 0)
+
+
+func _detach(part: String, impulse: Vector3) -> void:
+	if not parts.has(part) or lost.has(part):
+		return
+	lost[part] = true
+	var node: Node3D = parts[part]
+	if hitboxes.has(part):
+		hitboxes[part].queue_free()
+		hitboxes.erase(part)
+	var rb := Effects.make_debris(node, impulse + velocity * 0.5, 25.0)
+	if rb:
+		Effects.blood_spurt(rb, Vector3.ZERO, Vector3.UP, 1.2)
+	parts.erase(part)
+
+
+## Running over with the car: she bursts apart.
+func run_over(car_velocity: Vector3) -> void:
+	if not is_alive():
+		return
+	Audio.play_at("car_hit", global_position, 2.0)
+	Audio.play_at(Audio.pick("gore_splat", 3), global_position, 0.0)
+	Effects.blood_burst(global_position + Vector3.UP, car_velocity.normalized() + Vector3.UP, 70, true)
+	for p in PARTS.duplicate():
+		if parts.has(p):
+			var imp := car_velocity * randf_range(0.5, 0.9) + Vector3(randf_range(-3, 3), randf_range(4, 9), randf_range(-3, 3))
+			_detach(p, imp)
+	_die(car_velocity, true)
+
+
+## A shotgun blast throws her back (or throws the corpse, if it killed her).
+func knockback(dir: Vector3, force: float) -> void:
+	if state == S.DEAD or force <= 0.0:
+		return
+	var d := Vector3(dir.x, 0.0, dir.z).normalized()
+	velocity = d * force + Vector3.UP * clampf(force * 0.35, 2.5, 7.0)
+	if is_alive() and state != S.AMBUSH:
+		state = S.STAGGER
+		_state_t = 0.0
+		_leap_cd = maxf(_leap_cd, 0.8)
+
+
+func start_chase(alarm := false) -> void:
+	if not is_alive() or state == S.AMBUSH:
+		return
+	if state == S.WANDER:
+		state = S.CHASE
+		_state_t = 0.0
+		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
+	wake_delay = -1.0
+	# she screams and the grannies around her join in
+	if alarm and Game.director:
+		for o in Game.director.nearby_grannies(global_position, 10.0):
+			if o != self and o.state == S.WANDER:
+				o.start_chase(false)
+
+
+func _die(dir: Vector3, gibbed: bool) -> void:
+	if not is_alive():
+		return
+	state = S.DYING
+	_state_t = 0.0
+	collision_layer = 0
+	for h in hitboxes.values():
+		h.queue_free()
+	hitboxes.clear()
+	Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
+	Effects.ground_splat(global_position, 2.2)
+	Game.add_kill()
+	if Game.director:
+		Game.director.on_granny_killed(self)
+	_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0
+	if gibbed and parts.is_empty():
+		_dead_t = 0.5
+
+
+# ------------------------------------------------------------------ behaviour
+
+func _physics_process(delta: float) -> void:
+	_state_t += delta
+	if state == S.DYING or state == S.DEAD:
+		_process_dead(delta)
+		return
+	if target == null or not is_instance_valid(target):
+		return
+	var goal := _goal_pos()
+	var to_p := goal - global_position
+	to_p.y = 0.0
+	var dist := to_p.length()
+	_leap_cd -= delta
+	_scream_t -= delta
+	if _scream_t <= 0.0:
+		_scream_t = randf_range(3.0, 7.0)
+		Audio.play_at(Audio.pick("granny_cackle", 2) if randf() < 0.5 else Audio.pick("granny_scream", 4), global_position, -6.0, 0.2)
+
+	var hspeed := 0.0
+	match state:
+		S.WANDER:
+			if wake_delay > 0.0:
+				wake_delay -= delta
+				if wake_delay <= 0.0:
+					start_chase(false)
+			if dist < aggro_radius:
+				start_chase(true)
+			else:
+				hspeed = _wander(delta)
+		S.CHASE:
+			if not arena and dist > leash:
+				# lost the player: stop following and loiter here
+				state = S.WANDER
+				home = global_position
+				_wander_goal = Vector3.INF
+				_path = PackedVector3Array()
+			var dir := _steer(delta, goal, dist)
+			_burst_t -= delta
+			if _burst_t <= 0.0:
+				_burst_t = randf_range(0.6, 2.2)
+				_burst = randf_range(0.8, 1.3)
+			var sp := speed * _burst * (1.0 - _flinch * 0.8)
+			velocity.x = lerpf(velocity.x, dir.x * sp, delta * 6.0)
+			velocity.z = lerpf(velocity.z, dir.z * sp, delta * 6.0)
+			if dir.length() > 0.1:
+				_face(dir, delta * 8.0)
+			hspeed = Vector2(velocity.x, velocity.z).length()
+			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable():
+				target.kill("granny", self)
+			elif dist < LEAP_RANGE and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead:
+				state = S.WINDUP
+				_state_t = 0.0
+				Audio.play_at("granny_jump", global_position, 2.0, 0.1)
+		S.WINDUP:
+			velocity.x = lerpf(velocity.x, 0.0, delta * 10.0)
+			velocity.z = lerpf(velocity.z, 0.0, delta * 10.0)
+			_face(to_p, delta * 12.0)
+			if _state_t > 0.32:
+				state = S.LEAP
+				_state_t = 0.0
+				var lead := target.velocity * 0.25
+				lead.y = 0.0
+				var aim := (goal + lead - global_position)
+				aim.y = 0.0
+				var power := LEAP_SPEED * (1.0 if legs_left() == 2 else 0.65)
+				velocity = aim.normalized() * minf(power, aim.length() * 2.6 + 4.0)
+				velocity.y = 5.5
+		S.LEAP:
+			hspeed = 0.0
+			if not target.is_dead and not target.is_invulnerable():
+				var d3 := (target.global_position + Vector3.UP * 0.9).distance_to(global_position + Vector3.UP * 0.9)
+				if d3 < KILL_RADIUS + 0.35:
+					target.kill("granny", self)
+			if is_on_floor() and _state_t > 0.15:
+				state = S.RECOVER
+				_state_t = 0.0
+				_leap_cd = randf_range(1.6, 2.6)
+		S.RECOVER:
+			velocity.x = lerpf(velocity.x, 0.0, delta * 6.0)
+			velocity.z = lerpf(velocity.z, 0.0, delta * 6.0)
+			_face(to_p, delta * 4.0)
+			if _state_t > 0.55:
+				state = S.CHASE
+		S.STAGGER:
+			# thrown back by a blast: slide, land, get up
+			if is_on_floor():
+				velocity.x = lerpf(velocity.x, 0.0, delta * 5.0)
+				velocity.z = lerpf(velocity.z, 0.0, delta * 5.0)
+				if _state_t > 0.35:
+					state = S.RECOVER
+					_state_t = 0.2
+			_flinch = 1.0
+		S.AMBUSH:
+			velocity = Vector3.ZERO
+	if not is_on_floor():
+		velocity.y -= 20.0 * delta
+	move_and_slide()
+	_flinch = maxf(_flinch - delta * 2.2, 0.0)
+	_animate(delta, hspeed)
+
+
+func _face(dir: Vector3, w: float) -> void:
+	if dir.length() < 0.01:
+		return
+	var yaw := atan2(dir.x, dir.z) + PI   # model front is -Z
+	rotation.y = lerp_angle(rotation.y, yaw, clampf(w, 0.0, 1.0))
+
+
+## What she runs at: the player on foot, the getaway car once he is driving.
+func _goal_pos() -> Vector3:
+	if Game.director and Game.director.has_method("chase_target"):
+		return Game.director.chase_target()
+	return target.global_position
+
+
+func _touches_player(r: float) -> bool:
+	var d := target.global_position - global_position
+	# jumping (or shotgun-jumping) over her head is safe
+	if d.y > 1.15 or d.y < -1.2:
+		return false
+	return Vector2(d.x, d.z).length() < r
+
+
+## Each granny comes from her own side (flank), zigzags across the line to the player
+## and follows a path to her own offset goal, so a crowd spreads out instead of forming a queue.
+func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
+	var map_b: MapBuilder = Game.map as MapBuilder
+	var direct := goal - global_position
+	direct.y = 0.0
+	var dn := direct.normalized() if direct.length() > 0.01 else Vector3.ZERO
+	var side := Vector3(-dn.z, 0.0, dn.x)
+	_flank_t -= delta
+	if _flank_t <= 0.0:
+		_flank_t = randf_range(2.5, 6.0)
+		_flank = clampf(_flank + randf_range(-1.0, 1.0), -1.0, 1.0)
+	var t := Time.get_ticks_msec() / 1000.0
+	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
+	if dist < 9.0 or map_b == null or not map_b.is_nav_ready:
+		return (dn + weave).normalized() + _separation()
+	_repath_t -= delta
+	if _repath_t <= 0.0:
+		_repath_t = randf_range(0.4, 0.9)
+		var sub_goal := goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+		var nav_map := get_world_3d().navigation_map
+		_path = NavigationServer3D.map_get_path(nav_map, global_position, sub_goal, true)
+		_path_i = 0
+	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < 1.2:
+		_path_i += 1
+	if _path_i < _path.size():
+		var d := _path[_path_i] - global_position
+		d.y = 0.0
+		return (d.normalized() + weave * 0.7).normalized() + _separation() * 0.8
+	return (dn + weave).normalized() + _separation()
+
+
+func _separation() -> Vector3:
+	var push := Vector3.ZERO
+	if Game.director == null:
+		return push
+	for o in Game.director.nearby_grannies(global_position, SEP_RADIUS):
+		if o == self:
+			continue
+		var d: Vector3 = global_position - o.global_position
+		d.y = 0.0
+		var l := d.length()
+		if l > 0.01:
+			push += d / l * (SEP_RADIUS - l)
+		else:
+			push += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+	return push * 0.9
+
+
+## Loiter around home: shuffle to a random spot, stand there muttering, repeat.
+func _wander(delta: float) -> float:
+	if home == Vector3.INF:
+		home = global_position
+	_wander_t -= delta
+	if _wander_goal == Vector3.INF or _wander_t <= 0.0:
+		_wander_t = randf_range(2.0, 5.0)
+		if randf() < 0.35:
+			_wander_goal = global_position   # stand still for a while
+		else:
+			var a := randf() * TAU
+			_wander_goal = home + Vector3(cos(a), 0, sin(a)) * randf_range(1.5, 7.0)
+	var d := _wander_goal - global_position
+	d.y = 0.0
+	var v := Vector3.ZERO
+	if d.length() > 0.6:
+		v = (d.normalized() + _separation()) * speed * 0.3
+		_face(d, delta * 4.0)
+	velocity.x = lerpf(velocity.x, v.x, delta * 4.0)
+	velocity.z = lerpf(velocity.z, v.z, delta * 4.0)
+	return Vector2(velocity.x, velocity.z).length()
+
+
+# ------------------------------------------------------------------ procedural animation
+
+func _animate(delta: float, hspeed: float) -> void:
+	var legs := legs_left()
+	_phase += delta * (4.0 + hspeed * 1.6)
+	_twitch_t -= delta
+	if _twitch_t <= 0.0:
+		_twitch_t = randf_range(0.06, 0.25)
+		_twitch = Vector3(randf_range(-0.5, 0.5), randf_range(-0.7, 0.7), randf_range(-0.5, 0.5))
+	var s := sin(_phase)
+	var run := clampf(hspeed / 4.0, 0.0, 1.0)
+	var lean := 0.35 * run
+	var body_y := 0.0
+	var body_pitch := 0.0
+
+	if state == S.WINDUP:
+		lean = 0.7
+		body_y = -0.15 * clampf(_state_t / 0.3, 0, 1)
+	elif state == S.LEAP:
+		lean = -0.2
+	if legs == 1:
+		_hop += delta * 7.0
+		body_y += absf(sin(_hop)) * 0.25 - 0.05
+	elif legs == 0:
+		body_pitch = 1.25
+
+	if legs > 0:
+		model.position.y = lerpf(model.position.y, body_y, delta * 12.0)
+	model.rotation.x = lerpf(model.rotation.x, -body_pitch, delta * 6.0)
+
+	if parts.has("Torso"):
+		var t: Transform3D = rest["Torso"]
+		var flinch_rot := _flinch * 0.9 * _flinch_dir
+		var tr := Basis.from_euler(Vector3(-lean + flinch_rot + sin(_phase * 2.0) * 0.05, sin(_phase) * 0.12, sin(_phase) * 0.08))
+		parts["Torso"].transform = Transform3D(tr * t.basis, t.origin)
+	if parts.has("Head"):
+		var h: Transform3D = rest["Head"]
+		var hb := Basis.from_euler(_twitch * 0.6 + Vector3(lean * 0.6, 0, 0))
+		parts["Head"].transform = Transform3D(hb * h.basis, h.origin)
+	for side: String in ["L", "R"]:
+		var sgn := 1.0 if side == "L" else -1.0
+		var leg: String = "Leg_" + side
+		var arm: String = "Arm_" + side
+		if parts.has(leg):
+			var lr: Transform3D = rest[leg]
+			var swing := s * sgn * 0.75 * run
+			if legs == 1:
+				swing = -0.3 + sin(_hop) * 0.2
+			if state == S.LEAP:
+				swing = -0.9 * sgn
+			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
+		if parts.has(arm):
+			var ar: Transform3D = rest[arm]
+			# arms stretched forward and clawing like a maniac
+			var reach := -1.4 - 0.4 * sin(_phase * 2.0 + sgn) * run
+			if state == S.WINDUP:
+				reach = -2.6
+			elif state == S.LEAP:
+				reach = -2.9
+			elif legs == 0:
+				reach = -2.2 + sin(_phase * 1.5 + sgn) * 0.8
+			var side_flail := sgn * (0.25 + 0.2 * sin(_phase * 3.0 + sgn * 2.0))
+			parts[arm].transform = Transform3D(Basis.from_euler(Vector3(reach, 0, side_flail)) * ar.basis, ar.origin)
+	if legs == 0:
+		_settle_crawl(delta)
+
+
+## Legless she crawls on her belly. Whatever the torso is doing (lean, flinch, blast), she rests
+## on the snow, not under it, with her body over her own position, so she can always be shot.
+func _settle_crawl(delta: float) -> void:
+	var to_local := global_transform.affine_inverse()
+	var body := AABB()
+	var first := true
+	for p in ["Torso", "Head"]:
+		if parts.has(p) and boxes.has(p):
+			var b: AABB = to_local * (parts[p] as Node3D).global_transform * (boxes[p] as AABB)
+			body = b if first else body.merge(b)
+			first = false
+	if first:
+		return
+	var w := minf(delta * 8.0, 1.0)
+	var low := body.position.y
+	model.position.y -= low * w if low > 0.0 else low   # sink gently, lift at once
+	model.position.z -= body.get_center().z * w
+
+
+func _process_dead(delta: float) -> void:
+	if state == S.DYING:
+		velocity.x = lerpf(velocity.x, 0.0, delta * 4.0)
+		velocity.z = lerpf(velocity.z, 0.0, delta * 4.0)
+		if not is_on_floor():
+			velocity.y -= 20.0 * delta
+		move_and_slide()
+		# collapse: tip over forward/back and drop to the ground
+		var k := clampf(_state_t / 0.55, 0.0, 1.0)
+		if legs_left() == 0:
+			# already on her belly: stay face down instead of swinging through the upright pose
+			model.rotation.x = lerpf(model.rotation.x, -1.45, k * 0.25)
+			_settle_crawl(delta)
+		else:
+			model.rotation.x = lerpf(model.rotation.x, 1.45 * _flinch_dir, k * 0.25)
+			model.position.y = lerpf(model.position.y, 0.15, k * 0.2)
+		if _state_t > 0.8:
+			state = S.DEAD
+			_state_t = 0.0
+			Effects.ground_splat(global_position + global_basis.z * 0.6 * _flinch_dir, 2.0)
+	elif state == S.DEAD:
+		if _state_t > 18.0:
+			model.position.y -= delta * 0.4
+			if _state_t > 21.0:
+				queue_free()

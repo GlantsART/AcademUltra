@@ -1,0 +1,1315 @@
+"""Build the Akademgorodok grey-box map from cached OSM data.
+
+Usage:
+    python tools/akadem/fetch_osm.py     # once, or to refresh the data
+    python tools/akadem/build_akadem.py
+
+Writes game/data/akadem/akadem_proto.json, game/data/akadem/ground.png and tools/akadem/preview.png.
+
+World axes: X = east, Z = south (Godot, north is -Z), metres. Real distances are squeezed:
+positions shrink by K_POS while each building (or cluster of touching buildings) shrinks only
+by K_SHAPE around its own centre, so walks get shorter but houses keep their size and shape.
+Map data (c) OpenStreetMap contributors, ODbL.
+"""
+import json
+import math
+import random
+import sys
+import time
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import dress  # noqa: E402
+import geom  # noqa: E402
+import style  # noqa: E402
+
+K_POS = 0.80                    # distance squeeze
+K_SHAPE_STEPS = (0.90, 0.85, 0.80)  # building scale, relaxed on conflicts
+BACKDROP = 420.0                # real metres of scenery (town and forest) around the play area
+GROUND_PX = 2.0                 # ground texture pixels per metre
+OUT_DIR = ROOT / 'game/data/akadem'
+
+# ---------------------------------------------------------------- OSM loading
+
+
+class OSM:
+    def __init__(self, files):
+        self.nodes, self.ntags, self.ways, self.rels = {}, {}, {}, {}
+        for f in files:
+            root = ET.parse(f).getroot()
+            for n in root.iter('node'):
+                self.nodes[n.get('id')] = (float(n.get('lat')), float(n.get('lon')))
+                t = {x.get('k'): x.get('v') for x in n.findall('tag')}
+                if t:
+                    self.ntags[n.get('id')] = t
+            for w in root.iter('way'):
+                self.ways[w.get('id')] = ({x.get('k'): x.get('v') for x in w.findall('tag')},
+                                          [r.get('ref') for r in w.findall('nd')])
+            for r in root.iter('relation'):
+                self.rels[r.get('id')] = ({x.get('k'): x.get('v') for x in r.findall('tag')},
+                                          [(m.get('type'), m.get('ref'), m.get('role')) for m in r.findall('member')])
+
+    def way_nodes(self, wid):
+        return [r for r in self.ways[wid][1] if r in self.nodes]
+
+    def rings(self, rid):
+        """Assemble multipolygon member ways into closed (outer, inner) node-id rings."""
+        out = {'outer': [], 'inner': []}
+        for role in out:
+            segs = [self.way_nodes(m[1]) for m in self.rels[rid][1]
+                    if m[0] == 'way' and m[2] == role and m[1] in self.ways]
+            segs = [s for s in segs if len(s) > 1]
+            while segs:
+                ring = segs.pop(0)
+                while ring[0] != ring[-1]:
+                    for i, s in enumerate(segs):
+                        if s[0] == ring[-1]:
+                            ring += s[1:]
+                        elif s[-1] == ring[-1]:
+                            ring += s[::-1][1:]
+                        elif s[-1] == ring[0]:
+                            ring = s[:-1] + ring
+                        elif s[0] == ring[0]:
+                            ring = s[::-1][:-1] + ring
+                        else:
+                            continue
+                        segs.pop(i)
+                        break
+                    else:
+                        break  # incomplete ring
+                if ring[0] == ring[-1] and len(ring) > 3:
+                    out[role].append(ring)
+        return out['outer'], out['inner']
+
+
+# ---------------------------------------------------------------- projection
+
+class Proj:
+    def __init__(self, lat0, lon0):
+        self.lat0, self.lon0 = lat0, lon0
+        f = math.radians(lat0)
+        self.mlat = 111132.954 - 559.822 * math.cos(2 * f) + 1.175 * math.cos(4 * f)
+        self.mlon = 111412.84 * math.cos(f) - 93.5 * math.cos(3 * f)
+
+    def __call__(self, ll):
+        return ((ll[1] - self.lon0) * self.mlon, -(ll[0] - self.lat0) * self.mlat)
+
+
+def sq(p):  # squeeze a free point (roads, areas, trees)
+    return (p[0] * K_POS, p[1] * K_POS)
+
+
+def r2(p):
+    return [round(p[0], 2), round(p[1], 2)]
+
+
+# ---------------------------------------------------------------- classification
+
+RESIDENTIAL = {'apartments', 'residential', 'house', 'detached', 'semidetached_house', 'terrace', 'dormitory'}
+PUBLIC = {'university', 'school', 'kindergarten', 'college', 'hospital', 'public', 'civic', 'government',
+          'church', 'sports_hall', 'sports_centre', 'clinic', 'library', 'museum', 'theatre'}
+COMMERCIAL = {'retail', 'commercial', 'shop', 'supermarket', 'office', 'hotel', 'kiosk', 'mall'}
+UTILITY = {'garage', 'garages', 'shed', 'service', 'industrial', 'warehouse', 'roof', 'transformer_tower',
+           'bunker', 'hut', 'greenhouse', 'construction', 'carport', 'storage_tank', 'boiler_house'}
+DEFAULT_LEVELS = {'apartments': 5, 'residential': 5, 'dormitory': 5, 'house': 2, 'detached': 2,
+                  'semidetached_house': 2, 'university': 4, 'school': 3, 'kindergarten': 2, 'hospital': 4,
+                  'retail': 1, 'commercial': 2, 'office': 3, 'hotel': 5, 'public': 2, 'civic': 2}
+LOW_HEIGHT = {'garage': 2.7, 'garages': 2.7, 'shed': 2.4, 'kiosk': 2.8, 'transformer_tower': 3.5,
+              'bunker': 1.6, 'carport': 2.6, 'hut': 2.6, 'greenhouse': 2.6, 'service': 3.0}
+
+ROAD_W = {'trunk': 14, 'primary': 12, 'secondary': 11, 'tertiary': 8, 'unclassified': 6.5,
+          'residential': 6.5, 'living_street': 5.5, 'service': 4.0, 'pedestrian': 4.0, 'footway': 2.2,
+          'cycleway': 2.0, 'path': 1.6, 'track': 2.6, 'steps': 2.0, 'bridleway': 1.6}
+CAR_ROADS = {'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service'}
+MARKED = {'trunk', 'primary', 'secondary', 'tertiary'}
+
+STREET_SHORT = [('проспект Академика ', 'пр. ак. '), ('улица Академика ', 'ул. ак. '), (' проспект', ' пр.'),
+                ('проспект ', 'пр. '), (' улица', ''), ('улица ', ''), (' проезд', ' пр-д'), ('проезд ', 'пр-д ')]
+
+# Ground palette (winter): base snow, then areas painted in AREA_ORDER, then dressing extras.
+GROUND = {'base': (236, 240, 246), 'school': (233, 236, 241), 'grass': (240, 243, 248),
+          'forest': (224, 231, 239), 'paved': (203, 206, 212), 'parking': (190, 193, 200),
+          'pitch': (226, 232, 240), 'playground': (240, 235, 228), 'construction': (206, 197, 186),
+          'water': (216, 228, 239), 'ice': (206, 224, 241), 'plaza': (186, 184, 182)}
+AREA_ORDER = ['school', 'grass', 'forest', 'paved', 'parking', 'pitch', 'playground', 'construction', 'water']
+
+
+def area_class(t):
+    if t.get('natural') == 'wood' or t.get('landuse') == 'forest':
+        return 'forest'
+    if t.get('natural') == 'water' or t.get('landuse') in ('reservoir', 'basin'):
+        return 'water'
+    if t.get('landuse') == 'construction':
+        return 'construction'
+    if t.get('amenity') == 'parking' and t.get('parking', 'surface') == 'surface':
+        return 'parking'
+    if t.get('leisure') in ('pitch', 'track', 'stadium', 'ice_rink'):
+        return 'pitch'
+    if t.get('leisure') == 'playground':
+        return 'playground'
+    if t.get('highway') in ('pedestrian', 'footway', 'service') and t.get('area') == 'yes' or 'area:highway' in t:
+        return 'paved'
+    if t.get('landuse') in ('grass', 'meadow', 'recreation_ground', 'village_green') or \
+            t.get('leisure') in ('park', 'garden') or t.get('natural') in ('grassland', 'scrub', 'heath'):
+        return 'grass'
+    if t.get('amenity') in ('school', 'kindergarten', 'university', 'college') or t.get('landuse') == 'education':
+        return 'school'
+    return None
+
+
+def num(v):
+    if not v:
+        return None
+    best = None
+    for part in v.replace(',', '.').replace('-', ';').split(';'):
+        try:
+            x = float(part.strip().split()[0])
+            best = x if best is None else max(best, x)
+        except (ValueError, IndexError):
+            pass
+    return best
+
+
+def heights(t, area):
+    """(base, top) in metres."""
+    kind = t.get('building') or t.get('building:part') or 'yes'
+    top = num(t.get('height'))
+    lv = num(t.get('building:levels'))
+    if top is None:
+        if lv is not None:
+            top = lv * 3.0 + 0.8 + (num(t.get('roof:levels')) or 0) * 2.0
+        elif kind in LOW_HEIGHT:
+            top = LOW_HEIGHT[kind]
+        elif kind == 'roof':
+            top = 3.6
+        else:
+            levels = DEFAULT_LEVELS.get(kind, 2 if area > 150 else 1)
+            top = levels * 3.0 + 0.8
+    base = num(t.get('min_height'))
+    if base is None:
+        ml = num(t.get('building:min_level'))
+        base = ml * 3.0 if ml else 0.0
+    if kind == 'roof' and base == 0:
+        base = max(0.0, top - 0.5)
+    return round(base, 2), round(max(top, base + 0.5), 2)
+
+
+def category(t):
+    kind = t.get('building') or t.get('building:part') or 'yes'
+    if kind in RESIDENTIAL:
+        return 'residential'
+    if kind in PUBLIC:
+        return 'public'
+    if kind in COMMERCIAL:
+        return 'commercial'
+    if kind in UTILITY:
+        return 'utility'
+    if t.get('amenity') or t.get('shop') or t.get('name'):
+        return 'public'
+    return 'other'
+
+
+def short_street(s):
+    for a, b in STREET_SHORT:
+        s = s.replace(a, b)
+    return s.strip()
+
+
+# Landmarks the story needs. Matched by tags (ids change when someone remaps a building).
+KEY_BUILDINGS = [
+    ('ngu_new', 'Новый корпус НГУ', lambda t: t.get('addr:street') == 'улица Пирогова' and t.get('addr:housenumber') == '1'),
+    ('ngu_main', 'Главный корпус НГУ', lambda t: t.get('addr:street') == 'улица Пирогова' and t.get('addr:housenumber') == '2'),
+    ('dorm4', 'Общага №4', lambda t: t.get('addr:street') == 'улица Пирогова' and t.get('addr:housenumber') == '8'),
+    ('dorm5', 'Общага №5', lambda t: t.get('addr:street') == 'улица Пирогова' and t.get('addr:housenumber') == '14'),
+    ('dom_uchenyh', 'Дом учёных', lambda t: t.get('addr:street') == 'Морской проспект' and t.get('addr:housenumber') == '23'),
+    ('yarche', 'Ярче!', lambda t: 'Ярче' in t.get('name', '') and 'building' in t),
+    ('tsvetnoy', 'Цветной проезд', lambda t: t.get('addr:street') == 'Цветной проезд'),
+]
+KEY_STOP = 'Цветной проезд'
+
+
+# ---------------------------------------------------------------- main build
+
+def main():
+    t0 = time.time()
+    cache = HERE / 'cache'
+    files = [cache / 'area.osm'] + sorted((cache / 'relations').glob('*.osm'))
+    osm = OSM(files)
+    fetched = (cache / 'fetched.txt').read_text(encoding='utf-8').strip() if (cache / 'fetched.txt').exists() else '?'
+    bll = json.loads((HERE / 'boundary.json').read_text(encoding='utf-8'))['latlon']
+    lat0 = sum(p[0] for p in bll) / len(bll)
+    lon0 = sum(p[1] for p in bll) / len(bll)
+    proj = Proj(lat0, lon0)
+    boundary = [proj(p) for p in bll]                      # real metres
+    bx0, bz0, bx1, bz1 = geom.bbox(boundary)
+    rect = (bx0 - BACKDROP, bz0 - BACKDROP, bx1 + BACKDROP, bz1 + BACKDROP)  # real metres
+
+    def pts_of(refs):
+        return [proj(osm.nodes[r]) for r in refs if r in osm.nodes]
+
+    def in_rect(p, pad=0.0):
+        return rect[0] - pad <= p[0] <= rect[2] + pad and rect[1] - pad <= p[1] <= rect[3] + pad
+
+    def in_play(p):
+        return geom.inside(p, boundary)
+
+    # ---------------------------------------------------------- buildings (real metres)
+    raw = []  # dict(tags, outer, holes, osm)
+    for wid, (t, refs) in osm.ways.items():
+        if 'building' in t and t.get('building') != 'no' and t.get('building:part', 'no') == 'no' or \
+                ('building:part' in t and t['building:part'] != 'no'):
+            ring = geom.clean_ring(pts_of(refs))
+            if len(ring) >= 3:
+                raw.append({'tags': t, 'outer': ring, 'holes': [], 'osm': f'w{wid}',
+                            'part': 'building' not in t or t.get('building:part', 'no') != 'no'})
+    for rid, (t, _) in osm.rels.items():
+        if t.get('type') == 'multipolygon' and 'building' in t:
+            outers, inners = osm.rings(rid)
+            for o in outers:
+                ring = geom.clean_ring(pts_of(o))
+                if len(ring) < 3:
+                    continue
+                holes = [geom.clean_ring(pts_of(i)) for i in inners]
+                holes = [h for h in holes if len(h) >= 3 and geom.inside(h[0], ring)]
+                raw.append({'tags': t, 'outer': ring, 'holes': holes, 'osm': f'r{rid}', 'part': False})
+    # outer ways of building relations carry no building tag themselves; skip duplicates by geometry
+    seen = set()
+    blds = []
+    for b in raw:
+        b['area'] = abs(geom.signed_area(b['outer'])) - sum(abs(geom.signed_area(h)) for h in b['holes'])
+        b['c'] = geom.centroid(b['outer'])
+        key = (round(b['c'][0], 1), round(b['c'][1], 1), b['part'])
+        if b['area'] < 12 or not in_rect(b['c']) or key in seen:
+            continue
+        seen.add(key)
+        blds.append(b)
+    outlines = [b for b in blds if not b['part']]
+    parts = [b for b in blds if b['part']]
+    # attach parts to the outline that contains them; outlines with parts are drawn as parts
+    for p in parts:
+        host = None
+        for o in outlines:
+            if geom.inside(p['c'], o['outer']) and not any(geom.inside(p['c'], h) for h in o['holes']):
+                if host is None or o['area'] < host['area']:
+                    host = o
+        p['host'] = host
+        if host is not None:
+            host.setdefault('parts', []).append(p)
+    solids = []  # what gets extruded
+    for o in outlines:
+        if o.get('parts'):
+            for p in o['parts']:
+                p['parent'] = o
+                solids.append(p)
+        else:
+            o['parent'] = o
+            solids.append(o)
+    for p in parts:
+        if p['host'] is None:
+            p['parent'] = p
+            solids.append(p)
+
+    # landmarks: tag the outline (parent) and inherit to its parts
+    for o in outlines + [p for p in parts if p['host'] is None]:
+        for key, title, test in KEY_BUILDINGS:
+            if test(o['tags']):
+                o['key'] = key
+                break
+    for s in solids:
+        s['key'] = s['parent'].get('key', '')
+        s['play'] = in_play(s['parent']['c'])
+
+    # ---------------------------------------------------------- clusters for the squeeze
+    groups = list(range(len(solids)))
+
+    def find(i):
+        while groups[i] != i:
+            groups[i] = groups[groups[i]]
+            i = groups[i]
+        return i
+
+    boxes = [geom.bbox(s['outer']) for s in solids]
+    cell = defaultdict(list)
+    for i, bb in enumerate(boxes):
+        for gx in range(int((bb[0] - 4) // 40), int((bb[2] + 4) // 40) + 1):
+            for gz in range(int((bb[1] - 4) // 40), int((bb[3] + 4) // 40) + 1):
+                cell[gx, gz].append(i)
+    for members in cell.values():
+        for a in range(len(members)):
+            for b in range(a + 1, len(members)):
+                i, j = members[a], members[b]
+                if find(i) == find(j):
+                    continue
+                if solids[i]['parent'] is solids[j]['parent']:
+                    groups[find(i)] = find(j)
+                    continue
+                bi, bj = boxes[i], boxes[j]
+                if bi[0] - 4 > bj[2] or bj[0] - 4 > bi[2] or bi[1] - 4 > bj[3] or bj[1] - 4 > bi[3]:
+                    continue
+                if geom.ring_dist(solids[i]['outer'], solids[j]['outer']) < 4.0:
+                    groups[find(i)] = find(j)
+    gmembers = defaultdict(list)
+    for i in range(len(solids)):
+        gmembers[find(i)].append(i)
+    gcentre = {}
+    for g, mem in gmembers.items():
+        w = sum(max(solids[i]['area'], 1) for i in mem)
+        gcentre[g] = (sum(solids[i]['c'][0] * max(solids[i]['area'], 1) for i in mem) / w,
+                      sum(solids[i]['c'][1] * max(solids[i]['area'], 1) for i in mem) / w)
+
+    # ---------------------------------------------------------- roads (squeezed)
+    roads = []
+    for wid, (t, refs) in osm.ways.items():
+        hw = t.get('highway')
+        if hw not in ROAD_W or t.get('area') == 'yes' or t.get('tunnel') in ('yes', 'building_passage'):
+            continue
+        if hw == 'footway' and t.get('footway') == 'crossing':
+            pass  # keep: short zebra pieces
+        width = ROAD_W[hw]
+        if hw in CAR_ROADS and hw != 'service':
+            lanes = num(t.get('lanes'))
+            if lanes:
+                width = max(width, lanes * 3.4 + 1.0)
+        if hw == 'service':
+            width = {'driveway': 3.5, 'parking_aisle': 5.0, 'alley': 3.5}.get(t.get('service'), width)
+        for run in geom.clip_polyline_rect(pts_of(refs), rect):
+            roads.append({'cls': hw, 'w': round(width, 1), 'pts': [sq(p) for p in run],
+                          'name': t.get('name', ''), 'oneway': t.get('oneway') == 'yes',
+                          'crossing': t.get('footway') == 'crossing', 'osm': f'w{wid}'})
+
+    # ---------------------------------------------------------- raster helpers (squeezed space)
+    srect = (rect[0] * K_POS, rect[1] * K_POS, rect[2] * K_POS, rect[3] * K_POS)
+    W = int(math.ceil((srect[2] - srect[0]) * GROUND_PX))
+    H = int(math.ceil((srect[3] - srect[1]) * GROUND_PX))
+
+    def px(p):
+        return ((p[0] - srect[0]) * GROUND_PX, (p[1] - srect[1]) * GROUND_PX)
+
+    def road_mask(classes, extra=0.0):
+        im = Image.new('L', (W, H), 0)
+        d = ImageDraw.Draw(im)
+        for r in roads:
+            if r['cls'] in classes:
+                w = max(1, int(round((r['w'] + extra) * GROUND_PX)))
+                pts = [px(p) for p in r['pts']]
+                d.line(pts, fill=255, width=w, joint='curve')
+                rad = w / 2
+                for q in (pts[0], pts[-1]):
+                    d.ellipse([q[0] - rad, q[1] - rad, q[0] + rad, q[1] + rad], fill=255)
+        return np.asarray(im) > 0
+
+    car_mask = road_mask(CAR_ROADS, 0.6)
+
+    def place(s, k):
+        g = find(solids.index(s)) if 'gi' not in s else s['gi']
+        c = gcentre[g]
+        f = lambda p: (c[0] * K_POS + (p[0] - c[0]) * k, c[1] * K_POS + (p[1] - c[1]) * k)
+        return [f(p) for p in s['outer']], [[f(p) for p in h] for h in s['holes']]
+
+    for i, s in enumerate(solids):
+        s['gi'] = find(i)
+
+    def raster_group(g, k):
+        """Local mask of a group's footprint: (x0, y0, bool array)."""
+        polys = [place(solids[i], k) for i in gmembers[g]]
+        allp = [px(p) for o, _ in polys for p in o]
+        x0 = max(0, int(min(p[0] for p in allp)) - 1)
+        y0 = max(0, int(min(p[1] for p in allp)) - 1)
+        x1 = min(W, int(max(p[0] for p in allp)) + 2)
+        y1 = min(H, int(max(p[1] for p in allp)) + 2)
+        if x1 <= x0 or y1 <= y0:
+            return x0, y0, np.zeros((0, 0), bool)
+        im = Image.new('L', (x1 - x0, y1 - y0), 0)
+        d = ImageDraw.Draw(im)
+        for o, holes in polys:
+            d.polygon([(p[0] - x0, p[1] - y0) for p in map(px, o)], fill=255)
+            for h in holes:
+                d.polygon([(p[0] - x0, p[1] - y0) for p in map(px, h)], fill=0)
+        return x0, y0, np.asarray(im) > 0
+
+    gk = {g: K_SHAPE_STEPS[0] for g in gmembers}
+    for step in range(len(K_SHAPE_STEPS)):
+        count = np.zeros((H, W), np.uint8)
+        masks = {}
+        for g in gmembers:
+            x0, y0, m = raster_group(g, gk[g])
+            masks[g] = (x0, y0, m)
+            if m.size:
+                count[y0:y0 + m.shape[0], x0:x0 + m.shape[1]] += m
+        bad = []
+        for g, (x0, y0, m) in masks.items():
+            if not m.size:
+                continue
+            sub = count[y0:y0 + m.shape[0], x0:x0 + m.shape[1]]
+            hits_bld = int(((sub > 1) & m).sum())
+            hits_road = int((car_mask[y0:y0 + m.shape[0], x0:x0 + m.shape[1]] & m).sum())
+            if hits_bld > 2 or hits_road > 6:
+                bad.append(g)
+        print(f'squeeze pass {step}: {len(bad)} of {len(gmembers)} clusters in conflict')
+        if not bad or step == len(K_SHAPE_STEPS) - 1:
+            break
+        for g in bad:
+            gk[g] = K_SHAPE_STEPS[min(K_SHAPE_STEPS.index(gk[g]) + 1, len(K_SHAPE_STEPS) - 1)]
+    bld_mask = count > 0
+    sboundary = [sq(p) for p in boundary]
+
+    def poly_mask(rings, holes=()):
+        im = Image.new('L', (W, H), 0)
+        d = ImageDraw.Draw(im)
+        for r in rings:
+            d.polygon([px(p) for p in r], fill=255)
+        for r in holes:
+            d.polygon([px(p) for p in r], fill=0)
+        return np.asarray(im) > 0
+
+    def cell(q):
+        return int((q[0] - srect[0]) * GROUND_PX), int((q[1] - srect[1]) * GROUND_PX)
+
+    def look_up(mask, q):
+        ix, iy = cell(q)
+        return 0 <= ix < W and 0 <= iy < H and bool(mask[iy, ix])
+
+    play_mask = poly_mask([sboundary])
+    play_m10 = dilate(play_mask, int(10 * GROUND_PX))
+    play_m40 = dilate(play_mask, int(40 * GROUND_PX))
+
+    # ---------------------------------------------------------- area masks (ground classes)
+    area_polys = defaultdict(list)  # cls -> list of (outer, holes) squeezed
+    pitches = []
+    for wid, (t, refs) in osm.ways.items():
+        cls = area_class(t)
+        if cls and refs and refs[0] == refs[-1]:
+            ring = pts_of(refs)
+            if len(ring) > 3:
+                area_polys[cls].append(([sq(p) for p in ring], []))
+                if t.get('leisure') == 'pitch':
+                    pitches.append(([sq(p) for p in geom.clean_ring(ring)], t.get('sport', '')))
+    for rid, (t, _) in osm.rels.items():
+        cls = area_class(t)
+        if cls and t.get('type') == 'multipolygon':
+            outers, inners = osm.rings(rid)
+            hs = [[sq(p) for p in pts_of(i)] for i in inners]
+            for o in outers:
+                area_polys[cls].append(([sq(p) for p in pts_of(o)], hs))
+    masks_area = {}
+    for cls in AREA_ORDER:
+        polys = area_polys.get(cls, [])
+        masks_area[cls] = poly_mask([o for o, _ in polys], [h for _, hs in polys for h in hs])
+
+    all_paths = road_mask(set(ROAD_W), 2.0)
+    foot_mask = road_mask(set(ROAD_W) - CAR_ROADS, 0.4)
+    pad = int(3 * GROUND_PX)
+    bpad = dilate(bld_mask, pad)
+
+    # ---------------------------------------------------------- streets index (for "which side faces the street")
+    streets = dress.SegIndex(40.0)
+    for r in roads:
+        if r['cls'] in MARKED | {'unclassified', 'residential', 'living_street', 'pedestrian'}:
+            for a, b in zip(r['pts'], r['pts'][1:]):
+                streets.add(a, b, r['cls'])
+
+    def street_dist(p):
+        return streets.dist(p, 120.0)
+
+    # ---------------------------------------------------------- export buildings with their looks
+    out_b, bwalls, residential = [], [], []
+    entrances, balconies, roofprops, domes = [], [], [], []
+    rng_b = random.Random(1961)
+    for s in solids:
+        k = gk[s['gi']]
+        o, hs = place(s, k)
+        verts, tris = geom.triangulate(o, hs)
+        n_outer = len(o)
+        rings = [list(range(n_outer))]
+        off = n_outer
+        for h in hs:
+            rings.append(list(range(off, off + len(h))))
+            off += len(h)
+        base, top = heights(s['tags'], s['area'])
+        pt = s['parent']['tags']
+        ring_out = [verts[i] for i in rings[0]]
+        holes_out = [[verts[i] for i in r] for r in rings[1:]]
+        area_sq = abs(geom.signed_area(ring_out)) - sum(abs(geom.signed_area(h)) for h in holes_out)
+        lv = num(s['tags'].get('building:levels')) or (num(pt.get('building:levels')) if not s['part'] else None)
+        lv = int(lv) if lv else max(1, int(round((top - base - 0.8) / 3.0)))
+        part = {'base': base, 'top': top, 'area': area_sq, 'n': len(ring_out), 'levels': lv,
+                'round': style.round_part(ring_out, area_sq), 'osm': s['parent']['osm'] + s['osm']}
+        look = style.building_look(s['tags'], pt, s['key'], part)
+        if s['key'] == 'yarche':
+            top = max(top, 5.0)
+        ws = style.wall_styles(ring_out, holes_out, look)
+        roof, rv, rt = look['roof'], None, None
+        if roof == 'hip':
+            hr = style.hip_roof(ring_out, top)
+            if hr:
+                rv, rt, _ = hr
+            else:
+                roof = 'flat'
+        if roof == 'dome':
+            c = geom.centroid(ring_out)
+            r = math.sqrt(max(area_sq, 1) / math.pi)
+            dh = r * 0.9
+            wall_top = max(base + 1.5, top - dh)
+            domes.append({'p': r2(c), 'y': round(wall_top, 2), 'r': round(r, 2), 'h': round(top - wall_top, 2),
+                          'col': look['dome'], 'flag': top > 35})
+            top = wall_top
+            roof = 'flat'
+        addr = ''
+        if pt.get('addr:street') and pt.get('addr:housenumber'):
+            addr = f"{short_street(pt['addr:street'])}, {pt['addr:housenumber']}"
+        b = {'v': [r2(p) for p in verts], 'rings': rings, 'tris': tris, 'base': base, 'top': round(top, 2),
+             'cat': category(pt), 'key': s['key'], 'play': s['play'], 'name': pt.get('name', ''), 'addr': addr,
+             'osm': s['parent']['osm'], 'kind': pt.get('building', 'yes'), 'a': look['arch'],
+             'c': look['main'], 'c2': look['acc'], 'c3': look['plinth'], 'ws': ws,
+             'f': [round(x, 2) for x in look['f']], 'roof': roof, 'seed': round(rng_b.random(), 3)}
+        if rv:
+            b['rv'], b['rt'] = rv, rt
+        out_b.append(b)
+        bw = {'ring': ring_out, 'edges': style.edge_list(ring_out),
+              'lens': [math.dist(a, c) for a, c in style.edge_list(ring_out)], 'look': look, 'b': b, 'solid': s}
+        bwalls.append(bw)
+        if s['play'] or s['key']:
+            ents, balcs, rps = style.facade_details(b, look, ring_out, street_dist,
+                                                    style.stable_rng(part['osm'] + 'details'))
+            entrances += ents
+            balconies += balcs
+            roofprops += rps
+            bw['ents'] = ents
+            if look['arch'] in dress.RESIDENTIAL_ARCH and base < 0.5:
+                residential.append({'ring': ring_out, 'ents': ents, 'arch': look['arch']})
+
+    # ---------------------------------------------------------- bus stops, crossings
+    def nearest_road(p, classes=CAR_ROADS):
+        best = (math.inf, None, None)
+        for r in roads:
+            if r['cls'] not in classes:
+                continue
+            for a, b in zip(r['pts'], r['pts'][1:]):
+                d = geom.seg_dist(p, a, b)
+                if d < best[0]:
+                    best = (d, r, (a, b))
+        return best
+
+    stops = []
+    seen_stops = []
+    for nid, t in osm.ntags.items():
+        if not (t.get('highway') == 'bus_stop' or t.get('public_transport') == 'platform'):
+            continue
+        p = sq(proj(osm.nodes[nid]))
+        if not (srect[0] <= p[0] <= srect[2] and srect[1] <= p[1] <= srect[3]):
+            continue
+        name = t.get('name', 'Остановка')
+        if any(math.dist(p, q) < 12 and n == name for q, n in seen_stops):
+            continue
+        seen_stops.append((p, name))
+        d, r, seg = nearest_road(p)
+        yaw = 0.0
+        if r is not None:
+            a, b = seg
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            ln = math.hypot(dx, dz) or 1
+            nx, nz = -dz / ln, dx / ln
+            # which side of the road is the platform on?
+            side = 1 if (p[0] - a[0]) * nx + (p[1] - a[1]) * nz >= 0 else -1
+            need = r['w'] / 2 + 2.5
+            if d < need:
+                p = (p[0] + nx * side * (need - d), p[1] + nz * side * (need - d))
+            # shelter faces the road: its local +Z points away from the road
+            yaw = math.degrees(math.atan2(nx * side, nz * side))
+        stops.append({'p': r2(p), 'yaw': round(yaw, 1), 'name': name, 'key': name.startswith(KEY_STOP),
+                      'play': geom.inside(p, sboundary)})
+
+    crossings = []
+    for nid, t in osm.ntags.items():
+        if t.get('highway') != 'crossing' and t.get('crossing') is None:
+            continue
+        if t.get('crossing') in ('no', 'informal', 'unmarked'):
+            continue
+        p = sq(proj(osm.nodes[nid]))
+        d, r, seg = nearest_road(p, MARKED | {'residential', 'unclassified'})
+        if r is None or d > 1.5:
+            continue
+        a, b = seg
+        ln = math.dist(a, b) or 1
+        crossings.append({'p': r2(p), 'd': [round((b[0] - a[0]) / ln, 3), round((b[1] - a[1]) / ln, 3)], 'w': r['w'],
+                          'big': r['cls'] in MARKED})
+
+    # ---------------------------------------------------------- dressing: yards, streets, signs
+    class Ctx:
+        pass
+    ctx = Ctx()
+    ctx.rng = random.Random(20261219)
+    ctx.W, ctx.H, ctx.PX, ctx.srect = W, H, GROUND_PX, srect
+    ctx.cell = cell
+    ctx.bld, ctx.bld_far, ctx.car = bld_mask, dilate(bld_mask, int(7 * GROUND_PX)), car_mask
+    ctx.paths_tight, ctx.paths_wide, ctx.area = foot_mask, all_paths, masks_area
+    ctx.in_play = lambda q: look_up(play_mask, q)
+    ctx.in_play_margin = lambda q, m=40: look_up(play_m40, q)
+    dr = dress.Dresser(ctx)
+    # one record per OSM outline (its biggest piece) for plates and names
+    parents = {}
+    for bw in bwalls:
+        par = id(bw['solid']['parent'])
+        if par not in parents or abs(geom.signed_area(bw['ring'])) > abs(geom.signed_area(parents[par]['bw']['ring'])):
+            pt = bw['solid']['parent']['tags']
+            addr = None
+            if pt.get('addr:street') and pt.get('addr:housenumber'):
+                addr = (short_street(pt['addr:street']), pt['addr:housenumber'])
+            parents[par] = {'bw': bw, 'addr': addr, 'arch': bw['look']['arch'], 'name': pt.get('name', ''),
+                            'tags': pt}
+    fronts = landmark_signs(dr, bwalls, parents.values(), entrances, street_dist)
+    for s in stops:  # keep shelters clear
+        dr.mark(tuple(s['p']), 3.0)
+    for e in entrances:
+        dr.mark((e[0], e[1]), 2.0)
+    dr.courts(pitches)
+    osm_play_nodes = [sq(proj(osm.nodes[nid])) for nid, t in osm.ntags.items() if t.get('leisure') == 'playground']
+    dr.playgrounds([o for o, _ in area_polys.get('playground', [])], osm_play_nodes, residential)
+    dr.parking([o for o, _ in area_polys.get('parking', [])],
+               [r for r in roads if r['cls'] == 'service' and r['w'] <= 4.0])
+    dr.lamps(roads, crossings)
+    dr.yards(residential)
+    dr.snowdrifts()
+
+    # shop signs from OSM points and shop buildings
+    edge_index = dress.SegIndex(30.0)
+    for bi, bw in enumerate(bwalls):
+        if bw['b']['play'] or bw['b']['key']:
+            for ei, (a, b) in enumerate(bw['edges']):
+                edge_index.add(a, b, (bi, ei))
+    pois = []
+    for nid, t in osm.ntags.items():
+        if t.get('name') or t.get('shop') or t.get('amenity') == 'pharmacy':
+            pois.append((sq(proj(osm.nodes[nid])), t))
+    for wid, (t, refs) in osm.ways.items():
+        if 'building' in t and (t.get('shop') or t.get('amenity')) and t.get('name'):
+            ring = pts_of(refs)
+            if len(ring) > 2:
+                pois.append((sq(geom.centroid(ring)), t))
+    dr.shop_signs(pois, bwalls, edge_index, street_dist)
+
+    # address plates (one set per outline, on its biggest piece)
+    dr.plates(parents.values(), street_dist)
+
+    # ---------------------------------------------------------- ground texture
+    ground = Image.new('RGB', (W, H), GROUND['base'])
+    gd = ImageDraw.Draw(ground)
+    outer_forest = ~play_m10 & ~ctx.bld_far & ~all_paths & ~masks_area['parking'] & ~masks_area['water'] & \
+        ~masks_area['construction'] & ~masks_area['pitch'] & ~masks_area['paved']
+    for cls in AREA_ORDER:
+        m = masks_area[cls] | (outer_forest if cls == 'forest' else False)
+        ground.paste(GROUND[cls], (0, 0, W, H), Image.fromarray((m * 255).astype(np.uint8)))
+    extra = defaultdict(lambda: Image.new('L', (W, H), 0))
+    for cls, ring in dr.extra_paint:
+        ImageDraw.Draw(extra[cls]).polygon([px(p) for p in ring], fill=255)
+    for cls, m in extra.items():
+        ground.paste(GROUND[cls], (0, 0, W, H), m)
+        masks_area[cls] = masks_area.get(cls, np.zeros((H, W), bool)) | (np.asarray(m) > 0)
+    if 'plaza' in extra:  # stone slabs: a 2 m checker in front of the landmarks
+        yy, xx = np.mgrid[0:H, 0:W]
+        chk = (((xx // int(2 * GROUND_PX)) + (yy // int(2 * GROUND_PX))) % 2).astype(bool)
+        sel = (np.asarray(extra['plaza']) > 0) & chk
+        a = np.asarray(ground).copy()
+        a[sel] = np.clip(a[sel].astype(np.int16) + 9, 0, 255).astype(np.uint8)
+        ground = Image.fromarray(a)
+    # soft snow noise so large fields are not flat
+    arr = np.asarray(ground).astype(np.int16)
+    rs = np.random.default_rng(5)
+    low = np.asarray(Image.fromarray((rs.random((H // 16 + 1, W // 16 + 1)) * 255).astype(np.uint8))
+                     .resize((W, H), Image.BICUBIC)).astype(np.int16) - 128
+    arr += (low // 22)[..., None] + rs.integers(-2, 3, (H, W, 1), dtype=np.int16)
+    ground = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    ground.save(OUT_DIR / 'ground.png', optimize=True)
+
+    # ---------------------------------------------------------- trees: forest, yards, alleys, bushes
+    rng = random.Random(20261219)
+    blocked = all_paths | car_mask | masks_area['parking'] | masks_area['pitch'] | masks_area['playground'] | \
+        masks_area['paved'] | masks_area['construction'] | masks_area['water'] | bpad | dr.occ
+    if 'ice' in masks_area:
+        blocked |= masks_area['ice']
+    forest = masks_area['forest'] | outer_forest
+    trees = []
+
+    def add_tree(p, kind, scale):
+        trees.extend([round(p[0], 2), round(p[1], 2), kind, round(scale, 2), int(look_up(play_m10, p))])
+
+    def forest_kind():
+        r = rng.random()
+        return 0 if r < 0.5 else 1 if r < 0.68 else 2 if r < 0.76 else 3
+
+    def yard_kind():
+        r = rng.random()
+        return 3 if r < 0.42 else 1 if r < 0.62 else 0 if r < 0.76 else 2 if r < 0.9 else 4
+
+    SCALE = {0: (0.8, 1.15), 1: (0.8, 1.2), 2: (0.75, 1.3), 3: (0.8, 1.3), 4: (0.8, 1.4)}
+    for spacing, mask, chance, kind_fn in ((6.0, forest, 0.85, forest_kind),
+                                           (8.5, ~forest & play_m40, 0.5, yard_kind)):
+        z = srect[1] + spacing / 2
+        while z < srect[3]:
+            x = srect[0] + spacing / 2
+            while x < srect[2]:
+                p = (x + rng.uniform(-0.45, 0.45) * spacing, z + rng.uniform(-0.45, 0.45) * spacing)
+                ix, iy = cell(p)
+                if 0 <= ix < W and 0 <= iy < H and mask[iy, ix] and not blocked[iy, ix] and rng.random() < chance:
+                    kd = kind_fn()
+                    add_tree(p, kd, rng.uniform(*SCALE[kd]))
+                x += spacing
+            z += spacing
+    # alleys along the streets of the play area
+    for r in roads:
+        if r['cls'] not in MARKED | {'unclassified', 'residential', 'living_street'}:
+            continue
+        acc = rng.uniform(0, 9)
+        for a, b in zip(r['pts'], r['pts'][1:]):
+            L = math.dist(a, b)
+            if L < 0.1:
+                continue
+            d = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+            n = (-d[1], d[0])
+            t = acc
+            while t < L:
+                for side in (-1, 1):
+                    off = r['w'] / 2 + rng.uniform(3.4, 5.0)
+                    p = (a[0] + d[0] * t + n[0] * off * side, a[1] + d[1] * t + n[1] * off * side)
+                    ix, iy = cell(p)
+                    if 0 <= ix < W and 0 <= iy < H and play_m40[iy, ix] and not blocked[iy, ix] \
+                            and rng.random() < 0.55:
+                        kd = 3 if rng.random() < 0.55 else (1 if rng.random() < 0.55 else 2)
+                        add_tree(p, kd, rng.uniform(*SCALE[kd]))
+                t += 9.0
+            acc = t - L
+    # bushes under the windows
+    for bw in bwalls:
+        if not bw['b']['play'] or bw['look']['arch'] in ('garage', 'utility', 'kiosk') or bw['b']['base'] > 0.5:
+            continue
+        for (a, b), L in zip(bw['edges'], bw['lens']):
+            if L < 8:
+                continue
+            d = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+            n = (d[1], -d[0])
+            t = rng.uniform(1.5, 4)
+            while t < L - 1.5:
+                p = (a[0] + d[0] * t + n[0] * 2.0, a[1] + d[1] * t + n[1] * 2.0)
+                ix, iy = cell(p)
+                if 0 <= ix < W and 0 <= iy < H and not (all_paths[iy, ix] or car_mask[iy, ix] or dr.occ[iy, ix]
+                                                         or bld_mask[iy, ix]) and rng.random() < 0.35:
+                    trees.extend([round(p[0], 2), round(p[1], 2), 4, round(rng.uniform(0.7, 1.2), 2), 0])
+                t += rng.uniform(4.5, 8)
+
+    # ---------------------------------------------------------- labels (debug overlay, L key)
+    labels = []
+    key_labels = set()
+    by_parent = defaultdict(list)
+    for s, b in zip(solids, out_b):
+        by_parent[id(s['parent'])].append((s, b))
+    for items in by_parent.values():
+        s, b = items[0]
+        if not b['play'] and not b['key']:
+            continue
+        allv = [p for _, bb in items for p in bb['v']]
+        c = (sum(p[0] for p in allv) / len(allv), sum(p[1] for p in allv) / len(allv))
+        top = max(bb['top'] for _, bb in items)
+        title = next((t for k, t, _ in KEY_BUILDINGS if k == b['key']), '')
+        if b['key'] and b['key'] != 'tsvetnoy':
+            if b['key'] in key_labels:  # landmark split into several outlines: one label for all
+                continue
+            kv = [p for bb in out_b if bb['key'] == b['key'] for p in bb['v']]
+            kc = (sum(p[0] for p in kv) / len(kv), sum(p[1] for p in kv) / len(kv))
+            ktop = max(bb['top'] for bb in out_b if bb['key'] == b['key'])
+            key_labels.add(b['key'])
+            text = title + (f"\n{b['addr']}" if b['addr'] else '')
+            labels.append({'p': r2(kc), 'y': round(ktop + 6, 1), 'text': text, 'kind': 'key', 'key': b['key']})
+        elif b['name'] or b['addr']:
+            text = '\n'.join(x for x in (b['name'], b['addr']) if x)
+            labels.append({'p': r2(c), 'y': round(top + 2.5, 1), 'text': text,
+                           'kind': 'tsvetnoy' if b['key'] == 'tsvetnoy' else 'building'})
+
+    street_labels = []
+    by_name = defaultdict(list)
+    for r in roads:
+        if r['name'] and r['cls'] in CAR_ROADS | {'pedestrian'}:
+            by_name[r['name']].append(r)
+    for name, rs in by_name.items():
+        placed = []
+        for r in sorted(rs, key=lambda r: -sum(math.dist(a, b) for a, b in zip(r['pts'], r['pts'][1:]))):
+            acc = 0.0
+            for a, b in zip(r['pts'], r['pts'][1:]):
+                seg = math.dist(a, b)
+                t = 40.0 - acc
+                while t < seg:
+                    p = (a[0] + (b[0] - a[0]) * t / seg, a[1] + (b[1] - a[1]) * t / seg)
+                    if geom.inside(p, sboundary) and all(math.dist(p, q) > 130 for q in placed):
+                        placed.append(p)
+                        street_labels.append({'p': r2(p), 'y': 3.2, 'text': short_street(name), 'kind': 'street'})
+                    t += 40.0
+                acc = (acc + seg) % 40.0 if seg < 40 else 0.0
+    labels += street_labels
+    # construction sites: OSM may lag behind (e.g. NSU campus buildings opened in 2026)
+    for o, _ in area_polys.get('construction', []):
+        c = geom.centroid(o)
+        if geom.inside(c, sboundary) and abs(geom.signed_area(o)) > 800:
+            labels.append({'p': r2(c), 'y': 6.0, 'text': 'Стройплощадка по OSM\n(уточнить, что там сейчас)',
+                           'kind': 'building'})
+
+    # ---------------------------------------------------------- key points & spawn
+    def centre_of(key):
+        pts = [p for b in out_b if b['key'] == key for p in b['v']]
+        return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)) if pts else None
+
+    def key_mask(key):
+        im = Image.new('L', (W, H), 0)
+        d = ImageDraw.Draw(im)
+        for b in out_b:
+            if b['key'] == key:
+                d.polygon([px(b['v'][i]) for i in b['rings'][0]], fill=255)
+        return np.asarray(im) > 0
+
+    def street_view(name_part):
+        """Stand on the pavement of a named street and look along it (for the Цветной проезд houses)."""
+        rs = [r for r in roads if name_part in r['name']]
+        if not rs:
+            return None
+        r = max(rs, key=lambda r: sum(math.dist(a, b) for a, b in zip(r['pts'], r['pts'][1:])))
+        pts = r['pts']
+        total = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+        def at(f):
+            want = total * f
+            for a, b in zip(pts, pts[1:]):
+                L = math.dist(a, b)
+                if want <= L and L > 0:
+                    t = want / L
+                    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+                want -= L
+            return pts[-1], (1.0, 0.0)
+        for f in (0.3, 0.25, 0.35, 0.2, 0.4):
+            (x, z), d = at(f)
+            for side in (1, -1):
+                off = r['w'] / 2 + 2.2
+                q = (x - d[1] * off * side, z + d[0] * off * side)
+                ix, iy = cell(q)
+                if 0 <= ix < W and 0 <= iy < H and not bpad[iy, ix] and not dr.occ[iy, ix] \
+                        and geom.inside(q, sboundary):
+                    look, _ = at(min(1.0, f + 0.4))
+                    return q, look
+        return None
+
+    def stand_point(key):
+        """Open ground near the landmark with a clear line of sight to it; prefers footpaths."""
+        c = centre_of(key)
+        if c is None:
+            return None
+        if key == 'tsvetnoy':
+            sv = street_view('Цветной')
+            if sv:
+                return sv
+        km = key_mask(key)
+        others = bld_mask & ~km
+        tallest = max(b['top'] for b in out_b if b['key'] == key)
+        ideal = min(40.0, max(14.0, tallest * 0.9))
+
+        def clear_view(q, target):
+            steps = int(math.dist(q, target) * GROUND_PX)
+            for k in range(steps):
+                t = k / max(steps, 1)
+                jx, jy = cell((q[0] + (target[0] - q[0]) * t, q[1] + (target[1] - q[1]) * t))
+                if km[jy, jx]:
+                    return True
+                if others[jy, jx]:
+                    return False
+            return True
+
+        if key in fronts:
+            # stand in front of the sign / main door so the landmark reads at once
+            (fx, fz), n, L = fronts[key]
+            t = (-n[1], n[0])
+            fd = max(ideal, 22.0)
+            for dist in (fd, fd * 0.8, fd * 1.25, fd * 0.6, fd * 1.5, 10.0):
+                for side in (0.0, 4.0, -4.0, 8.0, -8.0):
+                    q = (fx + n[0] * dist + t[0] * side, fz + n[1] * dist + t[1] * side)
+                    ix, iy = cell(q)
+                    if not (0 <= ix < W and 0 <= iy < H) or bpad[iy, ix] or dr.occ[iy, ix] or \
+                            not geom.inside(q, sboundary):
+                        continue
+                    if clear_view(q, (fx, fz)):
+                        return q, (fx, fz)
+        best = None
+        for b in out_b:
+            if b['key'] != key:
+                continue
+            for i in b['rings'][0]:
+                v = b['v'][i]
+                out = (v[0] - c[0], v[1] - c[1])
+                ln = math.hypot(*out) or 1
+                for dist in (10, 16, 24, 32, 42):
+                    q = (v[0] + out[0] / ln * dist, v[1] + out[1] / ln * dist)
+                    ix, iy = cell(q)
+                    if not (0 <= ix < W and 0 <= iy < H) or bpad[iy, ix] or dr.occ[iy, ix] or \
+                            not geom.inside(q, sboundary):
+                        continue
+                    # walk towards the building centre until we touch it; any other house blocks the view
+                    if not clear_view(q, c):
+                        continue
+                    on_path = all_paths[iy, ix] and not car_mask[iy, ix]
+                    score = 3 * on_path + 2 * (not forest[iy, ix]) + car_mask[iy, ix] - 0.08 * abs(dist - ideal)
+                    if best is None or score > best[0]:
+                        best = (score, q)
+        return (best[1] if best else (c[0], c[1] + 30)), c
+
+    keypoints = []
+    tsv_stops = [s for s in stops if s['key']]
+    if tsv_stops:
+        c = (sum(s['p'][0] for s in tsv_stops) / len(tsv_stops), sum(s['p'][1] for s in tsv_stops) / len(tsv_stops))
+        keypoints.append({'id': 'tsvetnoy_stop', 'name': 'Остановка «Цветной проезд»', 'p': r2(c), 'look': r2(c),
+                          'beacon': r2(c)})
+    for key, title, _ in KEY_BUILDINGS:
+        c = centre_of(key)
+        if c is None:
+            print(f'WARNING: landmark {key} not found')
+            continue
+        sp, look = stand_point(key)
+        keypoints.append({'id': key, 'name': title if key != 'tsvetnoy' else 'Дома на Цветном проезде',
+                          'p': r2(sp), 'look': r2(look), 'beacon': r2(c)})
+    # stop markers stand slightly off the shelter
+    for kp in keypoints:
+        if kp['id'] == 'tsvetnoy_stop':
+            s0 = tsv_stops[0]
+            a = math.radians(s0['yaw'])
+            kp['p'] = r2((s0['p'][0] - math.sin(a) * 7, s0['p'][1] - math.cos(a) * 7))
+            kp['look'] = s0['p']
+            kp['beacon'] = s0['p']
+
+    # spawn: Жемчужная x Университетский (as in IDEAS.md), else the Цветной проезд stop
+    spawn = None
+    names = {}
+    for r in roads:
+        names.setdefault(r['name'], []).append(r)
+    zh = [r for n, rs in names.items() if 'Жемчужная' in n for r in rs]
+    un = [r for n, rs in names.items() if 'Университетский' in n for r in rs]
+    best = (math.inf, None)
+    for r1 in zh:
+        for p in r1['pts']:
+            for r2_ in un:
+                for a, b in zip(r2_['pts'], r2_['pts'][1:]):
+                    d = geom.seg_dist(p, a, b)
+                    if d < best[0]:
+                        best = (d, p)
+    if best[1] is not None and best[0] < 5 and geom.inside(best[1], sboundary):
+        spawn = best[1]
+    if spawn is None:
+        spawn = tuple(keypoints[0]['p'])
+    target = next((k for k in keypoints if k['id'] == 'tsvetnoy_stop'), keypoints[0])
+    yaw = math.degrees(math.atan2(-(target['p'][0] - spawn[0]), -(target['p'][1] - spawn[1])))
+    keypoints.insert(0, {'id': 'spawn', 'name': 'Старт: Жемчужная × Университетский', 'p': r2(spawn),
+                         'look': target['p'], 'beacon': r2(spawn)})
+    # clear trees and props right around the teleport spots
+    kept = []
+    for i in range(0, len(trees), 5):
+        if all(math.dist((trees[i], trees[i + 1]), k['p']) > 6.0 for k in keypoints):
+            kept += trees[i:i + 5]
+    trees = kept
+    for model, arr in dr.props.items():
+        keep = []
+        for i in range(0, len(arr), 5):
+            if all(math.dist((arr[i], arr[i + 1]), k['p']) > 3.0 for k in keypoints):
+                keep += arr[i:i + 5]
+        dr.props[model] = keep
+
+    # ---------------------------------------------------------- write
+    data = {
+        'version': 2,
+        'generated': time.strftime('%Y-%m-%d %H:%M'),
+        'osm_fetched': fetched,
+        'attribution': 'Map data © OpenStreetMap contributors, ODbL',
+        'origin_latlon': [round(lat0, 7), round(lon0, 7)],
+        'k_pos': K_POS, 'k_shape': list(K_SHAPE_STEPS),
+        'ground': {'texture': 'res://data/akadem/ground.png', 'rect': [round(v, 2) for v in srect],
+                   'color': list(GROUND['base'])},
+        'boundary': [r2(p) for p in sboundary],
+        'spawn': {'p': r2(spawn), 'yaw_deg': round(yaw, 1)},
+        'keypoints': keypoints,
+        'buildings': out_b,
+        'domes': domes,
+        'entrances': entrances,
+        'balconies': balconies,
+        'roofprops': roofprops,
+        'roads': [{'cls': r['cls'], 'w': r['w'], 'pts': [r2(p) for p in r['pts']], 'name': r['name'],
+                   'oneway': r['oneway'], 'mark': r['cls'] in MARKED and not r['oneway']} for r in roads],
+        'crossings': crossings,
+        'stops': stops,
+        'props': dict(dr.props),
+        'rinks': dr.rinks,
+        'signs': dr.signs,
+        'labels': labels,
+        'trees': trees,
+    }
+    (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
+                                               encoding='utf-8')
+    render_preview(data, ground, srect, HERE / 'preview.png')
+    play_b = [b for b in out_b if b['play']]
+    ks = defaultdict(int)
+    for g in gk.values():
+        ks[g] += 1
+    nprops = {m: len(a) // 5 for m, a in dr.props.items()}
+    arch = defaultdict(int)
+    for b in play_b:
+        arch[b['a']] += 1
+    print(f"AKADEM_OK buildings={len(out_b)} (play {len(play_b)}) roads={len(roads)} stops={len(stops)} "
+          f"crossings={len(crossings)} trees={len(trees) // 5} labels={len(labels)} signs={len(dr.signs)} "
+          f"entrances={len(entrances)} balconies={len(balconies) // 5} roofprops={len(roofprops)} "
+          f"rinks={len(dr.rinks)} new_playgrounds={len(dr.new_playgrounds)} domes={len(domes)}\n"
+          f"  props={nprops}\n  arch={dict(arch)}\n"
+          f"  ground={W}x{H} squeeze={dict(ks)} keys={[k['id'] for k in keypoints]} t={time.time() - t0:.1f}s")
+
+
+def dilate(m, k):
+    """Square dilation by k pixels (no wrap-around)."""
+    if k <= 0:
+        return m.copy()
+    out = m.copy()
+    for d in range(1, k + 1):
+        out[:, d:] |= m[:, :-d]
+        out[:, :-d] |= m[:, d:]
+    m2 = out.copy()
+    for d in range(1, k + 1):
+        out[d:, :] |= m2[:-d, :]
+        out[:-d, :] |= m2[d:, :]
+    return out
+
+
+def landmark_signs(dr, bwalls, parents, entrances, street_dist):
+    """Big letters and plates that make the story landmarks readable (see tools/akadem/REFERENCES.md)."""
+    def facing_edge(bw, min_len=6.0, others=()):
+        """The longest street-facing wall that is really outside (not buried in another part)."""
+        best = None
+        for ei, (a, b) in enumerate(bw['edges']):
+            L = bw['lens'][ei]
+            if L < min_len:
+                continue
+            n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)
+            mid = ((a[0] + b[0]) / 2 + n[0] * 8, (a[1] + b[1]) / 2 + n[1] * 8)
+            if geom.inside(mid, bw['ring']):
+                continue
+            near = ((a[0] + b[0]) / 2 + n[0] * 1.0, (a[1] + b[1]) / 2 + n[1] * 1.0)
+            if any(o is not bw and o['b']['base'] < 2.0 and geom.inside(near, o['ring']) for o in others):
+                continue
+            sc = street_dist(mid) - 0.15 * L
+            if best is None or sc < best[0]:
+                best = (sc, ei)
+        return None if best is None else best[1]
+
+    def best_front(cands, min_len, others):
+        best = None
+        for bw in cands:
+            ei = facing_edge(bw, min_len, others)
+            if ei is None:
+                continue
+            a, b = bw['edges'][ei]
+            L = bw['lens'][ei]
+            n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)
+            sc = street_dist(((a[0] + b[0]) / 2 + n[0] * 8, (a[1] + b[1]) / 2 + n[1] * 8)) - 0.6 * bw['b']['top']
+            if best is None or sc < best[0]:
+                best = (sc, bw, ei)
+        return (None, None) if best is None else best[1:]
+
+    def drop_entrances_on(bw):
+        ring = bw['ring']
+        keep = [e for e in entrances if not (min(geom.seg_dist((e[0], e[1]), a, b) for a, b in bw['edges']) < 0.3
+                                             and abs(e[3] - bw['b']['base']) < 0.1)]
+        entrances[:] = keep
+
+    fronts = {}
+
+    def forecourt(p, n, width, depth):
+        """Paved apron in front of a landmark door; kept free of trees, lamps and benches."""
+        t = (-n[1], n[0])
+        hw = width / 2
+        ring = [(p[0] + t[0] * s * hw + n[0] * d, p[1] + t[1] * s * hw + n[1] * d)
+                for s, d in ((-1, 0.3), (1, 0.3), (1.0, depth), (-1.0, depth))]
+        dr.extra_paint.append(('plaza', ring))
+        k = 0.0
+        while k <= depth:
+            j = -hw
+            while j <= hw:
+                dr.mark((p[0] + t[0] * j + n[0] * k, p[1] + t[1] * j + n[1] * k), 1.6)
+                j += 2.5
+            k += 2.5
+
+    def add_entrance(bw, ei, kind, court=None):
+        a, b = bw['edges'][ei]
+        L = bw['lens'][ei]
+        n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L)
+        p = ((a[0] + b[0]) / 2 + n[0] * 0.05, (a[1] + b[1]) / 2 + n[1] * 0.05)
+        fronts[bw['b']['key']] = (p, n, L)
+        if court:
+            forecourt(p, n, *court)
+        entrances.append([round(p[0], 2), round(p[1], 2), round(math.degrees(math.atan2(n[0], n[1])), 1),
+                          round(bw['b']['base'], 2), kind])
+
+    for key in ('dom_uchenyh', 'ngu_new', 'ngu_main', 'yarche'):
+        parts = [bw for bw in bwalls if bw['b']['key'] == key]
+        if not parts:
+            continue
+        if key == 'dom_uchenyh':
+            hall = max(parts, key=lambda bw: bw['b']['top'])
+            ei = facing_edge(hall, 12, parts)
+            if ei is not None:
+                L = hall['lens'][ei]
+                # the big letters sit high on the blank tiled cube, above the dark glazed ground floor
+                hy = hall['b']['base'] + max(5.0, (hall['b']['top'] - hall['b']['base']) * 0.7)
+                dr.name_plate(hall, ei, 'ДОМ УЧЁНЫХ СО РАН', 'letters', y=hy, fg='#3A3027', h=1.5, w=min(L - 2, 17))
+                drop_entrances_on(hall)
+                add_entrance(hall, ei, 1, court=(min(L + 6, 34), 18))
+        elif key == 'ngu_new':
+            pyl = [bw for bw in parts if bw['look']['style'] == style.S_PYLON]
+            tower, ei = best_front(pyl, 8, parts)
+            if tower is not None:
+                drop_entrances_on(tower)
+                add_entrance(tower, ei, 3, court=(26, 22))
+                L = tower['lens'][ei]
+                dr.name_plate(tower, ei, 'НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ\nУНИВЕРСИТЕТ', 'board', y=7.4,
+                              bg='#24303A', fg='#E9C770', h=1.5, w=min(L - 1, 13))
+        elif key == 'ngu_main':
+            main = max(parts, key=lambda bw: abs(geom.signed_area(bw['ring'])))
+            ei = facing_edge(main, 20, parts)
+            if ei is not None:
+                drop_entrances_on(main)
+                add_entrance(main, ei, 4, court=(22, 18))
+                dr.name_plate(main, ei, 'НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ УНИВЕРСИТЕТ', 'canopy', y=3.55,
+                              bg='#2A2E33', fg='#F2F2EE', h=0.62, w=11.6)
+        elif key == 'yarche':
+            shop = max(parts, key=lambda bw: abs(geom.signed_area(bw['ring'])))
+            ei = facing_edge(shop, 8, parts)
+            if ei is not None:
+                L = shop['lens'][ei]
+                dr.name_plate(shop, ei, 'Ярче!', 'big', y=shop['b']['top'] - 1.0, bg='#FFD200', fg='#A3122A',
+                              h=1.5, w=min(L - 1.5, 12))
+                drop_entrances_on(shop)
+                add_entrance(shop, ei, 2, court=(12, 6))
+                codes = shop['b']['ws'][0]
+                codes[ei] = style.S_SHOP + 16 * style.GF_SHOP
+    # names of public buildings and dorms next to their main door
+    for pr in parents:
+        name = pr['name']
+        bw = pr['bw']
+        if not name or not bw['b']['play'] or pr['arch'] in ('garage', 'utility', 'kiosk', 'shop'):
+            continue
+        if bw['b']['key'] in ('dom_uchenyh', 'ngu_new', 'ngu_main', 'yarche'):
+            continue
+        ents = [e for e in entrances if min(geom.seg_dist((e[0], e[1]), a, b) for a, b in bw['edges']) < 0.3]
+        if ents:
+            e = ents[len(ents) // 2]
+            if bw['b']['key'] and bw['b']['key'] not in fronts:
+                ya = math.radians(e[2])
+                fronts[bw['b']['key']] = ((e[0], e[1]), (math.sin(ya), math.cos(ya)), 0.0)
+            ei = min(range(len(bw['edges'])), key=lambda i: geom.seg_dist((e[0], e[1]), *bw['edges'][i]))
+            a, b = bw['edges'][ei]
+            u = math.dist(a, (e[0], e[1]))
+            L = bw['lens'][ei]
+            w = max(1.8, min(4.2, 0.16 * len(name) + 0.9))
+            u = u + 1.9 + w / 2 if u + 1.9 + w < L else u - 1.9 - w / 2
+            if 0 < u - w / 2 and u + w / 2 < L:
+                dr.name_plate(bw, ei, name, 'name', y=bw['b']['base'] + 2.0, h=0.9, w=w, u=u)
+        else:
+            ei = facing_edge(bw, 6)
+            if ei is not None:
+                dr.name_plate(bw, ei, name, 'name', y=bw['b']['base'] + 2.4, h=0.9,
+                              w=max(1.8, min(4.2, 0.16 * len(name) + 0.9)))
+    # unnamed landmarks (the dorms): their middle door is the front
+    for key in ('dorm4', 'dorm5'):
+        if key in fronts:
+            continue
+        parts = [bw for bw in bwalls if bw['b']['key'] == key]
+        ents = [e for e in entrances for bw in parts
+                if min(geom.seg_dist((e[0], e[1]), a, b) for a, b in bw['edges']) < 0.3]
+        if ents:
+            e = ents[len(ents) // 2]
+            ya = math.radians(e[2])
+            fronts[key] = ((e[0], e[1]), (math.sin(ya), math.cos(ya)), 0.0)
+    return fronts
+
+
+# ---------------------------------------------------------------- preview
+
+CAT_RGB = {'residential': (150, 160, 175), 'public': (190, 160, 120), 'commercial': (110, 150, 190),
+           'utility': (120, 120, 120), 'other': (165, 165, 165)}
+KEY_RGB = {'ngu_new': (40, 110, 220), 'ngu_main': (90, 140, 220), 'dorm4': (230, 130, 40),
+           'dorm5': (230, 100, 40), 'dom_uchenyh': (150, 80, 180), 'yarche': (40, 170, 80),
+           'tsvetnoy': (225, 190, 40)}
+
+
+def font(size, bold=False):
+    for f in (('C:/Windows/Fonts/arialbd.ttf' if bold else 'C:/Windows/Fonts/arial.ttf'),
+              'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'):
+        try:
+            return ImageFont.truetype(f, size)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def render_preview(d, ground, srect, dest, scale=1.0):
+    W, H = int((srect[2] - srect[0]) * scale), int((srect[3] - srect[1]) * scale)
+    im = ground.resize((W, H), Image.LANCZOS).convert('RGB')
+    dr = ImageDraw.Draw(im)
+    P = lambda p: ((p[0] - srect[0]) * scale, (p[1] - srect[1]) * scale)
+    trees = d['trees']
+    for i in range(0, len(trees), 5):
+        x, y = P((trees[i], trees[i + 1]))
+        dr.point((x, y), fill=(120, 150, 130) if trees[i + 2] == 0 else (160, 175, 150))
+    for r in sorted(d['roads'], key=lambda r: r['w']):
+        col = (120, 124, 132) if r['cls'] in CAR_ROADS else (176, 180, 186)
+        dr.line([P(p) for p in r['pts']], fill=col, width=max(1, int(r['w'] * scale)), joint='curve')
+    for b in d['buildings']:
+        col = KEY_RGB.get(b['key'], CAT_RGB[b['cat']])
+        if not b['play'] and not b['key']:
+            col = tuple(int(c * 0.35 + 200 * 0.65) for c in col)
+        for ri, ring in enumerate(b['rings']):
+            dr.polygon([P(b['v'][i]) for i in ring], fill=col if ri == 0 else GROUND['base'], outline=(60, 60, 70))
+    bd = [P(p) for p in d['boundary']]
+    dr.line(bd + bd[:1], fill=(150, 150, 165), width=1)
+    pcol = {'car': (200, 60, 60), 'swing': (240, 140, 20), 'slide': (240, 140, 20), 'climber': (240, 140, 20),
+            'carousel': (240, 140, 20), 'sandbox': (240, 140, 20), 'bench': (120, 80, 50),
+            'street_lamp': (90, 90, 90), 'kit:lamp_mushroom': (90, 90, 90), 'trash_container': (40, 120, 60)}
+    for model, arr in d.get('props', {}).items():
+        col = pcol.get('car' if model.startswith('car_') else model)
+        if col is None:
+            continue
+        for i in range(0, len(arr), 5):
+            x, y = P((arr[i], arr[i + 1]))
+            dr.rectangle([x - 1, y - 1, x + 1, y + 1], fill=col)
+    for rk in d.get('rinks', []):
+        x, y = P((rk[0], rk[1]))
+        dr.rectangle([x - rk[3] / 2 * scale, y - rk[4] / 2 * scale, x + rk[3] / 2 * scale, y + rk[4] / 2 * scale],
+                     outline=(60, 110, 200))
+    for sg in d.get('signs', []):
+        x, y = P(sg['p'])
+        dr.point((x, y), fill=(220, 0, 160))
+    for s in d['stops']:
+        x, y = P(s['p'])
+        dr.rectangle([x - 3, y - 3, x + 3, y + 3], fill=(230, 40, 140) if s['key'] else (60, 60, 200))
+    f_small, f_key = font(11), font(15, True)
+    for lb in d['labels']:
+        if lb['kind'] == 'street':
+            dr.text(P(lb['p']), lb['text'], font=f_small, fill=(70, 70, 80), anchor='mm')
+    for k in d['keypoints']:
+        x, y = P(k['look'])
+        dr.ellipse([x - 5, y - 5, x + 5, y + 5], outline=(200, 0, 0), width=2)
+        dr.text((x + 8, y - 8), k['name'], font=f_key, fill=(20, 20, 30), stroke_width=3, stroke_fill=(255, 255, 255))
+    x, y = P(d['spawn']['p'])
+    dr.polygon([(x, y - 9), (x - 7, y + 6), (x + 7, y + 6)], fill=(220, 0, 0))
+    dr.text((10, 10), f"Академгородок, прототип. Сжатие расстояний ×{K_POS}. {d['attribution']}",
+            font=font(14, True), fill=(30, 30, 40))
+    im.save(dest)
+
+
+if __name__ == '__main__':
+    main()

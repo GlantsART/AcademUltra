@@ -1,0 +1,111 @@
+﻿00:00.156  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a34380'
+00:00.156  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:58:02 | INFO: Starting glTF 2.0 export
+18:58:02 | INFO: Extracting primitive: Arm_LGeometry
+18:58:02 | INFO: Primitives created: 3
+18:58:02 | INFO: Extracting primitive: Arm_RGeometry
+18:58:02 | INFO: Primitives created: 3
+18:58:02 | INFO: Extracting primitive: HeadGeometry
+18:58:02 | INFO: Primitives created: 9
+18:58:02 | INFO: Extracting primitive: Leg_LGeometry
+18:58:02 | INFO: Primitives created: 4
+18:58:02 | INFO: Extracting primitive: Leg_RGeometry
+18:58:02 | INFO: Primitives created: 4
+18:58:02 | INFO: Extracting primitive: TorsoGeometry
+18:58:02 | INFO: Primitives created: 7
+18:58:02 | INFO: Finished glTF 2.0 export in 0.0752561092376709 s
+00:06.328  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\anton.png'
+
+ASSET_OK anton tris=2796
+  Torso (0.0, 0.0, 0.88)
+  Head (0.0, 0.008, 1.448)
+  Arm_L (-0.194, -0.004, 1.369)
+  Arm_R (0.194, -0.004, 1.369)
+  Leg_L (-0.098, 0.0, 0.875)
+  Leg_R (0.098, 0.0, 0.875)
+18:58:07 | INFO: Starting glTF 2.0 export
+18:58:07 | INFO: Extracting primitive: Arm_LGeometry
+18:58:07 | INFO: Primitives created: 5
+18:58:07 | INFO: Extracting primitive: Arm_RGeometry
+18:58:07 | INFO: Primitives created: 5
+18:58:07 | INFO: Extracting primitive: WeaponGeometry
+18:58:07 | INFO: Primitives created: 1
+18:58:07 | INFO: Extracting primitive: HeadGeometry
+18:58:07 | INFO: Primitives created: 13
+18:58:07 | INFO: Extracting primitive: Leg_LGeometry
+18:58:07 | INFO: Primitives created: 5
+18:58:07 | INFO: Extracting primitive: Leg_RGeometry
+18:58:07 | INFO: Primitives created: 5
+18:58:07 | INFO: Extracting primitive: TorsoGeometry
+18:58:07 | INFO: Primitives created: 5
+18:58:07 | INFO: Finished glTF 2.0 export in 0.07231545448303223 s
+00:06.594  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\granny_1.png'
+
+ASSET_OK granny_1 tris=3300
+  Torso (0.0, -0.026, 0.85)
+  Head (0.0, 0.065, 1.245)
+  Arm_L (-0.195, -0.038, 1.132)
+  Arm_R (0.195, -0.038, 1.132)
+  Leg_L (-0.107, -0.035, 0.821)
+  Leg_R (0.107, -0.035, 0.821)
+  Weapon (0.333, 0.172, 0.695)
+18:58:08 | INFO: Starting glTF 2.0 export
+18:58:08 | INFO: Extracting primitive: Arm_LGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: Arm_RGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: WeaponGeometry
+18:58:08 | INFO: Primitives created: 3
+18:58:08 | INFO: Extracting primitive: HeadGeometry
+18:58:08 | INFO: Primitives created: 14
+18:58:08 | INFO: Extracting primitive: Leg_LGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: Leg_RGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: TorsoGeometry
+18:58:08 | INFO: Primitives created: 6
+18:58:08 | INFO: Finished glTF 2.0 export in 0.10895371437072754 s
+00:06.906  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\granny_2.png'
+
+ASSET_OK granny_2 tris=3476
+  Torso (0.0, -0.026, 0.85)
+  Head (0.0, 0.065, 1.245)
+  Arm_L (-0.195, -0.038, 1.132)
+  Arm_R (0.195, -0.038, 1.132)
+  Leg_L (-0.107, -0.035, 0.821)
+  Leg_R (0.107, -0.035, 0.821)
+  Weapon (0.333, 0.172, 0.695)
+18:58:08 | INFO: Starting glTF 2.0 export
+18:58:08 | INFO: Extracting primitive: Arm_LGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: Arm_RGeometry
+18:58:08 | INFO: Primitives created: 5
+18:58:08 | INFO: Extracting primitive: WeaponGeometry
+18:58:08 | INFO: Primitives created: 3
+18:58:08 | INFO: Extracting primitive: HeadGeometry
+18:58:08 | INFO: Primitives created: 13
+18:58:08 | INFO: Extracting primitive: Leg_LGeometry
+18:58:08 | INFO: Primitives created: 6
+18:58:08 | INFO: Extracting primitive: Leg_RGeometry
+18:58:08 | INFO: Primitives created: 6
+18:58:08 | INFO: Extracting primitive: TorsoGeometry
+18:58:08 | INFO: Primitives created: 6
+18:58:08 | INFO: Finished glTF 2.0 export in 0.0817253589630127 s
+00:07.203  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\granny_3.png'
+
+ASSET_OK granny_3 tris=3864
+00:07.453  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\grannies_all.png'
+  Torso (0.0, -0.026, 0.85)
+  Head (0.0, 0.065, 1.245)
+  Arm_L (-0.195, -0.038, 1.132)
+  Arm_R (0.195, -0.038, 1.132)
+  Leg_L (-0.107, -0.035, 0.821)
+  Leg_R (0.107, -0.035, 0.821)
+  Weapon (0.333, 0.172, 0.695)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

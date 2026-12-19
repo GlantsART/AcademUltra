@@ -1,0 +1,218 @@
+﻿00:00.172  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a33448'
+00:00.172  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:49:19 | INFO: Starting glTF 2.0 export
+18:49:19 | INFO: Extracting primitive: Cube
+18:49:19 | INFO: Primitives created: 1
+18:49:19 | INFO: Extracting primitive: Cube.001
+18:49:19 | INFO: Primitives created: 1
+18:49:19 | INFO: Extracting primitive: Cube.005
+18:49:19 | INFO: Primitives created: 1
+18:49:19 | INFO: Extracting primitive: Cube.008
+18:49:19 | INFO: Primitives created: 1
+18:49:19 | INFO: Extracting primitive: Cone
+18:49:19 | INFO: Primitives created: 5
+18:49:19 | INFO: Finished glTF 2.0 export in 0.03849673271179199 s
+00:06.688  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\swing.png'
+
+ASSET_OK swing tris=776
+swing (0.0, 0.0, 0.0)
+Frame0-colonly (-1.55, 0.0, 1.25)
+Frame1-colonly (1.55, 0.0, 1.25)
+SeatBody0-colonly (-0.73, 0.0, 0.5)
+SeatBody1-colonly (0.73, 0.0, 0.5)
+18:49:25 | INFO: Starting glTF 2.0 export
+18:49:25 | INFO: Extracting primitive: Cube.005
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cube.006
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cube.007
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cube.008
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cube.009
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cone
+18:49:25 | INFO: Primitives created: 6
+18:49:25 | INFO: Extracting primitive: Cube.004
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Finished glTF 2.0 export in 0.07074260711669922 s
+00:07.078  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\slide.png'
+
+ASSET_OK slide tris=1160
+slide (0.0, 0.0, 0.0)
+Tower-colonly (0.0, -0.835, 0.81)
+ChuteStep0-colonly (0.0, -0.025, 0.802)
+ChuteStep1-colonly (0.0, 0.525, 0.657)
+ChuteStep2-colonly (0.0, 1.075, 0.46)
+ChuteStep3-colonly (0.0, 1.625, 0.263)
+ChuteStep4-colonly (0.0, 2.175, 0.114)
+18:49:25 | INFO: Starting glTF 2.0 export
+18:49:25 | INFO: Extracting primitive: Cube
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Extracting primitive: Cone
+18:49:25 | INFO: Primitives created: 5
+18:49:25 | INFO: Extracting primitive: Cube.001
+18:49:25 | INFO: Primitives created: 1
+18:49:25 | INFO: Finished glTF 2.0 export in 0.021721601486206055 s
+00:07.610  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\climber.png'
+
+ASSET_OK climber tris=1420
+climber (0.0, 0.0, 0.0)
+Base-colonly (0.0, 0.0, 0.35)
+Upper-colonly (0.0, 0.0, 1.04)
+18:49:26 | INFO: Starting glTF 2.0 export
+18:49:26 | INFO: Extracting primitive: Cone
+18:49:26 | INFO: Primitives created: 5
+18:49:26 | INFO: Extracting primitive: Cube.001
+18:49:26 | INFO: Primitives created: 1
+18:49:26 | INFO: Extracting primitive: Cube
+18:49:26 | INFO: Primitives created: 1
+18:49:26 | INFO: Finished glTF 2.0 export in 0.02037668228149414 s
+00:07.938  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\carousel.png'
+
+ASSET_OK carousel tris=888
+carousel (0.0, 0.0, 0.0)
+DeckBody-colonly (0.0, 0.0, 0.165)
+CentralPost-colonly (0.0, 0.0, 0.68)
+18:49:26 | INFO: Starting glTF 2.0 export
+18:49:26 | INFO: Extracting primitive: Cube.015
+18:49:26 | INFO: Primitives created: 1
+18:49:26 | INFO: Extracting primitive: Cube
+18:49:26 | INFO: Primitives created: 6
+18:49:26 | INFO: Extracting primitive: Cube.014
+18:49:26 | INFO: Primitives created: 1
+18:49:26 | INFO: Extracting primitive: Cube.013
+18:49:26 | INFO: Primitives created: 1
+18:49:26 | INFO: Finished glTF 2.0 export in 0.02254796028137207 s
+00:08.172  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\sandbox.png'
+
+ASSET_OK sandbox tris=468
+sandbox (0.0, 0.0, 0.0)
+TimberBox-colonly (0.0, 0.0, 0.22)
+Stem-colonly (0.0, 0.0, 1.22)
+Cap-colonly (0.0, 0.0, 2.1)
+18:49:26 | INFO: Starting glTF 2.0 export
+18:49:26 | INFO: Extracting primitive: Cone
+18:49:26 | INFO: Primitives created: 6
+18:49:26 | INFO: Finished glTF 2.0 export in 0.01746201515197754 s
+00:08.500  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\bench.png'
+
+ASSET_OK bench tris=776
+bench (0.0, 0.0, 0.0)
+18:49:26 | INFO: Starting glTF 2.0 export
+18:49:26 | INFO: Extracting primitive: Cone
+18:49:26 | INFO: Primitives created: 5
+18:49:26 | INFO: Finished glTF 2.0 export in 0.015006542205810547 s
+00:08.703  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\street_lamp.png'
+
+ASSET_OK street_lamp tris=584
+street_lamp (0.0, 0.0, 0.0)
+18:49:27 | INFO: Starting glTF 2.0 export
+18:49:27 | INFO: Extracting primitive: Cube.009
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cone
+18:49:27 | INFO: Primitives created: 4
+18:49:27 | INFO: Finished glTF 2.0 export in 0.017556428909301758 s
+00:08.922  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\trash_container.png'
+
+ASSET_OK trash_container tris=500
+trash_container (0.0, 0.0, 0.0)
+Bin-colonly (0.0, 0.0, 0.62)
+18:49:27 | INFO: Starting glTF 2.0 export
+18:49:27 | INFO: Extracting primitive: Cube
+18:49:27 | INFO: Primitives created: 4
+18:49:27 | INFO: Extracting primitive: Cube.015
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cube.014
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Finished glTF 2.0 export in 0.018251657485961914 s
+00:09.141  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\garage.png'
+
+ASSET_OK garage tris=708
+garage (0.0, 0.0, 0.0)
+ShellLower-colonly (0.0, 0.0, 0.64)
+ShellCrown-colonly (0.0, 0.0, 1.74)
+18:49:27 | INFO: Starting glTF 2.0 export
+18:49:27 | INFO: Extracting primitive: Cone
+18:49:27 | INFO: Primitives created: 3
+18:49:27 | INFO: Finished glTF 2.0 export in 0.012008190155029297 s
+00:09.469  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fence_section.png'
+
+ASSET_OK fence_section tris=932
+fence_section (0.0, 0.0, 0.0)
+18:49:27 | INFO: Starting glTF 2.0 export
+18:49:27 | INFO: Extracting primitive: Cube
+18:49:27 | INFO: Primitives created: 17
+18:49:27 | INFO: Extracting primitive: Cube.013
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cube.016
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cube.017
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cube.015
+18:49:27 | INFO: Primitives created: 1
+18:49:27 | INFO: Extracting primitive: Cube.014
+18:49:27 | INFO: Primitives created: 1
+18:49:28 | INFO: Finished glTF 2.0 export in 0.08657431602478027 s
+00:09.813  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\bus_stop.png'
+
+ASSET_OK bus_stop tris=1560
+bus_stop (0.0, 0.0, 0.0)
+PavilionBack-colonly (0.0, -0.81, 1.37)
+PavilionSeat-colonly (0.0, -0.45, 0.34)
+PavilionRoof-colonly (0.0, 0.0, 2.76)
+PavilionEndL-colonly (-2.44, 0.0, 0.49)
+PavilionEndR-colonly (2.44, 0.0, 0.49)
+18:49:28 | INFO: Starting glTF 2.0 export
+18:49:28 | INFO: Extracting primitive: Cube
+18:49:28 | INFO: Primitives created: 13
+18:49:28 | INFO: Extracting primitive: Cube.055
+18:49:28 | INFO: Primitives created: 1
+18:49:28 | INFO: Finished glTF 2.0 export in 0.07052993774414062 s
+00:10.266  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\kiosk.png'
+
+ASSET_OK kiosk tris=808
+kiosk (0.0, 0.0, 0.0)
+Newsstand-colonly (0.0, 0.0, 1.34)
+18:49:28 | INFO: Starting glTF 2.0 export
+18:49:28 | INFO: Extracting primitive: Cone
+18:49:28 | INFO: Primitives created: 6
+18:49:28 | INFO: Finished glTF 2.0 export in 0.017710447311401367 s
+00:10.594  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\power_pole.png'
+
+ASSET_OK power_pole tris=1144
+power_pole (0.0, 0.0, 0.0)
+18:49:29 | INFO: Starting glTF 2.0 export
+18:49:29 | INFO: Extracting primitive: Cone
+18:49:29 | INFO: Primitives created: 5
+18:49:29 | INFO: Finished glTF 2.0 export in 0.015931367874145508 s
+00:10.875  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\laundry_pole.png'
+
+ASSET_OK laundry_pole tris=776
+laundry_pole (0.0, 0.0, 0.0)
+18:49:29 | INFO: Starting glTF 2.0 export
+18:49:29 | INFO: Extracting primitive: Icosphere
+18:49:29 | INFO: Primitives created: 6
+18:49:29 | INFO: Finished glTF 2.0 export in 0.017405986785888672 s
+00:11.110  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\snowman.png'
+
+ASSET_OK snowman tris=684
+snowman (0.0, 0.0, 0.0)
+18:49:29 | INFO: Starting glTF 2.0 export
+18:49:29 | INFO: Extracting primitive: Tyre casing
+18:49:29 | INFO: Primitives created: 7
+18:49:29 | INFO: Extracting primitive: Cube.038
+18:49:29 | INFO: Primitives created: 1
+18:49:29 | INFO: Finished glTF 2.0 export in 0.026098966598510742 s
+00:11.500  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\barricade.png'
+
+ASSET_OK barricade tris=1424
+barricade (0.0, 0.0, 0.0)
+Barricade-colonly (0.0, -0.02, 0.47)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

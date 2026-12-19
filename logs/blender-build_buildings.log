@@ -1,0 +1,197 @@
+﻿00:00.172  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:00.172  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+00:00.797  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:00.797  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:51:22 | INFO: Starting glTF 2.0 export
+18:51:22 | INFO: Extracting primitive: Body-colonly
+18:51:23 | INFO: Primitives created: 1
+18:51:23 | INFO: Extracting primitive: PanelHouse
+18:51:23 | INFO: Primitives created: 17
+18:51:23 | INFO: Finished glTF 2.0 export in 0.0670766830444336 s
+00:06.531  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_long_a.png'
+
+ASSET_OK khrushchevka_long_a tris=7415
+00:06.594  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:06.594  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:28 | INFO: Starting glTF 2.0 export
+18:51:28 | INFO: Extracting primitive: Body-colonly
+18:51:28 | INFO: Primitives created: 1
+18:51:28 | INFO: Extracting primitive: PanelHouse
+18:51:28 | INFO: Primitives created: 17
+18:51:28 | INFO: Finished glTF 2.0 export in 0.05945420265197754 s
+00:07.110  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_long_b.png'
+
+ASSET_OK khrushchevka_long_b tris=7442
+00:07.172  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:07.172  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:29 | INFO: Starting glTF 2.0 export
+18:51:29 | INFO: Extracting primitive: Body-colonly
+18:51:29 | INFO: Primitives created: 1
+18:51:29 | INFO: Extracting primitive: PanelHouse
+18:51:29 | INFO: Primitives created: 17
+18:51:29 | INFO: Finished glTF 2.0 export in 0.050713300704956055 s
+00:07.672  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_long_c.png'
+
+ASSET_OK khrushchevka_long_c tris=7421
+00:07.719  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:07.719  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:29 | INFO: Starting glTF 2.0 export
+18:51:29 | INFO: Extracting primitive: Body-colonly
+18:51:29 | INFO: Primitives created: 1
+18:51:29 | INFO: Extracting primitive: PanelHouse
+18:51:29 | INFO: Primitives created: 17
+18:51:29 | INFO: Finished glTF 2.0 export in 0.05028343200683594 s
+00:08.031  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_short_a.png'
+
+ASSET_OK khrushchevka_short_a tris=3819
+00:08.094  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:08.094  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:29 | INFO: Starting glTF 2.0 export
+18:51:29 | INFO: Extracting primitive: Body-colonly
+18:51:29 | INFO: Primitives created: 1
+18:51:29 | INFO: Extracting primitive: PanelHouse
+18:51:29 | INFO: Primitives created: 17
+18:51:30 | INFO: Finished glTF 2.0 export in 0.11078143119812012 s
+00:08.469  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_short_b.png'
+
+ASSET_OK khrushchevka_short_b tris=3843
+00:08.531  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:08.531  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:30 | INFO: Starting glTF 2.0 export
+18:51:30 | INFO: Extracting primitive: Body-colonly
+18:51:30 | INFO: Primitives created: 1
+18:51:30 | INFO: Extracting primitive: PanelHouse
+18:51:30 | INFO: Primitives created: 17
+18:51:30 | INFO: Finished glTF 2.0 export in 0.08394479751586914 s
+00:08.891  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\khrushchevka_short_c.png'
+
+ASSET_OK khrushchevka_short_c tris=3834
+00:08.953  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a31900'
+00:08.953  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+PanelHouse (0.0, 0.0, 0.0)
+Body-colonly (0.0, 0.29, 8.517)
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:51:31 | INFO: Starting glTF 2.0 export
+18:51:31 | INFO: Extracting primitive: ButtonHazardMarker
+18:51:31 | INFO: Primitives created: 2
+18:51:31 | INFO: Extracting primitive: ButtonPedestal
+18:51:31 | INFO: Primitives created: 3
+18:51:31 | INFO: Extracting primitive: CeilingStripLights
+18:51:31 | INFO: Primitives created: 2
+18:51:31 | INFO: Extracting primitive: CeramicTiles
+18:51:31 | INFO: Primitives created: 2
+18:51:31 | INFO: Extracting primitive: Checkout_00
+18:51:31 | INFO: Primitives created: 5
+18:51:31 | INFO: Extracting primitive: Checkout_01
+18:51:31 | INFO: Primitives created: 5
+18:51:31 | INFO: Extracting primitive: Floor-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Fridge-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Gondola_00
+18:51:31 | INFO: Primitives created: 9
+18:51:31 | INFO: Extracting primitive: Gondola_01
+18:51:31 | INFO: Primitives created: 9
+18:51:31 | INFO: Extracting primitive: Gondola_02
+18:51:31 | INFO: Primitives created: 9
+18:51:31 | INFO: Extracting primitive: Gondola_03
+18:51:31 | INFO: Primitives created: 9
+18:51:31 | INFO: Extracting primitive: GroceryFascia
+18:51:31 | INFO: Primitives created: 5
+18:51:31 | INFO: Extracting primitive: Lintel-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Pedestal-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Porch-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: RedButton
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Refrigerator
+18:51:31 | INFO: Primitives created: 10
+18:51:31 | INFO: Extracting primitive: Roof-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Shelving_00-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Shelving_01-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Shelving_02-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Shelving_03-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: ShopShell
+18:51:31 | INFO: Primitives created: 8
+18:51:31 | INFO: Extracting primitive: SnowRoof
+18:51:31 | INFO: Primitives created: 4
+18:51:31 | INFO: Extracting primitive: Till_00-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Till_01-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Wall_E-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Wall_Rear-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Wall_W-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Window_E-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Extracting primitive: Window_W-colonly
+18:51:31 | INFO: Primitives created: 1
+18:51:31 | INFO: Finished glTF 2.0 export in 0.1604008674621582 s
+00:11.031  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\yarche.png'
+
+ASSET_OK yarche tris=5810
+Floor-colonly (0.0, 0.0, 0.06)
+Wall_W-colonly (-10.86, 0.0, 2.39)
+Wall_E-colonly (10.86, 0.0, 2.39)
+Wall_Rear-colonly (0.0, -7.86, 2.39)
+Lintel-colonly (0.0, 7.86, 3.64)
+Window_W-colonly (-6.11, 7.86, 1.37)
+Window_E-colonly (6.11, 7.86, 1.37)
+Porch-colonly (0.0, 8.76, 0.05)
+ShopShell (0.0, 0.0, 0.0)
+GroceryFascia (0.0, 0.0, 0.0)
+Roof-colonly (0.0, 0.0, 4.74)
+SnowRoof (0.0, 0.0, 0.0)
+CeramicTiles (0.0, 0.0, 0.0)
+CeilingStripLights (0.0, 0.0, 0.0)
+Shelving_00-colonly (-7.55, -0.65, 0.99)
+Gondola_00 (0.0, 0.0, 0.0)
+Shelving_01-colonly (-3.7, -0.65, 0.99)
+Gondola_01 (0.0, 0.0, 0.0)
+Shelving_02-colonly (3.7, -0.65, 0.99)
+Gondola_02 (0.0, 0.0, 0.0)
+Shelving_03-colonly (7.55, -0.65, 0.99)
+Gondola_03 (0.0, 0.0, 0.0)
+Till_00-colonly (-4.8, 4.51, 0.6)
+Checkout_00 (0.0, 0.0, 0.0)
+Till_01-colonly (4.8, 4.51, 0.6)
+Checkout_01 (0.0, 0.0, 0.0)
+Fridge-colonly (-7.75, -6.96, 1.28)
+Refrigerator (0.0, 0.0, 0.0)
+ButtonPedestal (0.0, 0.0, 0.0)
+ButtonHazardMarker (0.0, 0.0, 0.0)
+Pedestal-colonly (0.0, -6.21, 0.78)
+RedButton (0.0, -6.21, 1.5)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

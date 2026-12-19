@@ -1,0 +1,109 @@
+class_name DeathSequence
+extends Node
+## Decapitation: the camera is the head — it flies off, rolls and comes to rest on the snow
+## next to the body, which collapses a couple of seconds later. Then the caption.
+
+var head: RigidBody3D
+var cam: Camera3D
+var body: Node3D
+var t := 0.0
+var _look_target := Vector3.ZERO
+var _settled_basis := Basis.IDENTITY
+var _start_basis := Basis.IDENTITY
+
+
+static func play(player: Player, cause: String, attacker: Node3D) -> void:
+	var seq := DeathSequence.new()
+	seq.name = "DeathSequence"
+	player.get_parent().add_child(seq)
+	seq._start(player, cause, attacker)
+
+
+func _start(player: Player, cause: String, attacker: Node3D) -> void:
+	var world := player.get_parent() as Node3D
+	cam = player.camera
+	var eye := cam.global_position
+	var away := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	if attacker and is_instance_valid(attacker):
+		var d := eye - attacker.global_position
+		d.y = 0.0
+		if d.length() > 0.1:
+			away = d.normalized()
+
+	# the headless body
+	body = Models.instance("anton")
+	world.add_child(body)
+	body.global_position = Vector3(player.global_position.x, player.global_position.y, player.global_position.z)
+	body.rotation.y = player.rotation.y
+	var h := Models.find(body, "Head")
+	if h:
+		h.visible = false
+	var torso := Models.find(body, "Torso")
+	var neck := Vector3(0, 1.5, 0)
+	if h:
+		neck = body.to_local(h.global_position)
+	Effects.blood_spurt(body, neck, Vector3.UP, 5.0)
+	Effects.blood_burst(eye, Vector3.UP + away, 80, true)
+	player.collision_layer = 0
+	player.collision_mask = 0
+
+	# the head
+	head = RigidBody3D.new()
+	head.collision_layer = Game.LAYER_DEBRIS
+	head.collision_mask = Game.LAYER_WORLD
+	head.mass = 4.5
+	head.angular_damp = 2.5
+	head.linear_damp = 0.4
+	var cs := CollisionShape3D.new()
+	var sp := SphereShape3D.new()
+	sp.radius = 0.14
+	cs.shape = sp
+	head.add_child(cs)
+	world.add_child(head)
+	head.global_position = eye
+	cam.reparent(head, true)
+	head.linear_velocity = away * 3.2 + Vector3.UP * 3.8
+	head.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-3, 3), randf_range(-6, 6))
+	_start_basis = cam.global_basis
+
+	Audio.play("player_death", 2.0, 0.0)
+	Audio.stop_music()
+	Audio.stop_loop("siren_loop")
+	var caption := Game.TEXT_DEATH
+	if cause == "forest":
+		caption = Game.TEXT_FOREST
+	elif cause == "explosion":
+		caption = Game.TEXT_TIMEOUT
+	Game.set_state(Game.State.DEAD)
+	if Game.hud:
+		Game.hud.show_death(caption, 2.8)
+	get_tree().create_timer(2.8).timeout.connect(func(): Audio.play("music_death", -2.0, 0.0))
+
+	# body falls after a couple of seconds
+	var fall_dir := -1.0 if randf() < 0.5 else 1.0
+	var tw := body.create_tween()
+	tw.tween_interval(1.9)
+	tw.tween_callback(func(): Audio.play_at("land", body.global_position, 2.0))
+	tw.tween_property(body, "rotation:x", fall_dir * 1.5, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(body, "position:y", body.position.y + 0.12, 0.55)
+	tw.tween_callback(func():
+		Effects.ground_splat(body.global_position + body.global_basis.z * -fall_dir * 0.6, 2.6)
+		Audio.play_at(Audio.pick("gore_splat", 3), body.global_position, 0.0))
+	_look_target = body.global_position + Vector3.UP * 0.9
+
+
+func _process(delta: float) -> void:
+	if head == null or not is_instance_valid(head):
+		return
+	t += delta
+	_look_target = body.global_position + Vector3.UP * (0.9 if t < 2.0 else 0.3)
+	# first the head tumbles freely (camera follows the rigid body), then it settles lying on its side
+	if t > 0.9:
+		var k := clampf((t - 0.9) / 1.4, 0.0, 1.0)
+		var to := _look_target - cam.global_position
+		if to.length() > 0.2:
+			var want := Basis.looking_at(to.normalized(), Vector3.UP)
+			want = want * Basis(Vector3.FORWARD, deg_to_rad(68.0))
+			cam.global_basis = cam.global_basis.slerp(want.orthonormalized(), clampf(k * delta * 6.0 + k * 0.02, 0.0, 1.0))
+	if t > 1.6 and head.linear_velocity.length() < 0.6:
+		head.freeze = true

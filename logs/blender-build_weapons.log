@@ -1,0 +1,49 @@
+﻿00:00.157  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a29348'
+00:00.157  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+18:49:03 | INFO: Starting glTF 2.0 export
+18:49:03 | INFO: Extracting primitive: Body
+18:49:03 | INFO: Primitives created: 8
+18:49:03 | INFO: Extracting primitive: Hand_L
+18:49:03 | INFO: Primitives created: 4
+18:49:03 | INFO: Extracting primitive: Hand_R
+18:49:03 | INFO: Primitives created: 4
+18:49:03 | INFO: Extracting primitive: Pump
+18:49:03 | INFO: Primitives created: 1
+18:49:03 | INFO: Finished glTF 2.0 export in 0.05422806739807129 s
+00:05.828  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\shotgun.png'
+
+ASSET_OK shotgun tris=1896
+[('Body', (0.0, 0.0, 0.0)), ('Pump', (0.0, 0.291, 0.026)), ('Hand_R', (0.0, 0.0, 0.0)), ('Hand_L', (0.0, 0.28, 0.02)), ('Muzzle', (0.0, 0.6334, 0.066))]
+18:49:08 | INFO: Starting glTF 2.0 export
+18:49:08 | INFO: Extracting primitive: Body.001
+18:49:08 | INFO: Primitives created: 7
+18:49:08 | INFO: Extracting primitive: Hand_L.001
+18:49:08 | INFO: Primitives created: 4
+18:49:08 | INFO: Extracting primitive: Hand_R.001
+18:49:08 | INFO: Primitives created: 4
+18:49:08 | INFO: Extracting primitive: Magazine
+18:49:08 | INFO: Primitives created: 3
+18:49:08 | INFO: Finished glTF 2.0 export in 0.03541851043701172 s
+00:06.032  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\ak74.png'
+00:06.094  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a29348'
+00:06.094  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+
+ASSET_OK ak74 tris=1552
+[('Body', (0.0, 0.0, 0.0)), ('Magazine', (0.0, 0.105, 0.041)), ('Hand_R', (0.0, 0.0, 0.0)), ('Hand_L', (0.0, 0.253, 0.06)), ('Muzzle', (0.0, 0.592, 0.084))]
+Extensions: writing cache failed ([WinError 5] Отказано в доступе: 'C:\\Users\\Артём\\AppData\\Roaming\\Blender Foundation').
+18:49:09 | INFO: Starting glTF 2.0 export
+18:49:09 | INFO: Extracting primitive: Bureau liaison
+18:49:09 | INFO: Primitives created: 17
+18:49:09 | INFO: Finished glTF 2.0 export in 0.04698753356933594 s
+00:13.360  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\agent.png'
+00:13.907  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\game\assets\ui\agent_portrait.png'
+
+ASSET_OK agent tris=3032
+Agent: (0.0, 0.0, 0.0)
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit
