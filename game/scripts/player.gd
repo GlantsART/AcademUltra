@@ -10,7 +10,7 @@ const ACCEL_AIR := 20.0
 const FRICTION := 12.0
 const JUMP_V := 7.2
 const GRAVITY := 22.0
-const DASH_SPEED := 22.95
+const DASH_SPEED := 22.0
 const DASH_TIME := 0.18
 const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
@@ -41,6 +41,7 @@ const SLAM_ACCEL := 90.0
 const SLIDE_START := 12.75  # speed boost when a slide begins (limited by cooldown)
 const SLIDE_MAX := 24.0  # above this a slide bleeds speed faster (fast dash / super dash slides)
 const SLIDE_CAP := SUPER_SPEED  # upper limit of a slide's starting speed (a super dash)
+const DASH_SLIDE_CAP := 12.0  # starting speed limit of a slide that continues an ordinary dash's inertia
 const SLIDE_END := 6.0
 const SLIDE_FRICTION := 9.0
 const SLIDE_EXCESS_DECEL := 1.5  # extra 1/s of braking per m/s above SLIDE_MAX (smooth, not a cut)
@@ -101,7 +102,7 @@ var _slide_cd := 0.0
 var _slam := false
 var _slide_queued := false  # Ctrl pressed during a dash, applied when it ends
 var _super_slide := false  # the current/next slide comes from a super dash: brakes harder. Reset in _after_move
-var _post_dash := false  # set when a dash ends (ground or air); while airborne, overspeed above DASH_EXIT_SPEED is braked fast. Cleared by slam, air carry, a slide, speed at the limit, a new dash or blast jump
+var _post_dash := false  # the dash's inertia is still being carried (set when a dash ends)
 var _slam_fx: Array[CPUParticles3D] = []
 var _slide_fx: Array[CPUParticles3D] = []
 var _slide_fx_on := false
@@ -431,10 +432,12 @@ func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed:
 	if not on_floor and _air_carry and hv.length() > WALK:
 		accel *= AIR_CARRY_DECEL
 	if _post_dash:
-		# brake only the real overspeed, fast, and only in the air; any other impulse takes over
-		if _slam or _air_carry or hv.length() <= DASH_EXIT_SPEED:
+		# brake only the real overspeed, fast, in the air and not in a slam (the flag waits for the
+		# landing slide); any other impulse or lost inertia takes over
+		# an ordinary dash keeps the mark while faster than WALK, a super dash down to DASH_EXIT_SPEED
+		if _air_carry or hv.length() <= (DASH_EXIT_SPEED if _super_slide else WALK):
 			_post_dash = false
-		elif not on_floor:
+		elif not on_floor and not _slam and hv.length() > DASH_EXIT_SPEED:
 			hv = hv.move_toward(hv.normalized() * DASH_EXIT_SPEED, ACCEL_GROUND * delta)
 	if on_floor and wish.length() < 0.05:
 		hv = hv.move_toward(Vector3.ZERO, FRICTION * WALK * delta)
@@ -495,6 +498,8 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 		# only a real touch of the floor (also during dashes) restores the wall bounce
 		_wall_ready = true
 		_air_carry = false
+	if hl <= SLIDE_RESTART_SPEED:
+		_post_dash = false  # stopped dead (e.g. against a wall): no inertia left to carry
 	if _sliding:
 		# a wall hit bleeds the slide speed and turns the slide along the real motion
 		if (hl < _slide_speed or is_on_wall()) and hl > 0.1:
@@ -509,6 +514,7 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 			if wish.length() < 0.1 or hv.dot(Vector2(wish.x, wish.z)) < 0.0:
 				velocity.x = 0.0  # old momentum against the new input: slide where WASD points
 				velocity.z = 0.0
+				_post_dash = false  # the dash inertia is gone
 		else:
 			_land_dip = 0.12
 			Audio.play("land", -8.0)
@@ -518,8 +524,9 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 			and not (dash_ended and hl <= SLIDE_RESTART_SPEED):
 		_start_slide(wish)
 	# the super-dash mark lives until its slide ends; in the air it waits only for a slam / the braking state
-	if not _sliding and (on_floor_now or _air_carry or not (_post_dash or _slam)):
+	if _super_slide and not _sliding and (on_floor_now or _air_carry or not (_post_dash or _slam)):
 		_super_slide = false
+		_post_dash = false  # no slide came of it: a stale flag must not pass for an ordinary dash
 	_was_on_floor = on_floor_now
 
 
@@ -534,7 +541,7 @@ func _start_slide(wish: Vector3) -> void:
 	if _slide_cd <= 0.0:
 		speed = maxf(speed, SLIDE_START)
 		_slide_cd = SLIDE_COOLDOWN
-	speed = minf(speed, SLIDE_CAP)
+	speed = minf(speed, DASH_SLIDE_CAP if _post_dash and not _super_slide else SLIDE_CAP)
 	if speed < SLIDE_END:
 		return  # too slow: just crouch
 	_sliding = true

@@ -837,11 +837,12 @@ func _test_crouch_and_slide_inertia() -> void:
 	var d: Dictionary = res["dash"]
 	var s: Dictionary = res["super"]
 	var l: Dictionary = res["late"]
-	_check(d["v0"] > w["v0"] + 1.5, "dash slide starts faster than the standard slide", "dash %.2f vs standard %.2f" % [d["v0"], w["v0"]])
-	_check(s["v0"] > d["v0"] + 1.5, "super dash slide starts faster than the dash slide", "super %.2f vs dash %.2f" % [s["v0"], d["v0"]])
-	_check(l["started"] and l["v0"] > w["v0"] + 1.5 and l["v0"] < d["v0"],
-		"Ctrl just after the dash ended -> slide start between standard and in-dash slide",
-		"standard %.2f < late %.2f < dash %.2f (standard + 1.5 margin)" % [w["v0"], l["v0"], d["v0"]])
+	_check(absf(w["v0"] - 12.75) <= 0.3, "standard slide on the move starts at ~12.75 (incl. first braking tick)", "standard %.2f" % w["v0"])
+	_check(absf(d["v0"] - 12.0) <= 0.3 and absf(l["v0"] - 12.0) <= 0.3,
+		"slide after a plain dash (Ctrl in the dash, and Ctrl 5 ticks after its end) starts at ~12.0 (incl. first braking tick)",
+		"in-dash %.2f, late %.2f" % [d["v0"], l["v0"]])
+	_check(s["v0"] > w["v0"] + 1.5 and s["v0"] > d["v0"] + 1.5, "super dash slide starts faster than the standard and the dash slide",
+		"super %.2f vs standard %.2f, dash %.2f" % [s["v0"], w["v0"], d["v0"]])
 	var ls: Dictionary = res["late_super"]
 	_check(ls["started"] and ls["v0"] > w["v0"] + 1.5 and ls["v0"] < s["v0"],
 		"Ctrl just after the super dash ended (W until landing) -> slide start between standard and in-super slide",
@@ -922,7 +923,7 @@ func _test_dash() -> void:
 	var mx := float(Player.DASH_CHARGES)
 	var n := await _dash_trial("dash", mx)
 	var peak_n := float(n["peak"])
-	_check(peak_n > float(n["walk"]) * 1.5, "plain Shift -> dash is much faster than walking", _fmt_dash(n))
+	_check(peak_n > float(n["walk"]) * 1.5 and absf(peak_n - 22.0) <= 0.5, "plain Shift -> dash is much faster than walking (~22 m/s)", _fmt_dash(n))
 	_check(float(n["spent"]) > 0.7 and float(n["spent"]) < 1.2, "plain dash costs one charge", _fmt_dash(n))
 
 	for order in ["jump_dash", "dash_jump"]:
