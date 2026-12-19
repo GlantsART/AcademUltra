@@ -10,7 +10,7 @@ const ACCEL_AIR := 20.0
 const FRICTION := 12.0
 const JUMP_V := 7.2
 const GRAVITY := 22.0
-const DASH_SPEED := 27.0
+const DASH_SPEED := 22.95
 const DASH_TIME := 0.18
 const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
@@ -23,7 +23,7 @@ const CROUCH_SPEED := 0.55  # fraction of WALK while crouched on the ground
 
 # Super dash (Space + Shift): costs 2 of 3 charges, stronger and lifts you up.
 const SUPER_COST := 2.0
-const SUPER_SPEED := 36.0
+const SUPER_SPEED := 27.0
 const SUPER_TIME := 0.24
 const SUPER_LIFT := 8.0
 const SUPER_GRAVITY := 0.35  # fraction of GRAVITY applied while super dashing
@@ -38,7 +38,7 @@ const WALL_PUSH := 9.0
 const SLAM_START := 14.0
 const SLAM_SPEED := 40.0
 const SLAM_ACCEL := 90.0
-const SLIDE_START := 15.0  # speed boost when a slide begins (limited by cooldown)
+const SLIDE_START := 12.75  # speed boost when a slide begins (limited by cooldown)
 const SLIDE_MAX := 24.0  # above this a slide bleeds speed faster (fast dash / super dash slides)
 const SLIDE_CAP := SUPER_SPEED  # upper limit of a slide's starting speed (a super dash)
 const SLIDE_END := 6.0
