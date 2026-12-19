@@ -1,0 +1,579 @@
+extends Node3D
+## Headless-регрессия движения Player (отскок от стены, slide, суперрывок, dash).
+##
+## Запуск (из корня репозитория):
+##   godot --headless --path game res://tests/movement_regression.tscn
+## Код выхода: 0 — всё прошло, 1 — есть проваленные проверки, 2 — таймаут.
+##
+## Реальный Player крутится в реальных шагах физики на площадке (пол + стена).
+## Ввод имитируется настоящими InputEventKey (Space / Shift / Ctrl / W / D) через
+## Input.parse_input_event. Проверяется только наблюдаемое состояние: velocity,
+## is_on_floor/is_on_wall, dash_charges. Значения новых констант не используются —
+## везде сравнения «заметно больше/меньше» с контрольным прогоном.
+
+const WALL_FACE_X := 1.6      # плоскость стены, нормаль смотрит в -X
+const PLAYER_RADIUS := 0.4
+const TIMEOUT_S := 120.0      # общий лимит по реальному времени
+const GAP := 3                # «небольшой интервал» между Space и Shift, в кадрах физики (~50 мс)
+
+var player: Player
+var _held := {}
+var _checks := 0
+var _failed: PackedStringArray = []
+var _t0 := 0
+var _done := false
+
+
+func _ready() -> void:
+	_t0 = Time.get_ticks_msec()
+	Input.use_accumulated_input = false
+	get_tree().create_timer(TIMEOUT_S, true, false, true).timeout.connect(_on_timeout)
+	_build_world()
+	player = Player.new()
+	player.position = Vector3(0.0, 0.02, 0.0)
+	add_child(player)
+	player.controls_enabled = true
+	player.set_look(0.0)  # yaw 0: вперёд = -Z, вправо = +X
+	_run.call_deferred()
+
+
+# ------------------------------------------------------------------ world
+
+func _build_world() -> void:
+	_add_box(Vector3(400.0, 2.0, 400.0), Vector3(0.0, -1.0, 0.0))                     # пол, верх y=0
+	_add_box(Vector3(1.0, 40.0, 60.0), Vector3(WALL_FACE_X + 0.5, 20.0, 0.0))          # стена
+
+
+func _add_box(size: Vector3, pos: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1  # world
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = size
+	cs.shape = sh
+	body.add_child(cs)
+	body.position = pos
+	add_child(body)
+
+
+# ------------------------------------------------------------------ driver helpers
+
+func _step(n: int = 1) -> void:
+	for i in n:
+		if _done:
+			return
+		await get_tree().physics_frame
+		if Time.get_ticks_msec() - _t0 > int(TIMEOUT_S * 1000.0):
+			_on_timeout()
+
+
+func _wait_until(cond: Callable, max_frames: int) -> bool:
+	for i in max_frames:
+		if cond.call():
+			return true
+		if _done:
+			return false
+		await _step(1)
+	return cond.call()
+
+
+func _send_key(code: Key, pressed: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.physical_keycode = code
+	ev.pressed = pressed
+	ev.shift_pressed = code == KEY_SHIFT and pressed
+	ev.ctrl_pressed = code == KEY_CTRL and pressed
+	Input.parse_input_event(ev)
+
+
+func press(code: Key) -> void:
+	if _held.has(code):
+		return
+	_held[code] = true
+	_send_key(code, true)
+
+
+func release(code: Key) -> void:
+	if not _held.has(code):
+		return
+	_held.erase(code)
+	_send_key(code, false)
+
+
+func _release_all() -> void:
+	for c in _held.keys():
+		_send_key(c, false)
+	_held.clear()
+
+
+func _hspeed() -> float:
+	return Vector2(player.velocity.x, player.velocity.z).length()
+
+
+## Телепорт на землю + ожидание, пока игрок встанет и успокоится.
+func _place(pos: Vector3) -> void:
+	_release_all()
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+	player.dash_charges = float(Player.DASH_CHARGES)
+	await _step(2)
+	await _wait_until(_cond_settled, 90)
+
+
+## Телепорт в воздух (без ожидания приземления).
+func _place_air(pos: Vector3) -> void:
+	_release_all()
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+	player.dash_charges = float(Player.DASH_CHARGES)
+	await _step(2)
+
+
+func _cond_settled() -> bool:
+	return player.is_on_floor() and _hspeed() < 0.1
+
+
+func _cond_floor() -> bool:
+	return player.is_on_floor()
+
+
+func _cond_stopped() -> bool:
+	return _hspeed() < 0.5
+
+
+func _cond_wall_air() -> bool:
+	return player.is_on_wall() and not player.is_on_floor() and player.velocity.y < 0.5 and player.global_position.y > 0.6
+
+
+func _cond_wall_hug() -> bool:
+	return player.is_on_wall() and not player.is_on_floor()
+
+
+# ------------------------------------------------------------------ reporting
+
+func _section(title: String) -> void:
+	print("== ", title, " ==")
+
+
+func _check(ok: bool, name: String, detail: String = "") -> void:
+	if _done:
+		return
+	_checks += 1
+	if not ok:
+		_failed.append(name)
+	print("  [", "PASS" if ok else "FAIL", "] ", name, ("  (" + detail + ")") if detail != "" else "")
+
+
+func _on_timeout() -> void:
+	if _done:
+		return
+	print("TIMEOUT: test did not finish within ", TIMEOUT_S, " s")
+	_failed.append("global timeout")
+	_finish(2)
+
+
+func _finish(code: int) -> void:
+	if _done:
+		return
+	_release_all()
+	_done = true
+	print("------------------------------------------------------------")
+	if code == 2:
+		print("RESULT: TIMEOUT  (", _checks, " checks done)")
+	elif _failed.is_empty():
+		print("RESULT: PASS  (", _checks, "/", _checks, " checks)")
+	else:
+		print("RESULT: FAIL  (", _failed.size(), " of ", _checks, " checks failed)")
+		for f in _failed:
+			print("  - ", f)
+	get_tree().quit(code)
+
+
+# ------------------------------------------------------------------ test run
+
+func _run() -> void:
+	await _step(5)
+	await _test_bindings()
+	await _test_world_sanity()
+	await _test_wall_bounce()
+	await _test_slide()
+	await _test_slide_combos()
+	await _test_dash()
+	_finish(1 if not _failed.is_empty() else 0)
+
+
+func _action_has_key(action: String, code: Key) -> bool:
+	for e in InputMap.action_get_events(action):
+		if e is InputEventKey and (e.physical_keycode == code or e.keycode == code):
+			return true
+	return false
+
+
+func _test_bindings() -> void:
+	_section("input bindings")
+	var specs := [["jump", KEY_SPACE, "Space"], ["dash", KEY_SHIFT, "Shift"], ["slide", KEY_CTRL, "Ctrl"]]
+	for s in specs:
+		var action: String = s[0]
+		var code: Key = s[1]
+		var bound := InputMap.has_action(action) and _action_has_key(action, code)
+		_check(bound, "binding %s = %s (InputMap)" % [action, s[2]])
+		if not bound:
+			continue
+		# сквозная проверка: симулированная клавиша реально включает/выключает действие
+		press(code)
+		await _step(1)
+		var down := Input.is_action_pressed(action)
+		release(code)
+		await _step(1)
+		var up := not Input.is_action_pressed(action)
+		_check(down and up, "key event drives action '" + action + "'", "pressed=%s, released=%s" % [down, up])
+
+
+func _test_world_sanity() -> void:
+	_section("test arena")
+	await _place(Vector3(0.0, 0.02, 0.0))
+	_check(player.is_on_floor(), "player stands on the floor", "pos y=%.2f" % player.global_position.y)
+	var before := player.global_position
+	press(KEY_W)
+	await _step(20)
+	release(KEY_W)
+	var moved := before.distance_to(player.global_position)
+	_check(moved > 0.5, "W moves the player (input simulation works)", "moved %.2f m" % moved)
+
+
+# ------------------------------------------------------------------ wall bounce
+
+## Прыжок с пола у стены (D зажат), ждём контакта со стеной в воздухе.
+func _approach_wall() -> bool:
+	await _place(Vector3(0.0, 0.02, 0.0))
+	press(KEY_D)
+	press(KEY_SPACE)
+	await _step(1)
+	release(KEY_SPACE)
+	return await _wait_until(_cond_wall_air, 90)
+
+
+## Тап по jump, 4 кадра наблюдения. «Отскок» = ушли от стены (vx<-1) и получили импульс вверх.
+func _press_jump_sample() -> Dictionary:
+	var vy0 := player.velocity.y
+	var vy_max := -INF
+	var vx_min := INF
+	press(KEY_SPACE)
+	for i in 4:
+		await _step(1)
+		if i == 0:
+			release(KEY_SPACE)
+		vy_max = maxf(vy_max, player.velocity.y)
+		vx_min = minf(vx_min, player.velocity.x)
+	release(KEY_SPACE)
+	return {
+		"vy0": vy0, "vy_max": vy_max, "vx_min": vx_min,
+		"bounced": vx_min < -1.0 and vy_max > vy0 + 1.0,
+	}
+
+
+func _fmt_bounce(r: Dictionary) -> String:
+	return "vy %.2f -> max %.2f, min vx %.2f" % [r["vy0"], r["vy_max"], r["vx_min"]]
+
+
+## Возвращает игрока вплотную к стене в воздухе (для проверки «второго» отскока).
+func _hug_wall_in_air() -> bool:
+	var p := player.global_position
+	player.global_position = Vector3(WALL_FACE_X - PLAYER_RADIUS - 0.01, maxf(p.y, 3.0), p.z)
+	player.velocity.x = 0.0
+	await _step(2)
+	return await _wait_until(_cond_wall_hug, 20)
+
+
+func _test_wall_bounce() -> void:
+	_section("wall bounce")
+	if not await _approach_wall():
+		_check(false, "reach the wall in the air", "no airborne wall contact before landing")
+		return
+	var r1 := await _press_jump_sample()
+	_check(bool(r1["bounced"]), "jump at wall in air -> bounce away + up", _fmt_bounce(r1))
+
+	if not await _hug_wall_in_air():
+		_check(false, "re-touch wall in the air (second bounce check)", "no wall contact")
+	else:
+		var r2 := await _press_jump_sample()
+		_check(not bool(r2["bounced"]), "second jump at wall before landing -> no second bounce", _fmt_bounce(r2))
+
+	release(KEY_D)
+	var landed := await _wait_until(_cond_floor, 300)
+	_check(landed, "player lands after bounce")
+	if not landed:
+		return
+
+	if not await _approach_wall():
+		_check(false, "reach the wall again after landing", "no airborne wall contact")
+		return
+	var r3 := await _press_jump_sample()
+	_check(bool(r3["bounced"]), "after landing the bounce is available again", _fmt_bounce(r3))
+	release(KEY_D)
+
+
+# ------------------------------------------------------------------ slide (Ctrl)
+
+func _fall_trial(slide: bool) -> Dictionary:
+	await _place_air(Vector3(60.0, 150.0, 60.0))
+	if slide:
+		press(KEY_CTRL)
+	await _step(15)
+	var vy15 := player.velocity.y
+	var airborne := not player.is_on_floor()
+	release(KEY_CTRL)
+	return {"vy15": vy15, "airborne": airborne}
+
+
+## Падение с W; Ctrl зажат с начала. keep_ctrl=false (контроль): Ctrl отпускается в воздухе до приземления.
+## На приземлении W отпускаем и через несколько кадров смотрим скорость на полу.
+func _fall_landing_trial(keep_ctrl: bool) -> Dictionary:
+	await _place_air(Vector3(60.0, 40.0, 100.0))
+	press(KEY_W)
+	press(KEY_CTRL)
+	await _step(10)
+	var airborne := not player.is_on_floor()
+	if not keep_ctrl:
+		release(KEY_CTRL)
+	var landed := false
+	for i in 300:
+		await _step(1)
+		if player.is_on_floor():
+			landed = true
+			break
+	release(KEY_W)
+	await _step(6)
+	var sp_land := _hspeed()
+	var on_floor := player.is_on_floor()
+	release(KEY_CTRL)
+	return {"airborne": airborne, "landed": landed, "sp_land": sp_land, "on_floor": on_floor}
+
+
+func _ground_trial(slide: bool) -> Dictionary:
+	await _place(Vector3(60.0, 0.02, 100.0))
+	press(KEY_W)
+	await _step(30)
+	var run_speed := _hspeed()
+	if slide:
+		press(KEY_CTRL)
+	await _step(2)
+	release(KEY_W)
+	await _step(12)
+	var sp_a := _hspeed()
+	var on_floor_a := player.is_on_floor()
+	await _step(10)
+	var sp_b := _hspeed()
+	release(KEY_CTRL)
+	var stopped := await _wait_until(_cond_stopped, 120)
+	await _step(5)
+	press(KEY_W)
+	await _step(30)
+	var run_after := _hspeed()
+	release(KEY_W)
+	return {
+		"run": run_speed, "sp_a": sp_a, "sp_b": sp_b, "on_floor_a": on_floor_a,
+		"stopped": stopped, "run_after": run_after,
+	}
+
+
+func _test_slide() -> void:
+	_section("slide (Ctrl)")
+	var fc := await _fall_trial(false)
+	var fs := await _fall_trial(true)
+	_check(bool(fs["airborne"]) and bool(fc["airborne"]), "fall test stays in the air", "arena height ok")
+	_check(float(fs["vy15"]) < float(fc["vy15"]) - 1.0, "Ctrl in the air -> faster fall",
+		"vy after 15 frames: slide %.2f vs normal %.2f" % [fs["vy15"], fc["vy15"]])
+
+	var lc := await _fall_landing_trial(false)
+	var ls := await _fall_landing_trial(true)
+	_check(bool(ls["airborne"]) and bool(ls["landed"]) and bool(lc["landed"]), "fast fall from height ends on the floor",
+		"landed: held %s, released %s" % [ls["landed"], lc["landed"]])
+	_check(bool(ls["on_floor"]) and float(ls["sp_land"]) > float(lc["sp_land"]) + 2.0 and float(ls["sp_land"]) > 1.0,
+		"fast fall with Ctrl held -> lands into a slide",
+		"speed 6 frames after landing: Ctrl held %.2f vs released in air %.2f" % [ls["sp_land"], lc["sp_land"]])
+	_check(float(lc["sp_land"]) < 1.0, "Ctrl released before landing -> no slide",
+		"speed 6 frames after landing: %.2f" % lc["sp_land"])
+
+	var gc := await _ground_trial(false)
+	var gs := await _ground_trial(true)
+	_check(float(gs["sp_a"]) > float(gc["sp_a"]) + 2.0 and bool(gs["on_floor_a"]), "Ctrl on the floor -> slides (keeps momentum)",
+		"speed 0.2 s after releasing W: slide %.2f vs no slide %.2f" % [gs["sp_a"], gc["sp_a"]])
+	_check(float(gs["sp_b"]) > 1.0, "slide keeps going while Ctrl is held",
+		"speed 0.4 s after releasing W: %.2f (no slide: %.2f)" % [gs["sp_b"], gc["sp_b"]])
+	_check(bool(gs["stopped"]), "release Ctrl -> slide ends (player stops)")
+	var base := float(gc["run"])
+	_check(float(gs["run_after"]) > base * 0.8 and float(gs["run_after"]) < base * 1.2, "after slide normal walking speed returns",
+		"walk %.2f, after slide %.2f" % [base, gs["run_after"]])
+
+
+# ------------------------------------------------------------------ slide combos
+
+## Слайд -> прыжок (Space) -> приземление. keep_ctrl=true: Ctrl удерживается всё время;
+## false (контроль): Ctrl отпускается сразу после прыжка. W держим до приземления, на приземлении
+## отпускаем и через несколько кадров смотрим скорость на полу.
+func _slide_jump_trial(keep_ctrl: bool) -> Dictionary:
+	await _place(Vector3(60.0, 0.02, 100.0))
+	press(KEY_W)
+	await _step(30)
+	press(KEY_CTRL)
+	await _step(12)
+	press(KEY_SPACE)
+	await _step(1)
+	release(KEY_SPACE)
+	if not keep_ctrl:
+		release(KEY_CTRL)
+	var vy_max := player.velocity.y
+	var seen_air := false
+	var landed := false
+	for i in 150:
+		await _step(1)
+		vy_max = maxf(vy_max, player.velocity.y)
+		if not player.is_on_floor():
+			seen_air = true
+		elif seen_air:
+			landed = true
+			break
+	release(KEY_W)
+	await _step(6)
+	var sp_land := _hspeed()
+	var on_floor := player.is_on_floor()
+	release(KEY_CTRL)
+	return {"vy_max": vy_max, "seen_air": seen_air, "landed": landed, "sp_land": sp_land, "on_floor": on_floor}
+
+
+## Shift (рывок) на земле, во время рывка зажимаем Ctrl (hold_ctrl) и отпускаем W.
+## Контроль (hold_ctrl=false): без Ctrl.
+func _dash_slide_trial(hold_ctrl: bool) -> Dictionary:
+	await _place(Vector3(-50.0, 0.02, 0.0))
+	press(KEY_W)
+	await _step(25)
+	var walk := _hspeed()
+	var peak := 0.0
+	var sp_end := 0.0
+	var on_floor_end := false
+	for f in 40:
+		if f == 0: press(KEY_SHIFT)
+		if f == 1: release(KEY_SHIFT)
+		if f == 3:
+			release(KEY_W)
+			if hold_ctrl:
+				press(KEY_CTRL)
+		await _step(1)
+		if f < 9:
+			peak = maxf(peak, _hspeed())
+		if f == 36:
+			sp_end = _hspeed()
+			on_floor_end = player.is_on_floor()
+	release(KEY_CTRL)
+	var stopped := await _wait_until(_cond_stopped, 120)
+	return {"walk": walk, "peak": peak, "sp_end": sp_end, "on_floor": on_floor_end, "stopped": stopped}
+
+
+func _test_slide_combos() -> void:
+	_section("slide combos")
+	var jc := await _slide_jump_trial(false)
+	var js := await _slide_jump_trial(true)
+	_check(bool(js["seen_air"]) and float(js["vy_max"]) > 2.0 and bool(js["landed"]), "jump out of a slide works and lands",
+		"max vy %.2f, in air: %s, landed: %s" % [js["vy_max"], js["seen_air"], js["landed"]])
+	_check(bool(js["on_floor"]) and float(js["sp_land"]) > float(jc["sp_land"]) + 2.0 and float(js["sp_land"]) > 1.0,
+		"hold Ctrl through the jump -> slide continues after landing",
+		"speed 6 frames after landing: held %.2f vs Ctrl released in air %.2f" % [js["sp_land"], jc["sp_land"]])
+
+	var dc := await _dash_slide_trial(false)
+	var ds := await _dash_slide_trial(true)
+	_check(float(ds["peak"]) > float(ds["walk"]) * 1.5, "Ctrl during a dash does not cancel the dash",
+		"dash peak %.1f (walk %.1f)" % [ds["peak"], ds["walk"]])
+	_check(bool(ds["on_floor"]) and float(ds["sp_end"]) > float(dc["sp_end"]) + 2.0 and float(ds["sp_end"]) > 1.0,
+		"Shift + Ctrl held on the ground -> slide after the dash ends",
+		"speed 0.6 s after dash start: with Ctrl %.2f vs without %.2f" % [ds["sp_end"], dc["sp_end"]])
+	_check(bool(ds["stopped"]), "release Ctrl -> post-dash slide ends")
+
+
+# ------------------------------------------------------------------ dash / super dash
+
+## order: "dash" | "jump_dash" | "dash_jump" | "both". Тап Space/Shift, второй — через GAP кадров;
+## "both" — оба в одном тике физики.
+func _dash_trial(order: String, charges: float) -> Dictionary:
+	await _place(Vector3(-50.0, 0.02, 0.0))
+	press(KEY_W)
+	await _step(25)
+	var walk := _hspeed()
+	player.dash_charges = charges
+	var c0 := player.dash_charges
+	var after := c0
+	var min_c := c0
+	var peak := 0.0
+	var vy_max := 0.0
+	for f in 45:
+		match order:
+			"dash":
+				if f == 0: press(KEY_SHIFT)
+				if f == 1: release(KEY_SHIFT)
+			"both":
+				if f == 0:
+					press(KEY_SPACE)
+					press(KEY_SHIFT)
+				if f == 1:
+					release(KEY_SPACE)
+					release(KEY_SHIFT)
+			"jump_dash":
+				if f == 0: press(KEY_SPACE)
+				if f == 1: release(KEY_SPACE)
+				if f == GAP: press(KEY_SHIFT)
+				if f == GAP + 1: release(KEY_SHIFT)
+			"dash_jump":
+				if f == 0: press(KEY_SHIFT)
+				if f == 1: release(KEY_SHIFT)
+				if f == GAP: press(KEY_SPACE)
+				if f == GAP + 1: release(KEY_SPACE)
+		await _step(1)
+		peak = maxf(peak, _hspeed())
+		vy_max = maxf(vy_max, player.velocity.y)
+		min_c = minf(min_c, player.dash_charges)
+		if f == GAP + 3:
+			after = player.dash_charges
+	_release_all()
+	return {"walk": walk, "c0": c0, "spent": c0 - after, "min_c": min_c, "peak": peak, "vy_max": vy_max}
+
+
+func _fmt_dash(r: Dictionary) -> String:
+	return "peak speed %.1f (walk %.1f), charges spent %.2f, min charges %.2f, max vy %.2f" % [r["peak"], r["walk"], r["spent"], r["min_c"], r["vy_max"]]
+
+
+func _test_dash() -> void:
+	_section("dash / super dash")
+	var mx := float(Player.DASH_CHARGES)
+	var n := await _dash_trial("dash", mx)
+	var peak_n := float(n["peak"])
+	_check(peak_n > float(n["walk"]) * 1.5, "plain Shift -> dash is much faster than walking", _fmt_dash(n))
+	_check(float(n["spent"]) > 0.7 and float(n["spent"]) < 1.2, "plain dash costs one charge", _fmt_dash(n))
+
+	for order in ["jump_dash", "dash_jump"]:
+		var label := "Space then Shift" if order == "jump_dash" else "Shift then Space"
+		var s := await _dash_trial(order, mx)
+		_check(float(s["spent"]) > 1.7 and float(s["spent"]) < 2.2, "super dash (" + label + ") costs two charges", _fmt_dash(s))
+		_check(float(s["peak"]) > peak_n * 1.05, "super dash (" + label + ") is faster than plain dash",
+			"super peak %.1f vs plain %.1f" % [s["peak"], peak_n])
+
+	var b := await _dash_trial("both", mx)
+	_check(float(b["spent"]) > 1.7 and float(b["spent"]) < 2.2, "super dash (Space+Shift in the same tick) costs two charges", _fmt_dash(b))
+	_check(float(b["peak"]) > peak_n * 1.05, "super dash (Space+Shift in the same tick) is faster than plain dash",
+		"super peak %.1f vs plain %.1f" % [b["peak"], peak_n])
+	_check(float(b["vy_max"]) > 2.0, "super dash (Space+Shift in the same tick) lifts the player",
+		"max vy %.2f (plain dash: %.2f)" % [b["vy_max"], n["vy_max"]])
+
+	for charges in [1.0, 1.5]:
+		for order in ["jump_dash", "dash_jump"]:
+			var label := "Space then Shift" if order == "jump_dash" else "Shift then Space"
+			var r := await _dash_trial(order, charges)
+			_check(float(r["spent"]) <= 1.2 and float(r["min_c"]) >= -0.05 and float(r["peak"]) <= peak_n * 1.05,
+				"not enough charges (%.1f), %s -> no super dash, charges not negative" % [charges, label], _fmt_dash(r))
+
+	for order in ["jump_dash", "dash_jump"]:
+		var label := "Space then Shift" if order == "jump_dash" else "Shift then Space"
+		var z := await _dash_trial(order, 0.5)
+		_check(float(z["spent"]) <= 0.05 and float(z["peak"]) <= float(z["walk"]) * 1.3 + 0.5,
+			"no full charge (0.5), %s -> no dash at all" % label, _fmt_dash(z))

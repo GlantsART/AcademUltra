@@ -92,6 +92,14 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game -
 
 ### Отладочные запуски
 
+Проверка движения без окна игры (из корня репозитория после первого импорта ресурсов):
+
+```powershell
+godot --headless --path game res://tests/movement_regression.tscn
+```
+
+Игровые сценарии:
+
 ```
 godot --path game -- --skipintro --view=yarche --shot=D:/shot.png --frames=240
 godot --path game -- --skipintro --grannies=6 --shoot
