@@ -204,6 +204,7 @@ func _run() -> void:
 	await _test_slide()
 	await _test_slide_combos()
 	await _test_hard_landing()
+	await _test_crouch_and_slide_inertia()
 	await _test_dash()
 	_finish(1 if not _failed.is_empty() else 0)
 
@@ -657,9 +658,210 @@ func _test_hard_landing() -> void:
 		"speed %.2f (start boost %.1f, walk %.1f), slide effects on %d of %d" % [fresh, Player.SLIDE_START, Player.WALK, fresh_fx, SLIDE_FX.size()])
 
 
+# ------------------------------------------------------------------ crouch in place / slide inertia
+
+## Ctrl на месте без WASD после истечения кулдауна: присед без слайда; затем отпускание и сразу W+Ctrl.
+func _crouch_still_trial() -> Dictionary:
+	await _place(Vector3(100.0, 0.02, -100.0))
+	await _step(ceili(Player.SLIDE_COOLDOWN * Engine.physics_ticks_per_second) + 12)  # кулдаун слайда истёк
+	var stand_y := player.head.position.y
+	var start := player.global_position
+	var max_sp := 0.0
+	var disp := 0.0
+	var fx_bad := false
+	var head_max := -INF  # голова в последних ~0.3 с (камера уже дошла до приседа)
+	press(KEY_CTRL)
+	for i in 40:
+		await _step(1)
+		max_sp = maxf(max_sp, _hspeed())
+		disp = maxf(disp, Vector2(player.global_position.x - start.x, player.global_position.z - start.z).length())
+		fx_bad = fx_bad or _slide_fx() != 0
+		if i >= 20:
+			head_max = maxf(head_max, player.head.position.y)
+	var on_floor := player.is_on_floor()
+	release(KEY_CTRL)
+	await _step(25)
+	var head_up := player.head.position.y
+	press(KEY_W)  # кулдаун не тратился -> обычный слайд с буст-стартом
+	press(KEY_CTRL)
+	await _step(4)
+	var fresh := _hspeed()
+	var fresh_fx := _slide_fx()
+	_release_all()
+	await _step(3)
+	return {"stand_y": stand_y, "head_max": head_max, "head_up": head_up, "max_sp": max_sp, "disp": disp,
+		"fx_bad": fx_bad, "on_floor": on_floor, "fresh": fresh, "fresh_fx": fresh_fx}
+
+
+## Ctrl уже зажат (присед на месте), затем W: только ходьба в приседе, без слайда.
+func _crouch_walk_trial() -> Dictionary:
+	await _place(Vector3(100.0, 0.02, -100.0))
+	await _step(ceili(Player.SLIDE_COOLDOWN * Engine.physics_ticks_per_second) + 12)
+	press(KEY_CTRL)
+	await _step(20)
+	press(KEY_W)
+	var max_sp := 0.0
+	var fx_bad := false
+	for i in 40:
+		await _step(1)
+		max_sp = maxf(max_sp, _hspeed())
+		fx_bad = fx_bad or _slide_fx() != 0
+	var r := {"max_sp": max_sp, "sp": _hspeed(), "fx_bad": fx_bad, "head": player.head.position.y, "on_floor": player.is_on_floor()}
+	_release_all()
+	await _step(3)
+	return r
+
+
+## Слайд по реальному вводу при зажатом W. kind: "walk" — Ctrl на ходу; "dash" — Shift, Ctrl зажат во время рывка;
+## "super" — Space+Shift в одном тике, Ctrl в середине суперрывка; "late" / "late_super" — то же, но Ctrl через 5 тиков
+## после конца рывка / суперрывка (DASH_TIME / SUPER_TIME).
+## Старт слайда = первый тик на полу, когда включились все эффекты слайда. speeds[0] — скорость на этом тике, дальше по
+## одному значению на тик (пик самого рывка в выборку не попадает). Для "walk" ещё снимается выход из слайда через ~2 с.
+func _slide_profile(kind: String) -> Dictionary:
+	var tps := Engine.physics_ticks_per_second
+	var n03 := roundi(0.3 * tps)
+	var n06 := roundi(0.6 * tps)
+	var is_super := kind.ends_with("super")
+	var dashed := kind != "walk"
+	var ctrl_tick := 0  # тик (от первого действия) нажатия Ctrl
+	if kind.begins_with("late"):
+		ctrl_tick = ceili((Player.SUPER_TIME if is_super else Player.DASH_TIME) * tps) + 5  # через 5 тиков после конца рывка
+	elif dashed:
+		ctrl_tick = 5 if is_super else 3  # в середине рывка
+	await _place(Vector3(100.0, 0.02, 150.0))  # полный запас зарядов; дальше свободная полоса вдоль -Z
+	await _step(ceili(Player.SLIDE_COOLDOWN * tps) + 12)
+	press(KEY_W)
+	await _step(25)
+	var speeds: Array[float] = []
+	var started := false
+	for f in 150:
+		if dashed and f == 0:
+			press(KEY_SHIFT)
+			if is_super:
+				press(KEY_SPACE)
+		if f == 1:
+			release(KEY_SHIFT)
+			release(KEY_SPACE)
+		if f == ctrl_tick:
+			press(KEY_CTRL)
+		await _step(1)
+		if not started and _slide_fx() == SLIDE_FX.size() and player.is_on_floor():
+			started = true
+		if started:
+			speeds.append(_hspeed())
+			if speeds.size() > n06:
+				break
+	var full := started and speeds.size() > n06
+	var up := 0.0    # максимальный рост скорости за тик
+	var drop := 0.0  # максимальное падение скорости за тик
+	for i in range(1, speeds.size()):
+		up = maxf(up, speeds[i] - speeds[i - 1])
+		drop = maxf(drop, speeds[i - 1] - speeds[i])
+	var r := {"started": started, "full": full, "v0": speeds[0] if started else 0.0,
+		"v3": speeds[n03] if full else 0.0, "v6": speeds[n06] if full else 0.0, "up": up, "drop": drop}
+	if kind == "walk" and full:
+		await _step(ceili(2.0 * tps))  # W и Ctrl всё ещё зажаты: слайд должен перейти в ходьбу пригнувшись
+		r["exit_sp"] = _hspeed()
+		r["exit_fx"] = _slide_fx()
+		r["exit_head"] = player.head.position.y
+		r["exit_floor"] = player.is_on_floor()
+	_release_all()
+	await _step(3)
+	return r
+
+
+## Обычный рывок по D в стену, Ctrl в середине рывка (D и Ctrl держатся). После конца рывка вплотную к стене
+## смотрим скорость и эффекты, затем отпускаем D+Ctrl и берём W+Ctrl вдоль стены. Кулдаун слайда ждём заранее.
+func _wall_dash_trial() -> Dictionary:
+	var tps := Engine.physics_ticks_per_second
+	var dash_ticks := ceili(Player.DASH_TIME * tps)
+	await _place(Vector3(-2.5, 0.02, 0.0))  # до контакта со стеной ~3.7 м < длины рывка ~4.9 м
+	await _step(ceili(Player.SLIDE_COOLDOWN * tps) + 12)
+	press(KEY_D)
+	var max_sp := 0.0
+	var fx_bad := false
+	var hug := true
+	for f in dash_ticks + 25:
+		if f == 0: press(KEY_SHIFT)
+		if f == 1: release(KEY_SHIFT)
+		if f == 5: press(KEY_CTRL)
+		await _step(1)
+		fx_bad = fx_bad or _slide_fx() != 0
+		if f >= dash_ticks + 2:
+			max_sp = maxf(max_sp, _hspeed())
+			hug = hug and player.global_position.x > WALL_FACE_X - PLAYER_RADIUS - 0.1
+	release(KEY_D)
+	release(KEY_CTRL)
+	await _step(3)
+	press(KEY_W)
+	press(KEY_CTRL)
+	await _step(4)
+	var fresh := _hspeed()
+	var fresh_fx := _slide_fx()
+	_release_all()
+	await _step(3)
+	return {"hug": hug, "max_sp": max_sp, "fx_bad": fx_bad, "fresh": fresh, "fresh_fx": fresh_fx}
+
+
+func _fmt_prof(p: Dictionary) -> String:
+	return "v0 %.2f, +0.3 s %.2f, +0.6 s %.2f, max rise/tick %.2f, max drop/tick %.2f" % [p["v0"], p["v3"], p["v6"], p["up"], p["drop"]]
+
+
+func _test_crouch_and_slide_inertia() -> void:
+	_section("crouch in place / slide inertia")
+	var a := await _crouch_still_trial()
+	_check(a.on_floor and a.max_sp < 0.1 and a.disp < 0.1 and not a.fx_bad,
+		"Ctrl in place (no WASD, cooldown over) -> no movement and no slide effects for the whole period",
+		"max speed %.2f, max shift %.2f m, effects ever on: %s" % [a.max_sp, a.disp, a.fx_bad])
+	_check(a.stand_y - a.head_max > 0.4, "Ctrl in place -> crouch (head lower than standing)",
+		"head y: standing %.2f, crouched %.2f" % [a.stand_y, a.head_max])
+	_check(a.head_up > a.stand_y - 0.1, "release Ctrl -> head back to standing height", "head y %.2f (standing %.2f)" % [a.head_up, a.stand_y])
+	_check(a.fresh > Player.SLIDE_START * 0.9 and a.fresh_fx == SLIDE_FX.size(),
+		"W+Ctrl right after the crouch -> standard slide (cooldown not spent)", "speed %.2f (start boost %.1f), effects on %d of %d" % [a.fresh, Player.SLIDE_START, a.fresh_fx, SLIDE_FX.size()])
+	var b := await _crouch_walk_trial()
+	var crouch_top := Player.WALK * Player.CROUCH_SPEED
+	_check(b.on_floor and not b.fx_bad and b.max_sp < crouch_top + 0.6 and b.sp > 3.0 and b.head < Player.EYE_HEIGHT - 0.4,
+		"W while Ctrl already held -> only crouched walking, no slide",
+		"max speed %.2f, now %.2f (crouch walk %.2f), head y %.2f" % [b.max_sp, b.sp, crouch_top, b.head])
+
+	var kinds := {"walk": "slide on the move", "dash": "Shift + Ctrl held in the dash", "super": "Space+Shift, Ctrl mid super dash", "late": "Ctrl 5 ticks after dash end",
+		"late_super": "Ctrl 5 ticks after super dash end"}
+	var res := {}
+	for k in kinds:
+		var p := await _slide_profile(k)
+		res[k] = p
+		_check(p.started and p.full, "%s: slide really starts (all effects on, on the floor)" % kinds[k], _fmt_prof(p))
+		_check(p.full and p.v3 < p.v0 - 0.3 and p.v6 < p.v3 - 0.3 and p.up < 0.25 and p.drop < 2.0,
+			"%s: slide speed falls smoothly with W held" % kinds[k], _fmt_prof(p))
+	var w: Dictionary = res["walk"]
+	var d: Dictionary = res["dash"]
+	var s: Dictionary = res["super"]
+	var l: Dictionary = res["late"]
+	_check(d["v0"] > w["v0"] + 1.5, "dash slide starts faster than the standard slide", "dash %.2f vs standard %.2f" % [d["v0"], w["v0"]])
+	_check(s["v0"] > d["v0"] + 1.5, "super dash slide starts faster than the dash slide", "super %.2f vs dash %.2f" % [s["v0"], d["v0"]])
+	_check(l["started"] and l["v0"] > w["v0"] + 1.5 and l["v0"] < d["v0"],
+		"Ctrl just after the dash ended -> slide start between standard and in-dash slide",
+		"standard %.2f < late %.2f < dash %.2f (standard + 1.5 margin)" % [w["v0"], l["v0"], d["v0"]])
+	var ls: Dictionary = res["late_super"]
+	_check(ls["started"] and ls["v0"] > w["v0"] + 1.5 and ls["v0"] < s["v0"],
+		"Ctrl just after the super dash ended (W until landing) -> slide start between standard and in-super slide",
+		"standard %.2f < late super %.2f < super %.2f (standard + 1.5 margin)" % [w["v0"], ls["v0"], s["v0"]])
+	var wd := await _wall_dash_trial()
+	_check(wd.hug and wd.max_sp < 1.0 and not wd.fx_bad,
+		"dash into the wall (D), Ctrl mid-dash -> at dash end speed is not restored, no slide emitters/sound",
+		"at the wall: %s, max speed after dash end %.2f, effects ever on: %s" % [wd.hug, wd.max_sp, wd.fx_bad])
+	_check(wd.fresh > Player.SLIDE_START * 0.9 and wd.fresh_fx == SLIDE_FX.size(),
+		"after the wall dash: release D+Ctrl, W+Ctrl along the wall -> standard slide (cooldown not spent)",
+		"speed %.2f (start boost %.1f), effects on %d of %d" % [wd.fresh, Player.SLIDE_START, wd.fresh_fx, SLIDE_FX.size()])
+	_check(w.get("exit_floor", false) and w.get("exit_fx", -1) == 0 and w.get("exit_sp", 0.0) > 3.0 and w.get("exit_sp", 99.0) < crouch_top + 0.6
+			and w.get("exit_head", 9.0) < Player.EYE_HEIGHT - 0.4,
+		"standard slide with W+Ctrl held ends in crouched walking (effects off)",
+		"speed %.2f (crouch walk %.2f), effects %d, head y %.2f" % [w.get("exit_sp", -1.0), crouch_top, w.get("exit_fx", -1), w.get("exit_head", -1.0)])
+
+
 # ------------------------------------------------------------------ dash / super dash
 
-## order: "dash" | "jump_dash" | "dash_jump" | "both". Тап Space/Shift, второй — через GAP кадров;
+## order: "dash" | "jump_dash" | "dash_jump" | "both" | "dash_late_jump". Тап Space/Shift, второй — через GAP кадров;
 ## "both" — оба в одном тике физики.
 func _dash_trial(order: String, charges: float) -> Dictionary:
 	await _place(Vector3(-50.0, 0.02, 0.0))
@@ -672,6 +874,7 @@ func _dash_trial(order: String, charges: float) -> Dictionary:
 	var min_c := c0
 	var peak := 0.0
 	var vy_max := 0.0
+	var late_f := ceili(Player.DASH_TIME * Engine.physics_ticks_per_second) + GAP
 	for f in 45:
 		match order:
 			"dash":
@@ -694,14 +897,20 @@ func _dash_trial(order: String, charges: float) -> Dictionary:
 				if f == 1: release(KEY_SHIFT)
 				if f == GAP: press(KEY_SPACE)
 				if f == GAP + 1: release(KEY_SPACE)
+			"dash_late_jump":  # Space через GAP тиков после конца обычного рывка
+				if f == 0: press(KEY_SHIFT)
+				if f == 1: release(KEY_SHIFT)
+				if f == late_f: press(KEY_SPACE)
+				if f == late_f + 1: release(KEY_SPACE)
 		await _step(1)
 		peak = maxf(peak, _hspeed())
 		vy_max = maxf(vy_max, player.velocity.y)
 		min_c = minf(min_c, player.dash_charges)
 		if f == GAP + 3:
 			after = player.dash_charges
+	var sp_end := _hspeed()  # конец 45 кадров, W всё ещё зажат, Ctrl не нажимался
 	_release_all()
-	return {"walk": walk, "c0": c0, "spent": c0 - after, "min_c": min_c, "peak": peak, "vy_max": vy_max}
+	return {"walk": walk, "c0": c0, "spent": c0 - after, "min_c": min_c, "peak": peak, "vy_max": vy_max, "sp_end": sp_end}
 
 
 func _fmt_dash(r: Dictionary) -> String:
@@ -727,8 +936,18 @@ func _test_dash() -> void:
 	_check(float(b["spent"]) > 1.7 and float(b["spent"]) < 2.2, "super dash (Space+Shift in the same tick) costs two charges", _fmt_dash(b))
 	_check(float(b["peak"]) > peak_n * 1.05, "super dash (Space+Shift in the same tick) is faster than plain dash",
 		"super peak %.1f vs plain %.1f" % [b["peak"], peak_n])
+	_check(float(b["sp_end"]) <= Player.WALK + 0.5 and float(b["sp_end"]) >= Player.WALK - 0.5,
+		"super dash without Ctrl: after 45 frames with W held the player moves at about walking speed",
+		"speed %.2f (walk %.2f, allowed %.2f..%.2f)" % [b["sp_end"], Player.WALK, Player.WALK - 0.5, Player.WALK + 0.5])
 	_check(float(b["vy_max"]) > 2.0, "super dash (Space+Shift in the same tick) lifts the player",
 		"max vy %.2f (plain dash: %.2f)" % [b["vy_max"], n["vy_max"]])
+
+	var lj := await _dash_trial("dash_late_jump", mx)  # прыжок после обычного рывка не должен превращаться в суперрывок
+	_check(float(lj["spent"]) > 0.7 and float(lj["spent"]) < 1.2 and float(lj["min_c"]) > mx - 1.2 and float(lj["vy_max"]) > 2.0,
+		"plain dash, Space %d ticks after it ends -> normal jump, one charge" % GAP, _fmt_dash(lj))
+	_check(float(lj["sp_end"]) <= Player.WALK + 0.5 and float(lj["sp_end"]) >= Player.WALK - 0.5,
+		"plain dash + late jump: after 45 frames with W held the player moves at about walking speed (no super-dash carry)",
+		"speed %.2f (walk %.2f, allowed %.2f..%.2f)" % [lj["sp_end"], Player.WALK, Player.WALK - 0.5, Player.WALK + 0.5])
 
 	for charges in [1.0, 1.5]:
 		for order in ["jump_dash", "dash_jump"]:

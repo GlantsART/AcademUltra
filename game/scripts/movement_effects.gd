@@ -149,7 +149,7 @@ static func slide_chunks(side: float) -> CPUParticles3D:
 	var p := _base("SlideChunksL" if side < 0.0 else "SlideChunksR", 70, 0.5)
 	_crumbs(p)
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	p.emission_box_extents = Vector3(0.2, 0.02, 0.7)
+	p.emission_box_extents = Vector3(0.2, 0.02, 0.45)  # short zone close to the player
 	p.direction = Vector3(side * 0.55, 1.0, -0.6).normalized()
 	p.spread = 25.0
 	p.initial_velocity_min = 1.6
@@ -162,7 +162,7 @@ static func slide_powder(side: float) -> CPUParticles3D:
 	var p := _base("SlidePowder" if side < 0.0 else "SlidePowderR", 50, 0.5)
 	_dust_puffs(p, 0.6, 0.57, 1.24)
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	p.emission_box_extents = Vector3(0.25, 0.02, 0.7)
+	p.emission_box_extents = Vector3(0.25, 0.02, 0.45)
 	p.direction = Vector3(side * 0.5, 1.0, -0.3).normalized()
 	p.spread = 40.0
 	p.initial_velocity_min = 0.5

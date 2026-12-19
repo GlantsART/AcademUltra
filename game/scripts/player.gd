@@ -12,6 +12,7 @@ const JUMP_V := 7.2
 const GRAVITY := 22.0
 const DASH_SPEED := 27.0
 const DASH_TIME := 0.18
+const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
 const DASH_REGEN := 1.0
 const EYE_HEIGHT := 1.62
@@ -38,9 +39,12 @@ const SLAM_START := 14.0
 const SLAM_SPEED := 40.0
 const SLAM_ACCEL := 90.0
 const SLIDE_START := 15.0  # speed boost when a slide begins (limited by cooldown)
-const SLIDE_MAX := 24.0
+const SLIDE_MAX := 24.0  # above this a slide bleeds speed faster (fast dash / super dash slides)
+const SLIDE_CAP := SUPER_SPEED  # upper limit of a slide's starting speed (a super dash)
 const SLIDE_END := 6.0
 const SLIDE_FRICTION := 9.0
+const SLIDE_EXCESS_DECEL := 1.5  # extra 1/s of braking per m/s above SLIDE_MAX (smooth, not a cut)
+const SLIDE_RESTART_SPEED := 2.0  # below this (and no WASD) Ctrl on the ground is only a crouch
 const SLIDE_STEER := 2.5
 const SLIDE_COOLDOWN := 1.2
 const SLIDE_JUMP_V := 7.6
@@ -49,8 +53,8 @@ const AIR_CARRY_DECEL := 0.3  # air braking multiplier while overspeed is carrie
 const SLIDE_LOOP_DB := -9.0
 const SLIDE_FADE := 0.12  # seconds to fade the slide loop in/out
 const SLAM_DIP := 0.34
-const SLIDE_FX_AHEAD := 1.2  # slide spray distance in front of the player at zero speed
-const SLIDE_FX_LEAD := 0.04  # extra metres ahead per m/s of slide speed
+const SLIDE_FX_AHEAD := 1.2  # slide spray distance in front of the player (fixed, not speed-dependent)
+const SLIDE_FX_SIDE := 0.65  # slide spray offset to each side
 const MoveFx := preload("res://scripts/movement_effects.gd")
 
 var head: Node3D
@@ -64,6 +68,7 @@ var controls_enabled := false:
 			_sliding = false
 			_slam = false
 			_slide_queued = false
+			_post_dash = false
 			_stop_move_fx()
 var is_dead := false
 var dash_charges := float(DASH_CHARGES)
@@ -93,6 +98,7 @@ var _slide_speed := 0.0
 var _slide_cd := 0.0
 var _slam := false
 var _slide_queued := false  # Ctrl pressed during a dash, applied when it ends
+var _post_dash := false  # set when a dash ends (ground or air); while airborne, overspeed above DASH_EXIT_SPEED is braked fast. Cleared by slam, air carry, a slide, speed at the limit, a new dash or blast jump
 var _slam_fx: Array[CPUParticles3D] = []
 var _slide_fx: Array[CPUParticles3D] = []
 var _slide_fx_on := false
@@ -151,9 +157,9 @@ func _make_move_fx() -> void:
 	# slide spray: crumb jets and low powder along the lower left / right of the view
 	for side in [-1.0, 1.0]:
 		var chunks := MoveFx.slide_chunks(side)
-		chunks.position = Vector3(side * 0.85, 0.05, -SLIDE_FX_AHEAD)
+		chunks.position = Vector3(side * SLIDE_FX_SIDE, 0.05, -SLIDE_FX_AHEAD)
 		var powder := MoveFx.slide_powder(side)
-		powder.position = Vector3(side * 0.85, 0.23, -SLIDE_FX_AHEAD)  # raised: no ground-cut line at the sprite base
+		powder.position = Vector3(side * SLIDE_FX_SIDE, 0.23, -SLIDE_FX_AHEAD)  # raised: no ground-cut line at the sprite base
 		for p in [chunks, powder]:
 			add_child(p)
 			_slide_fx.append(p)
@@ -170,10 +176,7 @@ func _update_slide_fx(delta: float) -> void:
 	var on := _sliding and controls_enabled and not is_dead
 	if on != _slide_fx_on:
 		_slide_fx_on = on
-		var ahead := SLIDE_FX_AHEAD + SLIDE_FX_LEAD * _slide_speed  # pushed forward once per slide start
 		for p in _slide_fx:
-			if on:
-				p.position.z = -ahead
 			p.emitting = on
 	_slide_fade = move_toward(_slide_fade, 1.0 if on else 0.0, delta / SLIDE_FADE)
 	if _slide_fade <= 0.0:
@@ -302,16 +305,18 @@ func _physics_process(delta: float) -> void:
 		wish = wish.normalized()
 
 	jump_pressed = _dash_input(dash_pressed, jump_pressed, wish, basis_y, now)
+	var dash_ended := false
 	if _dash_t > 0.0:
 		if slide_pressed:
 			_slide_queued = true  # Ctrl during a dash is remembered, not lost
-		_dash_step(delta, wish, basis_y, slide_held)
+		_dash_step(delta, slide_held)
+		dash_ended = _dash_t <= 0.0
 	else:
-		_locomotion(delta, wish, basis_y, jump_pressed, slide_pressed, slide_held)
+		_locomotion(delta, wish, jump_pressed, slide_pressed, slide_held)
 
 	_update_crouch(_sliding or (slide_held and _was_on_floor))
 	move_and_slide()
-	_after_move(wish, basis_y, slide_held)
+	_after_move(wish, slide_held, dash_ended)
 	_update_slide_fx(delta)
 	var on_floor_now := is_on_floor()
 	var hspeed := Vector2(velocity.x, velocity.z).length()
@@ -347,7 +352,7 @@ func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y:
 	return jump_pressed
 
 
-func _dash_step(delta: float, wish: Vector3, basis_y: Basis, slide_held: bool) -> void:
+func _dash_step(delta: float, slide_held: bool) -> void:
 	_dash_t -= delta
 	var spd := SUPER_SPEED if _dash_super else DASH_SPEED
 	velocity.x = _dash_dir.x * spd
@@ -358,17 +363,12 @@ func _dash_step(delta: float, wish: Vector3, basis_y: Basis, slide_held: bool) -
 		velocity.y = 0.0
 	if _dash_t > 0.0:
 		return
-	var out := WALK * (1.4 if _dash_super else 1.1)
-	velocity.x = _dash_dir.x * out
-	velocity.z = _dash_dir.z * out
-	if not _dash_super:
-		velocity.y = 0.0
+	# The dash speed is not cut: ground friction / the air braking in _locomotion take it down.
 	_dash_super = false
-	# Ctrl handed over after the dash: held on the ground -> slide, pressed in the air -> fast fall
-	if is_on_floor():
-		if slide_held and not _sliding:
-			_start_slide(wish, basis_y)
-	elif _slide_queued and controls_enabled:
+	_post_dash = true
+	# Ctrl handed over after the dash: in the air -> fast fall at once; on the ground the held
+	# Ctrl turns into a slide in _after_move, at the real speed left by this tick's move_and_slide.
+	if not is_on_floor() and (_slide_queued or slide_held) and controls_enabled:
 		_begin_slam()
 	_slide_queued = false
 
@@ -379,6 +379,7 @@ func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void
 	_slide_queued = false
 	_air_carry = false
 	_dash_super = false
+	_post_dash = false
 	_dash_press_at = _clock
 	_dash_t = DASH_TIME
 	_dash_dir = wish.normalized() if wish.length() > 0.1 else -(basis_y.z)
@@ -400,7 +401,7 @@ func _make_super(now: float) -> void:
 
 
 ## Walking, air control, jumps, wall bounce, fast fall and slide (everything except dashing).
-func _locomotion(delta: float, wish: Vector3, basis_y: Basis, jump_pressed: bool, slide_pressed: bool, slide_held: bool) -> void:
+func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed: bool, slide_held: bool) -> void:
 	var on_floor := is_on_floor()
 	if on_floor and velocity.y < 0.0:
 		velocity.y = 0.0
@@ -409,7 +410,7 @@ func _locomotion(delta: float, wish: Vector3, basis_y: Basis, jump_pressed: bool
 			if not _slam:
 				_begin_slam()
 		elif not _sliding:
-			_start_slide(wish, basis_y)
+			_start_slide(wish)
 	if _sliding and (not on_floor or not slide_held or _slide_speed < SLIDE_END):
 		_sliding = false
 		_air_carry = not on_floor
@@ -423,6 +424,12 @@ func _locomotion(delta: float, wish: Vector3, basis_y: Basis, jump_pressed: bool
 	var accel := ACCEL_GROUND if on_floor else ACCEL_AIR
 	if not on_floor and _air_carry and hv.length() > WALK:
 		accel *= AIR_CARRY_DECEL
+	if _post_dash:
+		# brake only the real overspeed, fast, and only in the air; any other impulse takes over
+		if _slam or _air_carry or hv.length() <= DASH_EXIT_SPEED:
+			_post_dash = false
+		elif not on_floor:
+			hv = hv.move_toward(hv.normalized() * DASH_EXIT_SPEED, ACCEL_GROUND * delta)
 	if on_floor and wish.length() < 0.05:
 		hv = hv.move_toward(Vector3.ZERO, FRICTION * WALK * delta)
 	else:
@@ -458,7 +465,8 @@ func _slide_step(delta: float, wish: Vector3, jump_pressed: bool) -> void:
 		var steer := _slide_dir.lerp(wish.normalized(), clampf(delta * SLIDE_STEER, 0.0, 1.0))
 		if steer.length() > 0.05:
 			_slide_dir = steer.normalized()
-	_slide_speed = move_toward(_slide_speed, 0.0, SLIDE_FRICTION * delta)
+	var friction := SLIDE_FRICTION + maxf(_slide_speed - SLIDE_MAX, 0.0) * SLIDE_EXCESS_DECEL
+	_slide_speed = move_toward(_slide_speed, 0.0, friction * delta)
 	velocity.x = _slide_dir.x * _slide_speed
 	velocity.z = _slide_dir.z * _slide_speed
 
@@ -470,59 +478,56 @@ func _begin_slam() -> void:
 
 
 ## Floor bookkeeping and slide/landing reactions after move_and_slide().
-func _after_move(wish: Vector3, basis_y: Basis, slide_held: bool) -> void:
+## dash_ended: the last tick of a dash was just moved; a held Ctrl turns into a slide once, here.
+func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 	var on_floor_now := is_on_floor()
+	var hv := Vector2(velocity.x, velocity.z)  # the real speed left by move_and_slide
+	var hl := hv.length()
 	if on_floor_now:
 		# only a real touch of the floor (also during dashes) restores the wall bounce
 		_wall_ready = true
 		_air_carry = false
 	if _sliding:
 		# a wall hit bleeds the slide speed and turns the slide along the real motion
-		var hv := Vector2(velocity.x, velocity.z)
-		var hl := hv.length()
 		if (hl < _slide_speed or is_on_wall()) and hl > 0.1:
 			_slide_dir = Vector3(hv.x, 0, hv.y) / hl
 		_slide_speed = minf(_slide_speed, hl)
-	if on_floor_now and not _was_on_floor:
-		var can_slide := slide_held and not _sliding and _dash_t <= 0.0
+	var landed := on_floor_now and not _was_on_floor
+	if landed:
 		if _slam:
 			_slam = false
 			_slam_impact()
-			if wish.length() < 0.1:
-				# hard fall without WASD: stand still, no slide, no cooldown spent
-				velocity.x = 0.0
-				velocity.z = 0.0
-				can_slide = false
-			elif Vector2(velocity.x, velocity.z).dot(Vector2(wish.x, wish.z)) < 0.0:
+			# hard fall without WASD: stand still (_start_slide then only crouches, no cooldown spent)
+			if wish.length() < 0.1 or hv.dot(Vector2(wish.x, wish.z)) < 0.0:
 				velocity.x = 0.0  # old momentum against the new input: slide where WASD points
 				velocity.z = 0.0
 		else:
 			_land_dip = 0.12
 			Audio.play("land", -8.0)
-			# a plain landing slides on only with momentum or input, never from a standstill
-			if Vector2(velocity.x, velocity.z).length() <= 2.0 and wish.length() < 0.1:
-				can_slide = false
-		# Ctrl still held on landing continues into a slide (not in the middle of a dash)
-		if can_slide:
-			_start_slide(wish, basis_y)
+	# Ctrl still held on landing, or right after a ground dash, continues into a slide. A dash
+	# that ended against a wall (no real speed left) does not slide from a standstill.
+	if on_floor_now and (landed or dash_ended) and slide_held and not _sliding and _dash_t <= 0.0 \
+			and not (dash_ended and hl <= SLIDE_RESTART_SPEED):
+		_start_slide(wish)
 	_was_on_floor = on_floor_now
 
 
-func _start_slide(wish: Vector3, basis_y: Basis) -> void:
+func _start_slide(wish: Vector3) -> void:
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var speed := hv.length()
-	var dir := -(basis_y.z)
-	if speed > 2.0:
+	if speed <= SLIDE_RESTART_SPEED and wish.length() < 0.1:
+		return  # Ctrl alone at a standstill: only a crouch, no boost, cooldown not spent
+	var dir := wish.normalized()
+	if speed > SLIDE_RESTART_SPEED:
 		dir = hv / speed
-	elif wish.length() > 0.1:
-		dir = wish.normalized()
 	if _slide_cd <= 0.0:
 		speed = maxf(speed, SLIDE_START)
 		_slide_cd = SLIDE_COOLDOWN
-	speed = minf(speed, SLIDE_MAX)
+	speed = minf(speed, SLIDE_CAP)
 	if speed < SLIDE_END:
 		return  # too slow: just crouch
 	_sliding = true
+	_post_dash = false
 	_slide_dir = dir
 	_slide_speed = speed
 	velocity.x = dir.x * speed  # apply the slide speed right away, not on the next tick
@@ -625,6 +630,7 @@ func blast_jump(dir: Vector3, power: float) -> void:
 	_sliding = false
 	_slide_queued = false
 	_air_carry = false
+	_post_dash = false
 	var up := maxf(dir.y, 0.0) * power
 	velocity.y = maxf(velocity.y, 0.0) * 0.5 + maxf(up, power * 0.75)
 	velocity.x += dir.x * power * 0.9
