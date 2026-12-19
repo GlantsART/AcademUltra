@@ -10,6 +10,7 @@ var cam: Camera3D
 var t := 0.0
 var center := Vector3.ZERO
 var radius := 300.0
+var k := 1.0   # the blast was tuned on a 300 m district; bigger maps scale its clouds and speeds
 var _fire: MeshInstance3D
 var _fire_mat: StandardMaterial3D
 var _ring: MeshInstance3D
@@ -35,6 +36,7 @@ func _begin() -> void:
 	var r := MapBuilder._rect_of(map.town_poly)
 	center = Vector3(r.get_center().x, 0, r.get_center().y)
 	radius = maxf(r.size.x, r.size.y) * 0.55
+	k = maxf(radius / 300.0, 1.0)
 	if not won and Game.player and not Game.player.is_dead and car == null:
 		# caught on foot: show the blast from where the player stands, then die
 		Audio.play("explosion_big", 6.0, 0.0)
@@ -56,6 +58,8 @@ func _begin() -> void:
 		var env: Environment = (n as WorldEnvironment).environment
 		env.volumetric_fog_enabled = false
 		env.fog_density = 0.0002
+		if k > 1.5:
+			env.fog_enabled = false   # from 1.5 km away even thin fog washes the town out
 	for mmi in map.find_children("MM_*", "MultiMeshInstance3D", false, false):
 		(mmi as MultiMeshInstance3D).visibility_range_end = 0.0
 	var sun := get_tree().root.find_child("Sun", true, false) as DirectionalLight3D
@@ -89,7 +93,7 @@ func _process(delta: float) -> void:
 		var bt := t - 3.0
 		var fr := radius * 0.55 * (1.0 - exp(-bt * 1.6))
 		_fire.scale = Vector3(fr, fr * 0.75, fr)
-		_fire.position.y = fr * 0.15 + bt * 12.0
+		_fire.position.y = fr * 0.15 + bt * 12.0 * k
 		var heat := clampf(1.0 - bt / 7.0, 0.0, 1.0)
 		_fire_mat.emission_energy_multiplier = 6.0 * heat + 0.2
 		_fire_mat.albedo_color = Color(1.0, 0.4 + 0.2 * heat, 0.08 * heat).lerp(Color(0.3, 0.26, 0.25), clampf(1.0 - heat * 1.3, 0.0, 1.0))
@@ -181,19 +185,19 @@ func _mushroom() -> void:
 	p.lifetime = 9.0
 	p.explosiveness = 0.15
 	p.one_shot = true
-	p.visibility_aabb = AABB(Vector3(-600, -50, -600), Vector3(1200, 900, 1200))
+	p.visibility_aabb = AABB(Vector3(-600, -50, -600) * k, Vector3(1200, 900, 1200) * k)
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	pm.emission_sphere_radius = radius * 0.15
 	pm.direction = Vector3.UP
 	pm.spread = 25.0
-	pm.initial_velocity_min = 40.0
-	pm.initial_velocity_max = 110.0
-	pm.gravity = Vector3(0, -6, 0)
-	pm.damping_min = 6.0
-	pm.damping_max = 14.0
-	pm.scale_min = 18.0
-	pm.scale_max = 45.0
+	pm.initial_velocity_min = 40.0 * k
+	pm.initial_velocity_max = 110.0 * k
+	pm.gravity = Vector3(0, -6, 0) * k
+	pm.damping_min = 6.0 * k
+	pm.damping_max = 14.0 * k
+	pm.scale_min = 18.0 * k
+	pm.scale_max = 45.0 * k
 	var grad := Gradient.new()
 	grad.set_color(0, Color(1.0, 0.7, 0.3))
 	grad.set_color(1, Color(0.35, 0.33, 0.33, 0.0))
@@ -231,6 +235,9 @@ func _destroy_buildings(wave_r: float) -> void:
 		var dir := (b.global_position - center)
 		dir.y = 0.0
 		dir = dir.normalized() if dir.length() > 0.1 else Vector3.RIGHT
+		if b.has_meta("sink"):
+			_sink(b, dir, float(b.get_meta("sink")), b.has_meta("debris"))
+			continue
 		# chunks fly out
 		var box := Models.local_aabb(b)
 		for i in 7:
@@ -251,3 +258,29 @@ func _destroy_buildings(wave_r: float) -> void:
 		var tw := b.create_tween()
 		var axis := dir.cross(Vector3.UP).normalized()
 		tw.tween_property(b, "global_transform", Transform3D(Basis(axis, -0.5) * b.global_basis, b.global_position + Vector3(0, -12, 0) + dir * 8.0), 2.5).set_ease(Tween.EASE_IN)
+
+
+## A whole block of the real map (several houses in one mesh), or street furniture, trees and signs:
+## shoved away from the blast, tilted a little and sunk into the ground; blocks throw out debris.
+func _sink(b: Node3D, dir: Vector3, depth: float, debris: bool) -> void:
+	if debris:
+		var box := Models.local_aabb(b)
+		if box.size != Vector3.ZERO:
+			for i in 6:
+				var rb := RigidBody3D.new()
+				rb.collision_layer = 0
+				rb.collision_mask = 0
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(randf_range(4, 12), randf_range(3, 8), randf_range(3, 8))
+				bm.material = Models.mat(Color(0.82, 0.78, 0.7).darkened(randf_range(0.0, 0.5)))
+				mi.mesh = bm
+				rb.add_child(mi)
+				add_child(rb)
+				rb.global_position = b.global_transform * Vector3(randf_range(box.position.x, box.end.x), randf_range(2.0, maxf(box.end.y, 3.0)), randf_range(box.position.z, box.end.z))
+				rb.linear_velocity = dir * randf_range(30, 80) + Vector3.UP * randf_range(30, 90)
+				rb.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-3, 3), randf_range(-3, 3))
+	var t := randf_range(2.2, 3.4)
+	var tw := b.create_tween().set_parallel(true)
+	tw.tween_property(b, "position", b.position + Vector3(0, -depth, 0) + dir * 6.0, t).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(b, "rotation", b.rotation + Vector3(randf_range(-0.12, 0.12), 0.0, randf_range(-0.12, 0.12)), t)

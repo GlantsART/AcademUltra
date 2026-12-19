@@ -37,6 +37,11 @@ const PROP_RANGE := {
 const TREE_MODELS := ["pine_tall", "pine_mid", "spruce", "birch", "bush_snow"]
 const TREE_NEAR := 190.0
 const TREE_FAR := 1500.0
+const CHUNK := 120.0  # buildings are grouped into square chunks (culling, and the ending blows them up chunk by chunk)
+
+## Set before build(): the game puts its own "Ярче!" model (with the shop inside) where the OSM box stands,
+## and needs no debug labels or beacons.
+var game_mode := false
 
 var data: Dictionary
 var keypoints: Array = []
@@ -46,9 +51,13 @@ var labels_root: Node3D
 var beacons_root: Node3D
 var signs_root: Node3D
 var details_root: Node3D
+var chunks: Array[Node3D] = []      # building chunk roots, origin at the chunk centre
+var domes: Array[Node3D] = []
+var boundary_body: StaticBody3D     # invisible wall around the play area
 
 var _body: StaticBody3D
-var _col_faces := PackedVector3Array()  # trunks, props, rinks, boundary: committed as one trimesh
+var _col_faces := PackedVector3Array()  # trunks, props, rinks: committed as one trimesh
+var _store := {}                        # game mode: door, out, half width, depth of the store model
 
 
 func build() -> void:
@@ -64,6 +73,11 @@ func build() -> void:
 	var sp: Dictionary = data.get("spawn", {})
 	var s: Array = sp.get("p", [0, 0])
 	spawn_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(sp.get("yaw_deg", 0.0)))), Vector3(s[0], 0, s[1]))
+	if game_mode:
+		var y: Dictionary = data.get("game", {}).get("yarche", {})
+		if y.has("door"):
+			_store = {"door": Vector2(y["door"][0], y["door"][1]), "out": Vector2(y["out"][0], y["out"][1]).normalized(),
+				"hw": 11.2, "depth": 17.7}
 
 	_body = StaticBody3D.new()
 	_body.name = "Collision"
@@ -81,8 +95,9 @@ func build() -> void:
 
 	var t0 := Time.get_ticks_msec()
 	var steps := [_build_ground, _build_roads, _build_markings, _build_buildings, _build_domes, _build_details,
-		_build_stops, _build_props, _build_rinks, _build_signs, _build_trees, _build_treeline, _build_boundary,
-		_build_labels, _build_beacons]
+		_build_stops, _build_props, _build_rinks, _build_signs, _build_trees, _build_treeline, _build_boundary]
+	if not game_mode:
+		steps += [_build_labels, _build_beacons]
 	var times := PackedStringArray()
 	for step: Callable in steps:
 		var t := Time.get_ticks_msec()
@@ -103,6 +118,60 @@ func build() -> void:
 
 func in_play(p: Vector3) -> bool:
 	return Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), boundary)
+
+
+## Game mode: is (x, z) on the footprint of the store model (plus pad metres)?
+func in_store(x: float, z: float, pad := 1.0) -> bool:
+	if _store.is_empty():
+		return false
+	var d := Vector2(x, z) - (_store["door"] as Vector2)
+	var o: Vector2 = _store["out"]
+	var along := d.dot(Vector2(-o.y, o.x))
+	var depth := -d.dot(o)
+	return absf(along) < float(_store["hw"]) + pad and depth > -pad and depth < float(_store["depth"]) + pad
+
+
+## Game mode: a building that overlaps the store model, or a small one (the real store's vestibules) on the
+## apron in front of its door.
+func _blocks_store(b: Dictionary) -> bool:
+	if _store.is_empty():
+		return false
+	var v: Array = b.get("v", [])
+	var c := Vector2.ZERO
+	for p in v:
+		if in_store(float(p[0]), float(p[1]), 0.3):
+			return true
+		c += Vector2(float(p[0]), float(p[1]))
+	c /= maxf(v.size(), 1)
+	var d := c - (_store["door"] as Vector2)
+	var o: Vector2 = _store["out"]
+	var front := d.dot(o)
+	var along := absf(d.dot(Vector2(-o.y, o.x)))
+	return front > 0.0 and front < 9.0 and along < 9.0 and float(b.get("top", 0.0)) < 6.0
+
+
+## Everything the final blast takes down: building chunks and domes (with flying debris), then the street
+## furniture, trees and signs (they just sink into the dust).
+func destructibles() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for n in chunks:
+		out.append(n)
+	for n in domes:
+		out.append(n)
+	for root in [details_root, signs_root]:
+		for n in root.get_children():
+			if n is Node3D:
+				n.set_meta("sink", 30.0)
+				out.append(n)
+	return out
+
+
+## Lets the getaway car leave the play area.
+func open_boundary() -> void:
+	if boundary_body:
+		for c in boundary_body.get_children():
+			if c is CollisionShape3D:
+				(c as CollisionShape3D).set_deferred("disabled", true)
 
 
 # ------------------------------------------------------------ helpers
@@ -410,29 +479,75 @@ func _new_facade_tool() -> SurfaceTool:
 	return st
 
 
+## Buildings go into 120 m chunks by their centre: one mesh per chunk (walls near the play area, distant
+## walls, roofs, undersides as surfaces) and one collider for the walls the player can reach.
 func _build_buildings() -> void:
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
-	var walls_play := _new_facade_tool()
-	var walls_far := _new_facade_tool()
-	var roofs := SurfaceTool.new()
-	roofs.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var under := SurfaceTool.new()
-	under.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for b in data.get("buildings", []):
-		var near := bool(b.get("play", false)) or String(b.get("key", "")) != ""
-		_facade(walls_play if near else walls_far, b)
-		_roof(roofs, under, b)
-	var mi := _commit(walls_play, fmat, "Facades", true, true)
-	_commit(walls_far, fmat, "FacadesBackdrop", false, true)
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
-	_commit(roofs, snow, "Roofs", false, true)
-	_commit(under, _mat(Color(0.55, 0.56, 0.58)), "Undersides", false, false)
-	if mi:
+	var grey := _mat(Color(0.55, 0.56, 0.58))
+	var groups := {}
+	for b in data.get("buildings", []):
+		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
+			continue   # the store model stands here instead
+		var v: Array = b.get("v", [])
+		var c := Vector2.ZERO
+		for p in v:
+			c += Vector2(float(p[0]), float(p[1]))
+		c /= maxf(v.size(), 1)
+		var k := Vector2i(floori(c.x / CHUNK), floori(c.y / CHUNK))
+		if not groups.has(k):
+			var under := SurfaceTool.new()
+			under.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var roofs := SurfaceTool.new()
+			roofs.begin(Mesh.PRIMITIVE_TRIANGLES)
+			groups[k] = {"play": _new_facade_tool(), "far": _new_facade_tool(), "roof": roofs, "under": under,
+				"n_play": 0, "n_far": 0, "n_under": 0, "top": 0.0}
+		var g: Dictionary = groups[k]
+		var o := Vector3((k.x + 0.5) * CHUNK, 0, (k.y + 0.5) * CHUNK)
+		var near := bool(b.get("play", false)) or String(b.get("key", "")) != ""
+		_facade(g["play"] if near else g["far"], b, o)
+		g["n_play" if near else "n_far"] += 1
+		if _roof(g["roof"], g["under"], b, o):
+			g["n_under"] += 1
+		g["top"] = maxf(float(g["top"]), float(b.get("top", 6.0)))
+	for k: Vector2i in groups:
+		var g: Dictionary = groups[k]
+		var root := Node3D.new()
+		root.name = "Chunk_%d_%d" % [k.x, k.y]
+		root.position = Vector3((k.x + 0.5) * CHUNK, 0, (k.y + 0.5) * CHUNK)
+		root.set_meta("sink", float(g["top"]) + 6.0)
+		root.set_meta("debris", true)
+		add_child(root)
+		var mesh := ArrayMesh.new()
+		var mats: Array[Material] = []
+		if int(g["n_play"]) > 0:
+			(g["play"] as SurfaceTool).commit(mesh)
+			mats.append(fmat)
+			var body := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			cs.shape = mesh.create_trimesh_shape()
+			body.add_child(cs)
+			root.add_child(body)
+		if int(g["n_far"]) > 0:
+			(g["far"] as SurfaceTool).commit(mesh)
+			mats.append(fmat)
+		(g["roof"] as SurfaceTool).commit(mesh)
+		mats.append(snow)
+		if int(g["n_under"]) > 0:
+			(g["under"] as SurfaceTool).commit(mesh)
+			mats.append(grey)
+		for i in mats.size():
+			mesh.surface_set_material(i, mats[i])
+		var mi := MeshInstance3D.new()
+		mi.name = "Buildings"
+		mi.mesh = mesh
 		mi.extra_cull_margin = 2.0
+		root.add_child(mi)
+		chunks.append(root)
 
 
-func _facade(st: SurfaceTool, b: Dictionary) -> void:
+func _facade(st: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> void:
 	var v: Array = b.get("v", [])
 	var base := float(b.get("base", 0.0))
 	var top := float(b.get("top", 6.0))
@@ -469,8 +584,8 @@ func _facade(st: SurfaceTool, b: Dictionary) -> void:
 			var nrm := Vector3(d.y, 0, -d.x).normalized()
 			var c1 := Color(style, float(f[4]), gf, base)
 			var col := Color(wall.r, wall.g, wall.b, seed)
-			var corners := [[Vector3(a.x, base, a.y), 0.0], [Vector3(e.x, base, e.y), L],
-				[Vector3(e.x, top, e.y), L], [Vector3(a.x, top, a.y), 0.0]]
+			var corners := [[Vector3(a.x, base, a.y) - o, 0.0], [Vector3(e.x, base, e.y) - o, L],
+				[Vector3(e.x, top, e.y) - o, L], [Vector3(a.x, top, a.y) - o, 0.0]]
 			for k in [0, 1, 2, 0, 2, 3]:
 				var cp: Array = corners[k]
 				var pos: Vector3 = cp[0]
@@ -485,17 +600,19 @@ func _facade(st: SurfaceTool, b: Dictionary) -> void:
 				st.add_vertex(pos)
 
 
-func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary) -> void:
+## Roof (flat or hipped) and, for raised pieces and eaves, the underside. Returns true if it drew an underside.
+func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> bool:
 	var v: Array = b.get("v", [])
 	var base := float(b.get("base", 0.0))
 	var top := float(b.get("top", 6.0))
+	var drew_under := false
 	if b.has("rv"):
 		var rv: Array = b["rv"]
 		var rt: Array = b["rt"]
 		for i in range(0, rt.size() - 2, 3):
-			var p0 := Vector3(rv[rt[i]][0], rv[rt[i]][1], rv[rt[i]][2])
-			var p1 := Vector3(rv[rt[i + 1]][0], rv[rt[i + 1]][1], rv[rt[i + 1]][2])
-			var p2 := Vector3(rv[rt[i + 2]][0], rv[rt[i + 2]][1], rv[rt[i + 2]][2])
+			var p0 := Vector3(rv[rt[i]][0], rv[rt[i]][1], rv[rt[i]][2]) - o
+			var p1 := Vector3(rv[rt[i + 1]][0], rv[rt[i + 1]][1], rv[rt[i + 1]][2]) - o
+			var p2 := Vector3(rv[rt[i + 2]][0], rv[rt[i + 2]][1], rv[rt[i + 2]][2]) - o
 			var n := (p2 - p0).cross(p1 - p0).normalized()
 			if n.y < 0:
 				n = -n
@@ -506,26 +623,29 @@ func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary) -> void:
 			for p in [p2, p1, p0]:
 				under.set_normal(Vector3.DOWN)
 				under.add_vertex(Vector3(p.x, minf(minf(p0.y, p1.y), p2.y), p.z))
+			drew_under = true
 	else:
 		var tris: Array = b.get("tris", [])
 		for i in range(0, tris.size() - 2, 3):
 			for k in 3:
 				var p = v[int(tris[i + k])]
 				st.set_normal(Vector3.UP)
-				st.add_vertex(Vector3(float(p[0]), top, float(p[1])))
+				st.add_vertex(Vector3(float(p[0]), top, float(p[1])) - o)
 	if base > 0.4:
 		var tris: Array = b.get("tris", [])
 		for i in range(0, tris.size() - 2, 3):
 			for k in [2, 1, 0]:
 				var p = v[int(tris[i + k])]
 				under.set_normal(Vector3.DOWN)
-				under.add_vertex(Vector3(float(p[0]), base, float(p[1])))
+				under.add_vertex(Vector3(float(p[0]), base, float(p[1])) - o)
+				drew_under = true
+	return drew_under
 
 
 func _build_domes() -> void:
 	for d in data.get("domes", []):
 		var bld := AkademKit.Builder.new()
-		var c := Vector3(d["p"][0], float(d["y"]), d["p"][1])
+		var c := Vector3(0, float(d["y"]), 0)   # built around the dome's own origin
 		var r := float(d["r"])
 		var h := float(d["h"])
 		var col := Color.html(String(d.get("col", "#C9B25A")))
@@ -555,18 +675,23 @@ func _build_domes() -> void:
 		gold.metallic = 0.65
 		gold.roughness = 0.32
 		m.surface_set_material(0, gold)
-		_add_mesh(m, "Dome")
+		var mi := _add_mesh(m, "Dome")
+		mi.position = Vector3(d["p"][0], 0, d["p"][1])
+		mi.set_meta("sink", float(d["y"]) + h + 6.0)
+		domes.append(mi)
 		if d.get("flag", false):
 			var fl := MeshInstance3D.new()
 			fl.mesh = AkademKit.mesh("flag")
 			fl.position = c + Vector3(0, h - 0.1, 0)
-			add_child(fl)
+			mi.add_child(fl)
 
 
 func _build_details() -> void:
 	var groups := {}
 	var ents: Array = data.get("entrances", [])
 	for e in ents:
+		if in_store(float(e[0]), float(e[1]), 1.5):
+			continue
 		var kind := int(e[4])
 		var name := "entrance_%d" % kind
 		if kind == 0 and (int(absf(float(e[0]) * 7.0 + float(e[1]) * 3.0)) % 3 == 0):
@@ -650,6 +775,8 @@ func _build_props() -> void:
 		var xfs: Array = []
 		var thin := model.contains("lamp") or model.contains("sign") or model == "laundry_pole"
 		for i in range(0, arr.size() - 4, 5):
+			if in_store(float(arr[i]), float(arr[i + 1]), 1.5):
+				continue
 			var s := float(arr[i + 3])
 			var basis := Basis(Vector3.UP, deg_to_rad(float(arr[i + 2])))
 			if model == "fence_section":
@@ -754,6 +881,8 @@ func _build_signs() -> void:
 	const CH := 120.0
 	var chunks := {}
 	for s in data.get("signs", []):
+		if in_store(float(s["p"][0]), float(s["p"][1]), 1.5):
+			continue   # the store model has its own sign
 		var kind := String(s.get("kind", "shop"))
 		var yaw := deg_to_rad(float(s.get("yaw", 0.0)))
 		var y := float(s.get("y", 3.0))
@@ -842,6 +971,8 @@ func _build_trees() -> void:
 	for i in range(0, trees.size() - 4, 5):
 		var x := float(trees[i])
 		var z := float(trees[i + 1])
+		if in_store(x, z, 2.0):
+			continue
 		var kind := clampi(int(trees[i + 2]), 0, 4)
 		var s := float(trees[i + 3])
 		var collide := int(trees[i + 4]) == 1 and kind != 4
@@ -906,6 +1037,7 @@ func _build_treeline() -> void:
 # ------------------------------------------------------------ boundary (invisible) & debug overlays
 
 func _build_boundary() -> void:
+	var faces := PackedVector3Array()
 	var n := boundary.size()
 	for i in n:
 		var a := boundary[i]
@@ -914,7 +1046,16 @@ func _build_boundary() -> void:
 		var b0 := Vector3(b.x, -1, b.y)
 		var b1 := Vector3(b.x, 8, b.y)
 		var a1 := Vector3(a.x, 8, a.y)
-		_col_faces.append_array([a0, b0, b1, a0, b1, a1])
+		faces.append_array([a0, b0, b1, a0, b1, a1])
+	boundary_body = StaticBody3D.new()
+	boundary_body.name = "Boundary"
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	boundary_body.add_child(cs)
+	add_child(boundary_body)
 
 
 func _label(text: String, pos: Vector3, size: int, color: Color, far: float, through := false) -> Label3D:

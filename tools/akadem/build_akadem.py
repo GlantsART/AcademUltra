@@ -11,6 +11,7 @@ positions shrink by K_POS while each building (or cluster of touching buildings)
 by K_SHAPE around its own centre, so walks get shorter but houses keep their size and shape.
 Map data (c) OpenStreetMap contributors, ODbL.
 """
+import heapq
 import json
 import math
 import random
@@ -326,6 +327,15 @@ def main():
         s['key'] = s['parent'].get('key', '')
         s['play'] = in_play(s['parent']['c'])
 
+    # ---------------------------------------------------------- heights; nothing may hang in the air
+    for s in solids:
+        s['hb'] = heights(s['tags'], s['area'])
+        ov = style.override(s['parent']['tags'])
+        if ov and not s['part']:
+            s['hb'] = (0.0, round(ov['levels'] * style.OVERRIDE_FLOOR[ov['look']] + 0.8, 2))
+    grounded = ground_floating(solids)
+    print(f'grounded {len(grounded)} elevated pieces with nothing under them: {grounded[:12]}')
+
     # ---------------------------------------------------------- clusters for the squeeze
     groups = list(range(len(solids)))
 
@@ -532,7 +542,7 @@ def main():
         for h in hs:
             rings.append(list(range(off, off + len(h))))
             off += len(h)
-        base, top = heights(s['tags'], s['area'])
+        base, top = s['hb']
         pt = s['parent']['tags']
         ring_out = [verts[i] for i in rings[0]]
         holes_out = [[verts[i] for i in r] for r in rings[1:]]
@@ -1023,6 +1033,13 @@ def main():
                 keep += arr[i:i + 5]
         dr.props[model] = keep
 
+    # ---------------------------------------------------------- game: route, spawn spots, store, car, escape road
+    taken = bpad | dr.occ
+    game = game_layout(keypoints, fronts, entrances, dr.props, trees, roads, out_b, sboundary,
+                       srect, lambda q: not look_up(taken, q), lambda q: not look_up(bld_mask, q), centre_of)
+    print(f"GAME route={[w['id'] for w in game['route']]} spots={len(game['spots']) // 4} "
+          f"escape={len(game['escape'])} pts, {game['escape_len']:.0f} m, car={game['car']}")
+
     # ---------------------------------------------------------- write
     data = {
         'version': 2,
@@ -1050,6 +1067,7 @@ def main():
         'signs': dr.signs,
         'labels': labels,
         'trees': trees,
+        'game': game,
     }
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
                                                encoding='utf-8')
@@ -1068,6 +1086,217 @@ def main():
           f"rinks={len(dr.rinks)} new_playgrounds={len(dr.new_playgrounds)} domes={len(domes)}\n"
           f"  props={nprops}\n  arch={dict(arch)}\n"
           f"  ground={W}x{H} squeeze={dict(ks)} keys={[k['id'] for k in keypoints]} t={time.time() - t0:.1f}s")
+
+
+# The story route (IDEAS.md, "СЮЖЕТ"): ordinary granny clearing at each point for now, then the store.
+ROUTE = [
+    ('tsvetnoy_stop', 'Беги к остановке «Цветной проезд»', 12),
+    ('tsvetnoy', 'Иди во дворы Цветного проезда', 18),
+    ('ngu_new', 'Иди к новому корпусу НГУ — его надо отстоять', 25),
+    ('dorm4', 'Пробейся к общаге №4', 30),
+    ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40),
+]
+
+
+def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sboundary, srect, is_open, off_building,
+                centre_of):
+    """Everything the game needs on top of the map: route points, granny spawn spots (doors and benches),
+    where the store and the getaway car stand, and the escape road out of the zone (parked cars and other
+    solid props on it are taken away)."""
+    kp = {k['id']: k for k in keypoints}
+    tree_cells = defaultdict(list)
+    for i in range(0, len(trees), 5):
+        tree_cells[int(trees[i] // 4), int(trees[i + 1] // 4)].append((trees[i], trees[i + 1]))
+
+    def clear(q, r=1.4, tree_r=1.2, test=is_open):
+        if not geom.inside(q, sboundary) or not test(q):
+            return False
+        for dx, dz in ((r, 0), (-r, 0), (0, r), (0, -r)):
+            if not test((q[0] + dx, q[1] + dz)):
+                return False
+        gx, gz = int(q[0] // 4), int(q[1] // 4)
+        return not any(math.dist(q, t) < tree_r for x in (gx - 1, gx, gx + 1) for z in (gz - 1, gz, gz + 1)
+                       for t in tree_cells.get((x, z), ()))
+
+    def open_point(p, r=1.4):
+        for ring in range(0, 30):
+            for k in range(max(1, ring * 6)):
+                a = math.tau * k / max(1, ring * 6)
+                q = (p[0] + math.cos(a) * ring * 1.5, p[1] + math.sin(a) * ring * 1.5)
+                if clear(q, r):
+                    return q
+        return p
+
+    route = []
+    for key, hint, kills in ROUTE:
+        if key not in kp:
+            print(f'WARNING: route point {key} missing')
+            continue
+        p = kp[key]['p'] if key != 'tsvetnoy' else (centre_of('tsvetnoy') or kp[key]['p'])
+        q = open_point(p, 2.5)
+        route.append({'id': key, 'pos': r2(q), 'radius': 14, 'hint': hint, 'arena_kills': kills})
+
+    # the store: the game's "Ярче!" model replaces the OSM box; its front goes on the OSM front wall
+    (door, out, _) = fronts['yarche']
+    yring = [p for b in out_b if b['key'] == 'yarche' for p in (b['v'][i] for i in b['rings'][0])]
+    route.append({'id': 'yarche', 'pos': r2(door), 'radius': 3, 'hint': 'Войди в «Ярче!» и нажми красную кнопку',
+                  'arena_kills': 0})
+
+    def in_store(q, pad):
+        # the model is 22.4 x 17.7 m, front on the door line, centred on the door
+        t = (-out[1], out[0])
+        dx, dz = q[0] - door[0], q[1] - door[1]
+        along, depth = dx * t[0] + dz * t[1], -(dx * out[0] + dz * out[1])
+        return abs(along) < 11.2 + pad and -pad < depth < 17.7 + pad
+
+    # escape road: shortest drive along the streets from the store to a big road well outside the zone
+    graph = defaultdict(list)
+    cls_cost = {'trunk': 0.8, 'primary': 0.85, 'secondary': 0.9, 'tertiary': 1.0, 'unclassified': 1.2,
+                'residential': 1.3, 'living_street': 1.5, 'service': 2.2}
+    node_cls = {}
+
+    def nk(p):
+        return (round(p[0], 1), round(p[1], 1))
+    for r in roads:
+        if r['cls'] not in cls_cost:
+            continue
+        for a, b in zip(r['pts'], r['pts'][1:]):
+            w = math.dist(a, b) * cls_cost[r['cls']]
+            graph[nk(a)].append((nk(b), w))
+            graph[nk(b)].append((nk(a), w))
+            for q in (nk(a), nk(b)):
+                if r['cls'] in MARKED:
+                    node_cls[q] = r['cls']
+    margin = 90.0
+    rect_in = (srect[0] + 70, srect[1] + 70, srect[2] - 70, srect[3] - 70)
+
+    def boundary_dist(q):
+        return min(geom.seg_dist(q, a, b) for a, b in zip(sboundary, sboundary[1:] + sboundary[:1]))
+
+    def is_exit(q):
+        return q in node_cls and not geom.inside(q, sboundary) and boundary_dist(q) > margin and \
+            rect_in[0] < q[0] < rect_in[2] and rect_in[1] < q[1] < rect_in[3]
+
+    # the car: on open ground in front of the store, a little to the side of the door
+    t = (-out[1], out[0])
+    car = None
+    for dist in (13.0, 16.0, 11.0, 19.0, 22.0):
+        for side in (6.0, -6.0, 9.0, -9.0, 3.0, -3.0, 12.0, -12.0):
+            q = (door[0] + out[0] * dist + t[0] * side, door[1] + out[1] * dist + t[1] * side)
+            if clear(q, 2.6, 2.4) and not in_store(q, 3.0):
+                car = q
+                break
+        if car:
+            break
+    car = car or (door[0] + out[0] * 14, door[1] + out[1] * 14)
+    start = min(graph, key=lambda q: math.dist(q, car))
+    dist_to = {start: 0.0}
+    prev = {}
+    heap = [(0.0, start)]
+    best_exit = None
+    while heap:
+        d, q = heapq.heappop(heap)
+        if d > dist_to.get(q, math.inf):
+            continue
+        if is_exit(q) and d > 250:
+            best_exit = q
+            break
+        for nq, w in graph[q]:
+            nd = d + w
+            if nd < dist_to.get(nq, math.inf):
+                dist_to[nq] = nd
+                prev[nq] = q
+                heapq.heappush(heap, (nd, nq))
+    path = []
+    q = best_exit
+    while q is not None:
+        path.append(q)
+        q = prev.get(q)
+    path.reverse()
+    escape = [r2(car)] + [r2(p) for p in path if math.dist(p, car) > 3]
+    # thin out points closer than 6 m, keep the ends
+    thin = [escape[0]]
+    for p in escape[1:-1]:
+        if math.dist(p, thin[-1]) > 6:
+            thin.append(p)
+    thin.append(escape[-1])
+    first = thin[1] if len(thin) > 1 else (car[0] + out[0], car[1] + out[1])
+    car_yaw = math.degrees(math.atan2(-(first[0] - car[0]), -(first[1] - car[1])))  # front (-Z) to the road
+    length = sum(math.dist(a, b) for a, b in zip(thin, thin[1:]))
+    # nothing solid on the escape road (parked cars, bins, signs): the getaway must not get stuck
+    cleared = 0
+    for model in list(props):
+        arr = props[model]
+        keep = []
+        for i in range(0, len(arr), 5):
+            q = (arr[i], arr[i + 1])
+            if arr[i + 4] == 1 and min(geom.seg_dist(q, a, b) for a, b in zip(thin, thin[1:])) < 5.5:
+                cleared += 1
+                continue
+            keep += arr[i:i + 5]
+        props[model] = keep
+    print(f'escape road: {cleared} props taken off it')
+
+    # granny spawn spots: just outside the doors of houses (kind 0) and on benches (kind 1)
+    benches = props.get('bench', [])
+    spots = []
+    for e in entrances:
+        if e[3] > 0.5:
+            continue
+        yaw = math.radians(e[2])
+        n = (math.sin(yaw), math.cos(yaw))
+        off = 6.0 if e[4] == 3 else 1.3
+        q = (e[0] + n[0] * off, e[1] + n[1] * off)
+        if clear(q, 0.5, 0.9, off_building) and not in_store(q, 4.0):
+            spots += [round(q[0], 2), round(q[1], 2), round(e[2], 1), 0]
+    for i in range(0, len(benches), 5):
+        q = (benches[i], benches[i + 1])
+        if geom.inside(q, sboundary) and not in_store(q, 4.0):
+            spots += [benches[i], benches[i + 1], benches[i + 2], 1]
+    return {'route': route, 'spots': spots, 'yarche': {'door': r2(door), 'out': [round(out[0], 4), round(out[1], 4)],
+                                                       'ring': [r2(p) for p in yring]},
+            'car': {'p': r2(car), 'yaw_deg': round(car_yaw, 1)}, 'escape': thin, 'escape_len': round(length, 1)}
+
+
+def ground_floating(solids):
+    """Put elevated pieces (min_height / building:min_level) on the ground when nothing stands under them.
+
+    OSM sometimes tags a whole outline as starting on an upper floor (a gallery or a wing over a passage
+    whose supports are not mapped); drawn as is, it hangs in the air. A piece counts as supported when
+    at least 30 % of its footprint lies over lower pieces. Canopies (building=roof) keep their height, and so
+    do the landmarks (their glass wings and roof pieces were checked against photos).
+    Returns the OSM ids of the grounded pieces."""
+    boxes = [geom.bbox(s['outer']) for s in solids]
+    out = []
+    for i, s in enumerate(solids):
+        base, top = s['hb']
+        kind = s['tags'].get('building') or s['tags'].get('building:part') or ''
+        if base <= 0.4 or kind == 'roof' or s['key']:
+            continue
+        x0, z0, x1, z1 = boxes[i]
+        lower = [j for j, o in enumerate(solids) if j != i and o['hb'][0] < base - 0.3 and o['hb'][1] > base - 1.5
+                 and not (boxes[j][0] > x1 or boxes[j][2] < x0 or boxes[j][1] > z1 or boxes[j][3] < z0)]
+        n = hit = 0
+        for a in range(8):
+            for b in range(8):
+                p = (x0 + (x1 - x0) * (a + 0.5) / 8, z0 + (z1 - z0) * (b + 0.5) / 8)
+                if not geom.inside(p, s['outer']):
+                    continue
+                n += 1
+                if any(geom.inside(p, solids[j]['outer']) and not any(geom.inside(p, h) for h in solids[j]['holes'])
+                       for j in lower):
+                    hit += 1
+        if not n or hit / n >= 0.3:
+            continue
+        if s['part']:
+            # a part between two lower parts is a bridge or a gallery over a passage: keep it up there
+            near = [j for j, o in enumerate(solids) if j != i and o['hb'][0] < base - 0.3
+                    and not (boxes[j][0] > x1 + 2 or boxes[j][2] < x0 - 2 or boxes[j][1] > z1 + 2 or boxes[j][3] < z0 - 2)]
+            if kind == 'bridge' or sum(geom.ring_dist(s['outer'], solids[j]['outer']) < 2.0 for j in near) >= 2:
+                continue
+        s['hb'] = (0.0, top)
+        out.append(s['osm'] if s['part'] else s['parent']['osm'])
+    return out
 
 
 def dilate(m, k):

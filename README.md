@@ -27,17 +27,30 @@
 ## Как устроено
 
 - `game/scripts/` — весь код: `director.gd` (сюжет, арены, спавн, таймер), `granny.gd` (ИИ, расчленение),
-  `weapons.gd`, `player.gd`, `car.gd` (VehicleBody3D), `map_builder.gd`, `death_sequence.gd`, `ending_sequence.gd`, `hud.gd`.
+  `weapons.gd`, `player.gd`, `car.gd` (VehicleBody3D), `death_sequence.gd`, `ending_sequence.gd`, `hud.gd`.
+- Карта игры — реальный Академгородок (см. ниже): `game/scripts/akadem/akadem_map.gd` строит его через
+  `akadem_world.gd` и отдаёт режиссёру, бабкам и финалу в том же виде, что раньше `map_builder.gd`.
+  Старая процедурная карта (`tools/map/gen_map.py` → `game/data/map_layout.json`) игрой больше не используется.
 - `game/assets/models/*.glb` — модели из Blender. Скрипты в `blender/scripts/` (писал GPT-6.2 Astra через DeepSeek Harness),
   контракт имён и осей — `blender/ASSET_SPEC.md`. Превью — `blender/previews/`.
-- Карта: `python tools/map/gen_map.py` → `game/data/map_layout.json` + `tools/map/preview.png`.
 - Звуки и голос агента: `python tools/audio/gen_audio.py` (голос — `tools/audio/gen_voice.ps1`, Microsoft Pavel).
 
-### Реальный Академгородок (прототип, этап 2: ассеты)
+### Реальный Академгородок
 
 Реальный район у НГУ (зона обведена на `tools/akadem/reference/yandex_outline.png`), собранный из данных
 OpenStreetMap. Расстояния сжаты ×0.8, дома — ×0.9 вокруг своего центра (где мешают дороги или соседи — ×0.85/0.8).
-В основную игру пока не встроен: `main.tscn` не трогается, прототип — отдельная сцена.
+
+В игре (этап 3) — маршрут из `IDEAS.md`, пока везде обычная зачистка бабок:
+старт на Жемчужной × Университетском → остановка «Цветной проезд» → дворы Цветного проезда → новый корпус НГУ →
+общага №4 → Дом учёных → площадка у «Ярче!» → красная кнопка → «Нива» у входа → по улицам за границу зоны.
+- Бабки появляются у подъездов (выходят из дверей) и на лавочках (сидят, пока Антон не подойдёт ~18 м),
+  и в аренах, и по пути между ними; на открытом месте — только если рядом нет ни двери, ни лавочки.
+- «Ярче!» — модель магазина с кнопкой внутри, поставлена на место дома из OSM (фасадом на его фасад).
+- Дорога побега — кратчайший путь по реальным улицам от магазина за границу зоны (~870 м); с неё убраны
+  припаркованные машины, граница открывается, когда Антон садится в «Ниву».
+- Навигация бабок печётся тайлами 200×200 м в фоне (около секунды).
+
+Прототип для прогулок по карте (телепорты, вид сверху) — отдельная сцена:
 
 ```
 D:\programs\Godot\Godot_v4.7.2-stable_win64.exe --path game res://scenes/akadem_proto.tscn
@@ -56,7 +69,12 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64.exe --path game res://scenes/akadem_
   по точкам OSM, синие адресные таблички;
 - деревья: сосны, ели, берёзы и кусты (вблизи — модели из Blender, вдали — упрощённые силуэты),
   лес продлён на 420 м за границу; граница зоны невидимая (красной стены больше нет);
-- детали из кода (`game/scripts/akadem/akadem_kit.gd`): входы, балконы, вентшахты, грибки-фонари, знаки.
+- детали из кода (`game/scripts/akadem/akadem_kit.gd`): входы, балконы, вентшахты, грибки-фонари, знаки;
+- новый кампус НГУ (2024), которого в тегах OSM нет: учебный корпус и досуговый центр СУНЦ (Пирогова, 4 и 4/3) —
+  светлые каменные панели и окна разной ширины вразбежку; общежития №3 и №2 (Пирогова, 4/1 и 4/2) — тёмно-красный
+  кирпич, окна трёх размеров, французские балконы (`OVERRIDES` в `style.py`, стили `S_MODERN`/`S_BRICK` в шейдере);
+- дома, у которых в OSM указан «нижний этаж», а под ними ничего нет (так висело строение перед Домом учёных),
+  ставятся на землю; мосты-переходы между корпусами и навесы остаются наверху.
 
 Источники фото — `tools/akadem/REFERENCES.md`. Обновить данные:
 
@@ -92,5 +110,15 @@ godot --path game -- --skipintro --grannies=6 --shoot
 godot --path game -- --skipintro --cartest --runover
 godot --path game -- --skipintro --flowtest --frames=1500     # финал: площадка у «Ярче!» → кнопка → толпа → прыжок с дробовика
 godot --path game -- --skipintro --ambienttest --frames=3000  # бродячие бабки и вход в первую арену
+godot --path game -- --skipintro --view=bench --shot=D:/b.png --frames=200   # бабки на лавочке (--view=door — у подъезда)
+godot --path game -- --skipintro --escapetest --frames=1500   # кнопка → «Нива» → автопилот по дороге побега → финал
+godot --path game -- --skipintro --novsync --frames=400 --shot=D:/f.png      # FPS без vsync (в консоли fps=)
 godot --path game -- --skipintro --win
+```
+
+Видео финала (Movie Maker, 30 к/с, потом обрезка ffmpeg; готовое лежит в `captures/ending.mp4`, в git не попадает):
+
+```
+godot --path game --write-movie D:/escape.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
+ffmpeg -ss 26 -i D:/escape.avi -t 24 -c:v libx264 -crf 20 -pix_fmt yuv420p -c:a aac captures/ending.mp4
 ```

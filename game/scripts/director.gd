@@ -41,6 +41,7 @@ var _intro_i := -1
 var _intro_t := 0.0
 var _beep_t := 0.0
 var _mutter: AudioStreamPlayer
+var _spot_used := {}        # bench spot index -> msec when grannies were last seated there
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -369,10 +370,14 @@ func _ambient_spawn(delta: float) -> void:
 	if obj != Vector3.INF and player.global_position.distance_to(obj) < 60.0:
 		if _is_store_wp() or int(map.waypoints[wp_index].get("arena_kills", 0)) > 0:
 			return
+	var group := mini(randi_range(1, 2) + (1 if randf() < t else 0), cap - alive)
+	var spot := _pick_spot(obj)
+	if spot >= 0:
+		_spawn_at_spot(spot, group, Granny.S.WANDER)
+		return
 	var p := _pick_spawn_point(obj)
 	if p == Vector3.INF:
 		return
-	var group := mini(randi_range(1, 2) + (1 if randf() < t else 0), cap - alive)
 	for i in group:
 		var s := _snap_nav(p + Vector3(randf_range(-3.0, 3.0), 0, randf_range(-3.0, 3.0)))
 		if s != Vector3.INF:
@@ -479,7 +484,105 @@ func _pick_spawn_point(obj: Vector3) -> Vector3:
 	return best
 
 
+## Grannies appear at house doors and on benches. A spot ahead of the player (towards the objective),
+## 32-80 m away and out of his sight wins. Returns the spot index or -1.
+func _pick_spot(obj: Vector3) -> int:
+	if map.spots.is_empty():
+		return -1
+	var pp := player.global_position
+	var to_obj := (obj - pp) if obj != Vector3.INF else player.forward()
+	to_obj.y = 0
+	to_obj = to_obj.normalized()
+	var cands := _spots_near(pp, 32.0, 80.0)
+	cands.shuffle()
+	var best := -1
+	var best_score := -INF
+	for i in cands.slice(0, 14):
+		var p: Vector3 = map.spots[i][0]
+		var to := p - pp
+		to.y = 0
+		var score := randf() * 0.6 + to.normalized().dot(to_obj) * 0.9
+		if int(map.spots[i][2]) == 1:
+			score += 0.25   # a granny on a bench is a nice surprise
+		if not _visible_from_player(p):
+			score += 0.7
+		if score > best_score:
+			best_score = score
+			best = i
+	return best
+
+
+## Indices of spots from rmin to rmax metres from `center`, inside the district and outside the store;
+## benches that were used in the last 20 s are skipped.
+func _spots_near(center: Vector3, rmin: float, rmax: float) -> Array[int]:
+	var out: Array[int] = []
+	var now := Time.get_ticks_msec()
+	var c := Vector2(center.x, center.z)
+	for i in map.spots.size():
+		var sp: Array = map.spots[i]
+		var p: Vector3 = sp[0]
+		var d := c.distance_to(Vector2(p.x, p.z))
+		if d < rmin or d > rmax:
+			continue
+		if int(sp[2]) == 1 and now - int(_spot_used.get(i, -100000)) < 20000:
+			continue
+		if map.in_yarche(p, 2.0):   # (all spots are inside the district already)
+			continue
+		out.append(i)
+	return out
+
+
+## Up to n grannies at a spot: out of a house door one after another, or (WANDER) sitting on a bench
+## side by side. Returns how many appeared.
+func _spawn_at_spot(i: int, n: int, start_state: int, arena := false) -> int:
+	var sp: Array = map.spots[i]
+	var p: Vector3 = sp[0]
+	var yaw: float = sp[1]
+	var bench := int(sp[2]) == 1
+	if bench:
+		_spot_used[i] = Time.get_ticks_msec()
+		n = mini(n, 2)
+	var out := Vector3(sin(yaw), 0, cos(yaw))       # doors: outwards
+	var front := Vector3(-sin(yaw), 0, -cos(yaw))   # benches: where the sitter looks
+	var along := Vector3(cos(yaw), 0, -sin(yaw))
+	var made := 0
+	for k in n:
+		var pos: Vector3
+		if bench:
+			pos = p + front * 0.7 + along * ((k - (n - 1) * 0.5) * 0.95)
+		else:
+			pos = p + out * (k * 1.1) + Vector3(out.z, 0, -out.x) * randf_range(-0.5, 0.5)
+		var s := _snap_nav(pos)
+		if s == Vector3.INF:
+			continue
+		if bench and s.distance_to(Vector3(pos.x, s.y, pos.z)) < 1.5:
+			s = Vector3(pos.x, s.y, pos.z)   # keep her exactly in front of the seat
+		var g := spawn_granny(s, 0, start_state)
+		g.arena = arena
+		if bench and start_state == Granny.S.WANDER:
+			g.seated = true
+			g.rotation.y = yaw
+		else:
+			g.rotation.y = yaw + (0.0 if bench else PI)   # coming out of the door, facing the yard
+		made += 1
+	return made
+
+
 func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
+	# out of the nearest doors (or off the benches) on that side of the yard
+	var best := -1
+	var best_score := -INF
+	for i in _spots_near(center, maxf(min_r - 8.0, 10.0), min_r + 26.0):
+		var p: Vector3 = map.spots[i][0]
+		if p.distance_to(player.global_position) < 16.0:
+			continue
+		var a := atan2(p.z - center.z, p.x - center.x)
+		var score := cos(a - angle) + randf() * 0.6
+		if score > best_score:
+			best_score = score
+			best = i
+	if best >= 0 and best_score > 0.2 and _spawn_at_spot(best, 1, Granny.S.CHASE, true) > 0:
+		return true
 	for attempt in 6:
 		var a := angle + randf_range(-0.35, 0.35) * attempt
 		var p := center + Vector3(cos(a), 0, sin(a)) * randf_range(min_r, min_r + 16.0)
@@ -606,6 +709,21 @@ func _spawn_escape_crowd() -> void:
 	away.y = 0.0
 	var base := atan2(away.z, away.x)
 	var n := 0
+	# they pour out of the doors and get up off the benches around the store's yard
+	var near := _spots_near(car_p, 14.0, 48.0)
+	near.shuffle()
+	for i in near:
+		if n >= CROWD_SIZE:
+			break
+		var first := grannies.size()
+		n += _spawn_at_spot(i, randi_range(2, 3), Granny.S.WANDER)
+		for g in grannies.slice(first):
+			g.seated = false
+			g.leash = INF
+			g.aggro_radius = 8.0
+			g.wake_delay = randf_range(1.8, 4.0)
+			g.look_at(Vector3(car_p.x, g.global_position.y, car_p.z), Vector3.UP)
+			g.rotate_y(PI)
 	for attempt in CROWD_SIZE * 3:
 		if n >= CROWD_SIZE:
 			break
@@ -634,6 +752,13 @@ func _escape_trickle(delta: float) -> void:
 	if alive_count() >= CROWD_SIZE + 6:
 		return
 	var car_p := car.global_position
+	var near := _spots_near(car_p, 26.0, 55.0)
+	if not near.is_empty():
+		var first := grannies.size()
+		_spawn_at_spot(near.pick_random(), randi_range(2, 3), Granny.S.CHASE)
+		for g in grannies.slice(first):
+			g.leash = INF
+		return
 	for i in randi_range(2, 3):
 		var a := randf() * TAU
 		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(28.0, 45.0)
@@ -654,6 +779,7 @@ func _enter_car() -> void:
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	player.collision_layer = 0
 	car.enter()
+	map.open_exit()
 	_marker.visible = false
 	Audio.play("car_door", 0.0, 0.0)
 	Game.hud.set_objective("Гони по шоссе из города!")

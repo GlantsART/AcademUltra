@@ -1,8 +1,10 @@
 extends Node
 ## Command-line test hooks (after "--"):
-##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store
-##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win
+##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
+##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
+##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
+## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
 
 var args := {}
 var frame := 0
@@ -25,6 +27,8 @@ func _process(_delta: float) -> void:
 	if d == null or p == null:
 		return
 	if frame == 5:
+		if args.has("novsync"):
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		if args.has("skipintro"):
 			Audio.stop_all()
 			d._end_intro()
@@ -67,6 +71,8 @@ func _process(_delta: float) -> void:
 			print("CARTEST frame=%d speed_fwd=%.2f moved_along_forward=%.2f yaw=%.2f vel=%s" % [frame, c.linear_velocity.dot(c.forward()), moved.dot(c.forward()), c.global_rotation.y, c.linear_velocity])
 	if args.has("flowtest") and frame > 5:
 		_flow_test(d, p)
+	if args.has("escapetest") and frame > 5:
+		_escape_test(d, p)
 	if args.has("ambienttest") and frame > 5:
 		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 5.0
 		if frame % 120 == 0:
@@ -138,6 +144,51 @@ func _flow_test(d: Director, p: Player) -> void:
 		print("FLOW after jump: height gain=%.2f" % (p.global_position.y - float(args["_jump"])))
 
 
+## Button pressed, into the car, then an autopilot drives the escape road until the ending starts.
+func _escape_test(d: Director, p: Player) -> void:
+	if frame == 6:
+		d.phase = Director.Phase.BUTTON
+		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
+		d.on_interact()
+		p.global_position = Game.car.global_position + Vector3(2, 0, 0)
+		d.phase = Director.Phase.ESCAPE_FOOT
+		d.on_interact()
+		print("ESCAPE in car: phase=%d timer=%.1f road=%d pts" % [d.phase, d.timer_left, Game.map.highway.size()])
+		return
+	if d.phase != Director.Phase.DRIVE:
+		Input.action_release("move_forward")
+		Input.action_release("move_left")
+		Input.action_release("move_right")
+		return
+	var c: GetawayCar = Game.car
+	var hw: PackedVector2Array = Game.map.highway
+	var q := Vector2(c.global_position.x, c.global_position.z)
+	# pure pursuit: a point on the road some metres ahead of the car's spot on it
+	var along := d._highway_progress(c.global_position).x + 7.0 + c.linear_velocity.length() * 0.35
+	var aim := hw[hw.size() - 1]
+	var acc := 0.0
+	for i in hw.size() - 1:
+		var seg := hw[i].distance_to(hw[i + 1])
+		if acc + seg >= along:
+			aim = hw[i].lerp(hw[i + 1], (along - acc) / maxf(seg, 0.01))
+			break
+		acc += seg
+	var to := Vector3(aim.x - q.x, 0, aim.y - q.y)
+	var fwd := c.forward()
+	fwd.y = 0
+	var ang := fwd.normalized().signed_angle_to(to.normalized(), Vector3.UP)
+	Input.action_press("move_forward", 0.8 if absf(ang) < 0.5 else 0.45)
+	Input.action_release("move_left")
+	Input.action_release("move_right")
+	if ang > 0.04:
+		Input.action_press("move_left", clampf(ang * 2.0, 0.0, 1.0))
+	elif ang < -0.04:
+		Input.action_press("move_right", clampf(-ang * 2.0, 0.0, 1.0))
+	if frame % 60 == 0:
+		print("ESCAPE f=%d pos=%s speed=%.1f left=%.0f m timer=%.1f in_town=%s" % [frame, c.global_position, c.linear_velocity.length(),
+			d._highway_progress(c.global_position).y, d.timer_left, Game.map.in_town(c.global_position)])
+
+
 func _nearest(d: Director, p: Player) -> float:
 	var best := INF
 	for g in d.grannies:
@@ -184,3 +235,22 @@ func _apply_view(view: String) -> void:
 		"elevated":
 			p.global_position += Vector3(0, 25, 0)
 			p.set_look(p.rotation.y, -0.35)
+		"bench", "door":
+			# grannies on the bench / at the door nearest to the start, seen from a few metres away
+			var d: Director = Game.director
+			var kind := 1 if view == "bench" else 0
+			var best := -1
+			for i in m.spots.size():
+				if int(m.spots[i][2]) == kind and (best < 0 or (m.spots[i][0] as Vector3).distance_to(p.global_position)
+						< (m.spots[best][0] as Vector3).distance_to(p.global_position)):
+					best = i
+			var sp: Array = m.spots[best]
+			var yaw: float = sp[1]
+			var look_dir := Vector3(-sin(yaw), 0, -cos(yaw)) if kind == 1 else Vector3(sin(yaw), 0, cos(yaw))
+			d._spawn_at_spot(best, 2 if kind == 1 else 3, Granny.S.WANDER)
+			for g in d.grannies:
+				g.aggro_radius = 0.0
+			var at: Vector3 = (sp[0] as Vector3) + look_dir * 6.5 + look_dir.cross(Vector3.UP) * 2.0
+			p.global_position = at + Vector3(0, 0.2, 0)
+			var to: Vector3 = (sp[0] as Vector3) - at
+			p.set_look(atan2(-to.x, -to.z), -0.12)

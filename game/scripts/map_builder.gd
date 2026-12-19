@@ -22,6 +22,9 @@ var spawn_xf := Transform3D.IDENTITY
 var bounds := Rect2()
 var nav_region: NavigationRegion3D
 var is_nav_ready := false
+## Where grannies appear: [position: Vector3, yaw: float (rad), kind: int] — kind 0 a house door
+## (yaw = outwards), kind 1 a bench (yaw = the bench's own, she sits facing its front). Empty: random points.
+var spots: Array = []
 
 var _static_root: Node3D
 var _tree_body: StaticBody3D
@@ -282,11 +285,21 @@ func _build_buildings() -> void:
 		buildings.append(n)
 
 
+## Lets the getaway car leave the district (the procedural map has no wall around it).
+func open_exit() -> void:
+	pass
+
+
 func _build_yarche() -> void:
 	var y: Dictionary = layout.get("yarche", {"pos": [300, 0], "yaw_deg": 0})
 	yarche = Models.instance("yarche")
 	_static_root.add_child(yarche)
 	yarche.transform = _xf(y)
+	_finish_yarche()
+
+
+## Colliders, the red button, the door point and the lights of the placed store model.
+func _finish_yarche() -> void:
 	if not Models.has_collision(yarche):
 		_yarche_collision(yarche)
 	red_button = Models.find_prefix(yarche, "RedButton")

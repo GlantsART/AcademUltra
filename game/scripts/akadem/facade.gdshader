@@ -23,6 +23,8 @@ const int S_PYLON = 8;
 const int S_STAINED = 9;
 const int S_BLANK = 10;
 const int S_SHOP = 11;
+const int S_MODERN = 12;   // light stone panels in vertical strips, windows 1-3 modules wide, staggered per floor
+const int S_BRICK = 13;    // dark red brick, scattered windows of three sizes, French balconies
 const int GF_SHOP = 1;
 const int GF_DARK = 2;
 const int GF_BLANK = 3;
@@ -78,6 +80,22 @@ vec3 window_glass(float h1, float h2) {
 		return mix(vec3(0.78, 0.42, 0.3), vec3(0.62, 0.7, 0.52), h2);    // coloured curtains
 	}
 	return mix(glass_color, sky_glass, h2 * 0.45);
+}
+
+// Signed distance from x to the nearest multiple of p.
+float grid_dist(float x, float p) {
+	return (fract(x / p + 0.5) - 0.5) * p;
+}
+
+// Dark-framed modern window: lx centred, wy from the sill, w x h. Returns rgb + coverage.
+vec4 dark_window(vec3 base_col, vec3 frame, float lx, float wy, float w, float h, float px, float hv) {
+	float m = inside1(lx, w * 0.5, px) * band(wy, 0.0, h, px);
+	float g = inside1(lx, w * 0.5 - 0.06, px) * band(wy, 0.06, h - 0.06, px);
+	vec3 gc = mix(glass_color * 0.75, sky_glass, 0.18 + 0.3 * hv);
+	gc = mix(gc, gc * 0.7, smoothstep(h - 0.35, h - 0.08, wy));   // reveal shadow under the head
+	vec3 col = mix(base_col, frame, m);
+	col = mix(col, gc, g);
+	return vec4(col, m);
 }
 
 // A framed window. lx: centred x, wy: y from the sill. Returns rgb + coverage.
@@ -149,7 +167,7 @@ void fragment() {
 	bool ground_floor = fi < 0.5 && base < 0.2;
 
 	// --- horizontal floor bands (brick houses on Морской, schools)
-	if (bands > 0.01 && in_floors) {
+	if (bands > 0.01 && in_floors && style != S_MODERN && style != S_BRICK) {
 		float b = band(ly, -0.16, 0.16, px) * bands;
 		col = mix(col, acc, b);
 	}
@@ -241,6 +259,70 @@ void fragment() {
 		// fascia in the accent colour (brand stripe)
 		col = mix(col, acc, band(v, sh + 0.2, top - 0.05, px));
 		wfrac = 0.0;
+	} else if (style == S_MODERN) {
+		// bay = panel module. Vertical joints on every module, horizontal joints staggered by strip.
+		float strip = floor(u / bay);
+		float hoff = mod(strip, 2.0) * fh * 0.5;
+		float jv = line(grid_dist(u, bay), 0.022, px);
+		float jh = line(grid_dist(v - y0 + hoff, fh), 0.022, px);
+		col = mix(col, col * 0.86, max(jv, jh) * (1.0 - far));
+		// subtle tone per panel, like natural stone
+		col *= 0.97 + 0.06 * hash12(vec2(strip + seed * 7.0, floor((v - y0 + hoff) / fh)));
+		// windows: each floor is split into cells of three modules (shifted per floor); a cell holds
+		// one window 1, 2 or 3 modules wide, or none
+		float cw = 3.0 * bay;
+		float shift = floor(hash12(vec2(fi + 2.0, seed * 13.0)) * 3.0) * bay;
+		float ci = floor((u + shift) / cw);
+		float hw = hash12(vec2(ci + seed * 29.0, fi * 1.7 + 3.0));
+		float nmod = hw < 0.12 ? 0.0 : (hw < 0.42 ? 1.0 : (hw < 0.8 ? 2.0 : 3.0));
+		float off = floor(hash12(vec2(ci * 1.3 + seed, fi + 7.0)) * (3.0 - nmod + 0.999));
+		float x0 = ci * cw + off * bay - shift;
+		float wwid = nmod * bay;
+		float wy = ly - sill;
+		bool fits = x0 > 0.3 && x0 + wwid < L - 0.3;
+		if (nmod > 0.5 && in_floors && fits) {
+			float lxw = u - (x0 + wwid * 0.5);
+			vec4 w = dark_window(col, acc, lxw, wy, wwid - 0.16, wh, px, h2);
+			col = w.rgb;
+			float mull = line(grid_dist(u - x0, bay), 0.025, px) * inside1(lxw, wwid * 0.5 - 0.3, px) * band(wy, 0.0, wh, px);
+			col = mix(col, acc, mull * (1.0 - far));
+		}
+		wfrac = 0.34;
+	} else if (style == S_BRICK) {
+		// running-bond bricks with a tone per brick, faint mortar; detail fades out with distance
+		float fine = 1.0 - smoothstep(0.012, 0.035, px);
+		float row = floor(v / 0.078);
+		float bu = floor(u / 0.26 + mod(row, 2.0) * 0.5);
+		float hb = hash12(vec2(bu + seed * 91.0, row));
+		col = mix(col, wall * (0.84 + 0.28 * hb), fine);
+		float mortar = max(line(grid_dist(v, 0.078), 0.005, px), line(grid_dist(u / 0.26 + mod(row, 2.0) * 0.5, 1.0) * 0.26, 0.005, px));
+		col = mix(col, vec3(0.42, 0.36, 0.33), mortar * fine * 0.6);
+		// decorative columns of lighter bricks on some piers
+		float pier = grid_dist(uu, bay);
+		float hp = hash12(vec2(floor(uu / bay + 0.5) + seed * 5.0, 41.0));
+		float chk = mod(bu + row, 2.0);
+		float deco = inside1(pier, 0.26, px) * step(0.68, hp) * chk * (in_floors ? 1.0 : 0.0);
+		col = mix(col, mix(wall, vec3(0.86, 0.72, 0.6), 0.4), deco * mix(0.5, 1.0, fine));
+		// windows: three sizes, jittered inside the bay; tall ones are French balconies with a black rail
+		float hw = hash12(vec2(bi + seed * 37.0, fi * 2.3 + 1.0));
+		float kind = hw < 0.1 ? 0.0 : (hw < 0.38 ? 1.0 : (hw < 0.78 ? 2.0 : 3.0));
+		if (ground_floor) {
+			kind = hw < 0.5 ? 3.0 : 2.0;
+		}
+		float wwid = kind < 1.5 ? 0.85 : (kind < 2.5 ? 1.45 : 1.3);
+		float whh = kind < 2.5 ? wh : fh - 0.55;
+		float jit = (hash12(vec2(bi * 3.1 + seed, fi + 19.0)) - 0.5) * max(bay - wwid - 0.6, 0.0);
+		float lxw = lx - jit;
+		float wy = kind < 2.5 ? ly - sill : ly - 0.12;
+		if (kind > 0.5 && in_floors && in_bays) {
+			vec4 w = dark_window(col, acc, lxw, wy, wwid, whh, px, h2);
+			col = w.rgb;
+			if (kind > 2.5 && !ground_floor) {
+				float rail = band(wy, 0.92, 0.98, px) + line(grid_dist(lxw, 0.12), 0.012, px) * band(wy, 0.0, 0.95, px) * fine;
+				col = mix(col, acc * 0.6, clamp(rail, 0.0, 1.0) * inside1(lxw, wwid * 0.5 + 0.05, px));
+			}
+		}
+		wfrac = 0.22;
 	}
 
 	// --- ground floor modes on multi-storey walls
@@ -262,6 +344,9 @@ void fragment() {
 	}
 	if (style != S_CURTAIN && style != S_PYLON) {
 		vec3 pc = pitched ? frame_color * 0.95 : mix(wall, acc, 0.35) * 0.86;
+		if (style == S_MODERN) {
+			pc = wall * 0.95;
+		}
 		col = mix(col, pc, smoothstep(top - para - px, top - para + px, v));
 	}
 	col = mix(col, snow_color, smoothstep(top - 0.09 - px, top - 0.09 + px, v) * (pitched ? 0.0 : 1.0));

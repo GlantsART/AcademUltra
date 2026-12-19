@@ -1,5 +1,5 @@
 extends Node3D
-## Entry point: bright winter day, district, player, car, director, HUD.
+## Entry point: bright winter day, the real Akademgorodok (AkademMap), player, car, director, HUD.
 
 var map: MapBuilder
 var player: Player
@@ -14,7 +14,7 @@ func _ready() -> void:
 	Effects.reset(self)
 	_build_environment()
 
-	map = MapBuilder.new()
+	map = AkademMap.new()
 	map.name = "Map"
 	add_child(map)
 	map.build()
@@ -61,8 +61,11 @@ func _build_environment() -> void:
 	sun.light_energy = 1.55
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 220.0
+	# two cascades over 150 m: the real district has far more to draw than the old one (iGPU budget)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.25
+	sun.directional_shadow_max_distance = 150.0
+	sun.directional_shadow_fade_start = 0.85
 	sun.light_volumetric_fog_energy = 1.8
 	add_child(sun)
 

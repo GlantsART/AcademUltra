@@ -13,6 +13,11 @@ const LEAP_SPEED := 15.0
 const KILL_RADIUS := 1.05
 const SEP_RADIUS := 1.9
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
+# sitting on a bench: the body (capsule) stands in front of the seat, the model is moved back and down
+const SIT_DROP := 0.37
+const SIT_BACK := 0.55
+const SIT_LEG := 1.05         # leg swing (rad) that puts the feet forward on the ground
+const SIT_ARM := 0.55
 
 var variant := 1
 var state := S.CHASE
@@ -22,6 +27,7 @@ var aggro_radius := 26.0      # a wandering granny notices the player this close
 var leash := 55.0             # a chasing granny gives up when the player is this far
 var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
 var home := Vector3.INF       # where a wandering granny loiters
+var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var speed := 5.6
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
@@ -243,6 +249,7 @@ func knockback(dir: Vector3, force: float) -> void:
 func start_chase(alarm := false) -> void:
 	if not is_alive() or state == S.AMBUSH:
 		return
+	seated = false
 	if state == S.WANDER:
 		state = S.CHASE
 		_state_t = 0.0
@@ -300,8 +307,11 @@ func _physics_process(delta: float) -> void:
 				wake_delay -= delta
 				if wake_delay <= 0.0:
 					start_chase(false)
-			if dist < aggro_radius:
+			if dist < (aggro_radius * 0.7 if seated else aggro_radius):
 				start_chase(true)
+			elif seated:
+				velocity.x = 0.0
+				velocity.z = 0.0
 			else:
 				hspeed = _wander(delta)
 		S.CHASE:
@@ -484,6 +494,13 @@ func _animate(delta: float, hspeed: float) -> void:
 	var lean := 0.35 * run
 	var body_y := 0.0
 	var body_pitch := 0.0
+	var sit := seated and state == S.WANDER and legs == 2
+	if sit:
+		# hips on the seat behind her body, legs stretched forward to the ground
+		body_y = -SIT_DROP
+		lean = -0.08
+	if legs > 0:
+		model.position.z = lerpf(model.position.z, SIT_BACK if sit else 0.0, delta * 8.0)
 
 	if state == S.WINDUP:
 		lean = 0.7
@@ -520,6 +537,8 @@ func _animate(delta: float, hspeed: float) -> void:
 				swing = -0.3 + sin(_hop) * 0.2
 			if state == S.LEAP:
 				swing = -0.9 * sgn
+			if sit:
+				swing = SIT_LEG + 0.05 * sgn
 			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
 		if parts.has(arm):
 			var ar: Transform3D = rest[arm]
@@ -532,6 +551,10 @@ func _animate(delta: float, hspeed: float) -> void:
 			elif legs == 0:
 				reach = -2.2 + sin(_phase * 1.5 + sgn) * 0.8
 			var side_flail := sgn * (0.25 + 0.2 * sin(_phase * 3.0 + sgn * 2.0))
+			if sit:
+				# hands on the knees, fidgeting
+				reach = SIT_ARM + 0.08 * sin(_phase * 0.7 + sgn)
+				side_flail = sgn * 0.12
 			parts[arm].transform = Transform3D(Basis.from_euler(Vector3(reach, 0, side_flail)) * ar.basis, ar.origin)
 	if legs == 0:
 		_settle_crawl(delta)

@@ -14,7 +14,7 @@ import geom
 
 # ---------------------------------------------------------------- shader codes (facade.gdshader)
 S_PLAIN, S_PANEL, S_BLANK_PANEL, S_RIBBON, S_CURTAIN, S_GARAGE, S_TILES, S_STRIPS, S_PYLON, \
-    S_STAINED, S_BLANK, S_SHOP = range(12)
+    S_STAINED, S_BLANK, S_SHOP, S_MODERN, S_BRICK = range(14)
 GF_NORMAL, GF_SHOP, GF_DARK, GF_BLANK = range(4)
 
 # archetype -> floor height, bay width, window width, window height, plinth height
@@ -139,6 +139,42 @@ def archetype(t, levels, area, top):
     return 'utility' if top < 4.5 else 'institute'
 
 
+# ---------------------------------------------------------------- buildings newer than their OSM tags
+
+def _pirogova(*numbers):
+    return lambda t: t.get('addr:street') == 'улица Пирогова' and t.get('addr:housenumber') in numbers
+
+
+# The first stage of the new NSU campus opened in 2024 (see REFERENCES.md). OSM has the outlines but tags
+# them as plain "school"/"commercial" boxes. levels = storeys above ground.
+OVERRIDES = [
+    # SESC NSU academic building and leisure centre: light grey stone panels in vertical strips,
+    # dark-framed windows 1-3 panels wide, staggered from floor to floor, dark base
+    (_pirogova('4'), {'look': 'sunc', 'levels': 4}),
+    (_pirogova('4/3'), {'look': 'sunc', 'levels': 3}),
+    # NSU dorms No. 3 and No. 2: dark red brick, scattered windows of three sizes, French balconies
+    (_pirogova('4/1'), {'look': 'campus_brick', 'levels': 7}),
+    (_pirogova('4/2'), {'look': 'campus_brick', 'levels': 6}),
+]
+OVERRIDE_FLOOR = {'sunc': 3.6, 'campus_brick': 3.0}
+
+
+def override(tags):
+    for test, ov in OVERRIDES:
+        if test(tags):
+            return ov
+    return None
+
+
+def override_look(ov, part, look):
+    if ov['look'] == 'sunc':
+        look.update(arch='school', main='#E6E7E4', acc='#34393E', plinth='#4A4D50', style=S_MODERN, end=S_MODERN,
+                    gf=GF_NORMAL, roof='flat', f=(3.6, 1.25, 1.25, 2.1, 0.6))
+    elif ov['look'] == 'campus_brick':
+        look.update(arch='dorm', main='#6C3327', acc='#2A2A2C', plinth='#3E3634', style=S_BRICK, end=S_BRICK,
+                    gf=GF_NORMAL, roof='flat', f=(3.0, 2.8, 1.45, 1.65, 0.45))
+
+
 # ---------------------------------------------------------------- landmark overrides
 
 def key_look(key, part, look):
@@ -227,6 +263,9 @@ def building_look(tags, ptags, key, part):
         look['roof'] = 'hip'
     if key:
         key_look(key, part, look)
+    ov = override(ptags)
+    if ov:
+        override_look(ov, part, look)
     return look
 
 
