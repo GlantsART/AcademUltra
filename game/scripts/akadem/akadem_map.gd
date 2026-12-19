@@ -13,6 +13,7 @@ var world: AkademWorld
 var _tiles_left := 0
 var _nav_t0 := 0
 var _nav_polys := 0
+var _baked: Array = []   # [region, mesh] until every tile is done
 
 
 func build() -> void:
@@ -134,15 +135,23 @@ func _nav_settings() -> NavigationMesh:
 	return nm
 
 
+## Tiles finish one by one on worker threads. The map is rebuilt on the main thread (see _bake_nav) every
+## time a region changes, and one rebuild of the whole district takes a while: handing tiles over as they come
+## rebuilt it dozens of times in a row and froze the game at start. So all tiles go in together, in one frame.
 func _tile_baked(region: NavigationRegion3D, nm: NavigationMesh) -> void:
 	_unflatten(nm)
-	region.set_deferred("navigation_mesh", nm)
+	_baked.append([region, nm])
 	_tiles_left -= 1
 	_nav_polys += nm.get_polygon_count()
-	if _tiles_left == 0:
-		# the regions take their meshes when the navigation map syncs on a physics frame
-		await get_tree().physics_frame
-		await get_tree().physics_frame
-		is_nav_ready = true
-		nav_ready.emit()
-		print("NAV_BAKED tiles ms=", Time.get_ticks_msec() - _nav_t0, " polygons=", _nav_polys)
+	if _tiles_left > 0:
+		return
+	for pair in _baked:
+		(pair[0] as NavigationRegion3D).navigation_mesh = pair[1]
+	_baked.clear()
+	var t0 := Time.get_ticks_msec()
+	# the regions take their meshes when the navigation map syncs on a physics frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	is_nav_ready = true
+	nav_ready.emit()
+	print("NAV_BAKED tiles ms=", t0 - _nav_t0, " map_sync ms=", Time.get_ticks_msec() - t0, " polygons=", _nav_polys)
