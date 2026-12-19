@@ -775,7 +775,7 @@ func _slide_profile(kind: String) -> Dictionary:
 func _wall_dash_trial() -> Dictionary:
 	var tps := Engine.physics_ticks_per_second
 	var dash_ticks := ceili(Player.DASH_TIME * tps)
-	await _place(Vector3(-2.5, 0.02, 0.0))  # до контакта со стеной ~3.7 м < длины рывка ~4.9 м
+	await _place(Vector3(-2.0, 0.02, 0.0))  # до контакта со стеной ~3.2 м < длины рывка 20 м/с * 0.18 с = 3.6 м
 	await _step(ceili(Player.SLIDE_COOLDOWN * tps) + 12)
 	press(KEY_D)
 	var max_sp := 0.0
@@ -819,7 +819,7 @@ func _test_crouch_and_slide_inertia() -> void:
 	_check(a.fresh > Player.SLIDE_START * 0.9 and a.fresh_fx == SLIDE_FX.size(),
 		"W+Ctrl right after the crouch -> standard slide (cooldown not spent)", "speed %.2f (start boost %.1f), effects on %d of %d" % [a.fresh, Player.SLIDE_START, a.fresh_fx, SLIDE_FX.size()])
 	var b := await _crouch_walk_trial()
-	var crouch_top := Player.WALK * Player.CROUCH_SPEED
+	var crouch_top := Player.CROUCH_SPEED  # абсолютные м/с (5.0)
 	_check(b.on_floor and not b.fx_bad and b.max_sp < crouch_top + 0.6 and b.sp > 3.0 and b.head < Player.EYE_HEIGHT - 0.4,
 		"W while Ctrl already held -> only crouched walking, no slide",
 		"max speed %.2f, now %.2f (crouch walk %.2f), head y %.2f" % [b.max_sp, b.sp, crouch_top, b.head])
@@ -837,12 +837,13 @@ func _test_crouch_and_slide_inertia() -> void:
 	var d: Dictionary = res["dash"]
 	var s: Dictionary = res["super"]
 	var l: Dictionary = res["late"]
-	_check(absf(w["v0"] - 12.75) <= 0.3, "standard slide on the move starts at ~12.75 (incl. first braking tick)", "standard %.2f" % w["v0"])
-	_check(absf(d["v0"] - 12.0) <= 0.3 and absf(l["v0"] - 12.0) <= 0.3,
-		"slide after a plain dash (Ctrl in the dash, and Ctrl 5 ticks after its end) starts at ~12.0 (incl. first braking tick)",
-		"in-dash %.2f, late %.2f" % [d["v0"], l["v0"]])
-	_check(s["v0"] > w["v0"] + 1.5 and s["v0"] > d["v0"] + 1.5, "super dash slide starts faster than the standard and the dash slide",
-		"super %.2f vs standard %.2f, dash %.2f" % [s["v0"], w["v0"], d["v0"]])
+	_check(absf(w["v0"] - 12.0) <= 0.3, "standard slide on the move starts at ~12 (incl. first braking tick)", "standard %.2f" % w["v0"])
+	_check(absf(d["v0"] - 16.0) <= 0.3, "Ctrl held through a plain dash -> slide starts at ~16", "in-dash %.2f" % d["v0"])
+	_check(l["started"] and l["v0"] > w["v0"] and l["v0"] <= 16.05,
+		"Ctrl 5 ticks after a plain dash -> inertia partly lost: above the standard slide, not above 16",
+		"standard %.2f < late %.2f <= 16" % [w["v0"], l["v0"]])
+	_check(absf(s["v0"] - 28.0) <= 0.5 and s["v0"] > d["v0"] + 1.5, "Ctrl in a super dash, W until landing -> slide starts at ~28, above the dash slide",
+		"super %.2f vs dash %.2f" % [s["v0"], d["v0"]])
 	var ls: Dictionary = res["late_super"]
 	_check(ls["started"] and ls["v0"] > w["v0"] + 1.5 and ls["v0"] < s["v0"],
 		"Ctrl just after the super dash ended (W until landing) -> slide start between standard and in-super slide",
@@ -923,7 +924,7 @@ func _test_dash() -> void:
 	var mx := float(Player.DASH_CHARGES)
 	var n := await _dash_trial("dash", mx)
 	var peak_n := float(n["peak"])
-	_check(peak_n > float(n["walk"]) * 1.5 and absf(peak_n - 22.0) <= 0.5, "plain Shift -> dash is much faster than walking (~22 m/s)", _fmt_dash(n))
+	_check(peak_n > float(n["walk"]) * 1.5 and absf(peak_n - 20.0) <= 0.5, "plain Shift -> dash is much faster than walking (~20 m/s)", _fmt_dash(n))
 	_check(float(n["spent"]) > 0.7 and float(n["spent"]) < 1.2, "plain dash costs one charge", _fmt_dash(n))
 
 	for order in ["jump_dash", "dash_jump"]:
@@ -935,7 +936,7 @@ func _test_dash() -> void:
 
 	var b := await _dash_trial("both", mx)
 	_check(float(b["spent"]) > 1.7 and float(b["spent"]) < 2.2, "super dash (Space+Shift in the same tick) costs two charges", _fmt_dash(b))
-	_check(float(b["peak"]) > peak_n * 1.05, "super dash (Space+Shift in the same tick) is faster than plain dash",
+	_check(float(b["peak"]) > peak_n * 1.05 and absf(float(b["peak"]) - 28.0) <= 0.5, "super dash (Space+Shift in the same tick) is faster than plain dash (~28 m/s)",
 		"super peak %.1f vs plain %.1f" % [b["peak"], peak_n])
 	_check(float(b["sp_end"]) <= Player.WALK + 0.5 and float(b["sp_end"]) >= Player.WALK - 0.5,
 		"super dash without Ctrl: after 45 frames with W held the player moves at about walking speed",

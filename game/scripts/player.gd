@@ -4,13 +4,13 @@ extends CharacterBody3D
 
 signal died(cause: String)
 
-const WALK := 9.5
+const WALK := 9.0
 const ACCEL_GROUND := 80.0
 const ACCEL_AIR := 20.0
 const FRICTION := 12.0
 const JUMP_V := 7.2
 const GRAVITY := 22.0
-const DASH_SPEED := 22.0
+const DASH_SPEED := 20.0
 const DASH_TIME := 0.18
 const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
@@ -19,11 +19,11 @@ const EYE_HEIGHT := 1.62
 const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.0
 const EYE_CROUCH := 0.75
-const CROUCH_SPEED := 0.55  # fraction of WALK while crouched on the ground
+const CROUCH_SPEED := 5.0  # m/s while crouched on the ground
 
 # Super dash (Space + Shift): costs 2 of 3 charges, stronger and lifts you up.
 const SUPER_COST := 2.0
-const SUPER_SPEED := 27.0
+const SUPER_SPEED := 28.0
 const SUPER_TIME := 0.24
 const SUPER_LIFT := 8.0
 const SUPER_GRAVITY := 0.35  # fraction of GRAVITY applied while super dashing
@@ -38,10 +38,10 @@ const WALL_PUSH := 9.0
 const SLAM_START := 14.0
 const SLAM_SPEED := 40.0
 const SLAM_ACCEL := 90.0
-const SLIDE_START := 12.75  # speed boost when a slide begins (limited by cooldown)
+const SLIDE_START := 12.0  # speed boost when a slide begins (limited by cooldown)
 const SLIDE_MAX := 24.0  # above this a slide bleeds speed faster (fast dash / super dash slides)
 const SLIDE_CAP := SUPER_SPEED  # upper limit of a slide's starting speed (a super dash)
-const DASH_SLIDE_CAP := 12.0  # starting speed limit of a slide that continues an ordinary dash's inertia
+const DASH_SLIDE_CAP := 16.0  # starting speed limit of a slide that continues an ordinary dash's inertia
 const SLIDE_END := 6.0
 const SLIDE_FRICTION := 9.0
 const SLIDE_EXCESS_DECEL := 1.5  # extra 1/s of braking per m/s above SLIDE_MAX (smooth, not a cut)
@@ -426,8 +426,10 @@ func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed:
 		return
 
 	var hv := Vector3(velocity.x, 0, velocity.z)
-	var top := WALK * (CROUCH_SPEED if _crouched and on_floor else 1.0)
+	var top := CROUCH_SPEED if _crouched and on_floor else WALK
 	var target := wish * top
+	if not on_floor and _super_slide and _slam and slide_held and hv.length() > WALK and hv.dot(wish) > 0.0:
+		target = wish.normalized() * hv.length()  # super dash into a slam keeps its real speed, WASD still steers
 	var accel := ACCEL_GROUND if on_floor else ACCEL_AIR
 	if not on_floor and _air_carry and hv.length() > WALK:
 		accel *= AIR_CARRY_DECEL
