@@ -7,12 +7,18 @@ const ARRIVAL := 1.4
 const WAVE := 0.72
 const DEPARTURE := 0.95
 const PICKUP_DISTANCE := 2.0
-const CARRY_DISTANCE := 1.85
+const CARRY_DISTANCE := 1.98
+# Leave room for the trailing cape and raised arm inside the 3 m landing circle.
+const LAND_AHEAD := 2.2
+const LAND_LEFT := 0.68
+const LAND_TURN := -PI + atan2(LAND_LEFT, LAND_AHEAD)
 const MAX_EXTENSION := 3.0
 const REDIRECT_SPEED := 60.0
 
 var _player: Player
 var _hero: Node3D
+var _chest_height: float
+var _framing: float
 var _caption: Label
 var _watch: StuckWatch
 var _from: Vector3
@@ -56,6 +62,9 @@ func start(player: Player, watch: StuckWatch) -> void:
 	Audio.play("hero_whoosh", -2.0, 0.0)
 	_hero = JudgmentModels.hero()
 	add_child(_hero)
+	_chest_height = _hero.get_node("Body").position.y
+	# Frame the larger rig by varying the shot distance, never the limb scale.
+	_framing = _chest_height / 0.82
 	_arrival_yaw = player.rotation.y
 	_arrival_pitch = player.head.rotation.x
 	_flight_yaw = _arrival_yaw
@@ -68,8 +77,9 @@ func start(player: Player, watch: StuckWatch) -> void:
 func _pickup_lift() -> float:
 	var space := _player.get_world_3d().direct_space_state
 	var lift := maxf(0.0, -_from.y + 0.2) if _from.y < 0.0 else 0.0
-	for distance in [0.0, 1.3, 2.6, 4.0]:
-		var p := _from + _player.forward() * float(distance) - _player.global_basis.x * minf(0.65, distance * 0.25)
+	for offset: Vector2 in [Vector2.ZERO, Vector2(1.3, 0.325), Vector2(2.6, 0.65),
+			Vector2(PICKUP_DISTANCE, 0.49) * _framing, Vector2(4.0, 0.65)]:
+		var p := _from + _player.forward() * offset.x - _player.global_basis.x * offset.y
 		var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 80, p + Vector3.UP * 0.2, StuckWatch.OBSTACLES)
 		var hit := space.intersect_ray(ray)
 		if not hit.is_empty():
@@ -83,9 +93,9 @@ func _approach(t: float) -> void:
 	var rise := maxf(0.32, _lift / 39.0)
 	_player.global_position.y = _from.y + _lift * smoothstep(0.0, rise, t * ARRIVAL)
 	var far := (1.0 - minf(t / 0.82, 1.0)) ** 2
-	var chest := _player.eye_position() + _player.forward() * (PICKUP_DISTANCE + 8.0 * far)
-	chest -= _player.global_basis.x * (0.46 + 0.9 * far)
-	chest.y += 2.2 * far - 0.12 + 0.04 * sin(TAU * t)
+	var chest := _player.eye_position() + _player.forward() * (PICKUP_DISTANCE * _framing + 8.0 * far)
+	chest -= _player.global_basis.x * (0.49 * _framing + 0.9 * far)
+	chest.y += 2.2 * far - 0.12 * _framing + 0.04 * sin(TAU * t)
 	var fly := 1.0 - smoothstep(0.18, 0.76, t)
 	_pose(chest, -PI + 0.22, fly, smoothstep(0.68, 0.98, t))
 
@@ -117,25 +127,30 @@ func _in_flight(u: float, delta: float) -> void:
 	var ahead := lerpf(PICKUP_DISTANCE, CARRY_DISTANCE, fly)
 	# Allow a little extra room for the boots as the hero turns sideways.
 	ahead += 0.16 * sin(PI * fly)
-	var chest := _player.eye_position() + _player.forward() * lerpf(ahead, 2.55, _landing)
-	chest -= _player.global_basis.x * lerpf(0.46, 0.6, _landing)
-	chest.y += lerpf(-0.12, 0.48 + 0.015 * sin(_elapsed * 6.0), fly)
-	chest.y = lerpf(chest.y, _player.global_position.y + 0.82, _landing)
-	_pose(chest, lerpf(-PI + 0.22, -0.22, fly), fly, 1.0 - smoothstep(0.0, 0.9, _landing))
+	var chest := _player.eye_position() + _player.forward() * lerpf(ahead * _framing, LAND_AHEAD, _landing)
+	chest -= _player.global_basis.x * lerpf(0.49 * _framing, LAND_LEFT, _landing)
+	chest.y += lerpf(-0.12, 0.415 + 0.015 * sin(_elapsed * 6.0), fly) * _framing
+	chest.y = lerpf(chest.y, _player.global_position.y + _chest_height, _landing)
+	var facing := lerpf(-PI + 0.22, LAND_TURN, _landing)
+	_pose(chest, lerpf(facing, -0.22, fly), fly, 1.0 - smoothstep(0.0, 0.9, _landing))
 
 
 func _depart(t: float) -> void:
-	# Controls are already live. Give way if the player runs into the wave.
+	# Controls are live. Take off early instead of sliding the wave outside
+	# the checked area when the player runs towards the hero.
 	var gap := (_farewell - _player.eye_position()).dot(_away)
-	if gap < 1.8:
-		_farewell += _away * (1.8 - gap)
-	if t < WAVE:
+	if t < WAVE and gap >= LAND_AHEAD - 0.05:
 		_hero.global_position = _farewell
 		JudgmentModels.hero_wave(_hero, t / WAVE)
 		return
+	if t < WAVE:
+		_departure_at = _elapsed - WAVE
+		t = WAVE
+	if gap < 1.8:
+		_farewell += _away * (1.8 - gap)
 	var exit := clampf((t - WAVE) / DEPARTURE, 0.0, 1.0)
 	var turn := smoothstep(0.0, 0.32, exit)
-	_hero.rotation.y = atan2(-_away.x, -_away.z) + lerpf(-PI + 0.22, 0.0, turn)
+	_hero.rotation.y = atan2(-_away.x, -_away.z) + lerpf(LAND_TURN, 0.0, turn)
 	_hero.global_position = _farewell + Vector3.UP * (1.9 * exit + 10.0 * exit * exit) + _away * (26.0 * exit * exit)
 	JudgmentModels.hero_pose_fly(_hero, _elapsed)
 	_hero.rotation.x *= turn

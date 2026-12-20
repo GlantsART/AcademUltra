@@ -20,7 +20,12 @@ var _visible := Vector3i.ZERO
 var _min_height := INF
 var _max_height := 0.0
 var _max_scale := 0.0
-var _edge_margin := INF
+var _edge_margin := Vector3.INF
+var _landing_height := 0.0
+var _wave_radius := 0.0
+var _wall: StaticBody3D
+var _wall_clear := true
+var _wall_samples := 0
 var _grip_in_view := true
 var _clearance := INF
 var _center_clear := true
@@ -43,7 +48,9 @@ func _physics_process(_delta: float) -> void:
 		_min_height = INF
 		_max_height = 0.0
 		_max_scale = 0.0
-		_edge_margin = INF
+		_edge_margin = Vector3.INF
+		_landing_height = 0.0
+		_wave_radius = 0.0
 		_grip_in_view = true
 		_clearance = INF
 		_center_clear = true
@@ -62,30 +69,54 @@ func _physics_process(_delta: float) -> void:
 	_samples[phase] += 1
 	if camera.is_position_in_frustum(hero.get_node("Body").global_position):
 		_visible[phase] += 1
-	if phase != 1:
+	# The close approach starts when the arms reach out. Stop measuring the
+	# farewell once takeoff begins: the hero deliberately flies out of shot.
+	if phase == 0 and flight._elapsed < Rescue.ARRIVAL * 0.68:
 		return
-	# Project every mesh corner so the cape, crest and boots must all fit.
+	if phase == 2 and flight._elapsed - flight._departure_at >= Rescue.WAVE:
+		return
+	# Project every mesh corner so the cape, hair and boots must all fit.
 	var viewport := camera.get_viewport().get_visible_rect().size
 	var travel := (flight._elapsed - Rescue.ARRIVAL) / (flight._duration - Rescue.ARRIVAL)
-	if travel >= 0.3 and travel <= 0.7:
+	if phase == 1 and travel >= 0.3 and travel <= 0.7:
 		var glove := camera.unproject_position(hero.get_node("Arm_R/Glove").global_position) / viewport
 		_grip_in_view = _grip_in_view and glove.x > 0.35 and glove.x < 0.65 and glove.y > 0.1 and glove.y < 0.4
 	var top := INF
 	var bottom := -INF
+	var margin := INF
+	if is_instance_valid(_wall):
+		if phase == 2:
+			_wall_samples += 1
+		var wall_size: Vector3 = _wall.get_child(0).shape.size
+		var wall_box := AABB(-wall_size * 0.5, wall_size)
+		var world_to_wall := _wall.global_transform.affine_inverse()
+		for mesh: MeshInstance3D in _meshes:
+			var in_wall := world_to_wall * mesh.global_transform
+			if wall_box.intersects(in_wall * mesh.get_aabb()):
+				_wall_clear = false
 	for mesh: MeshInstance3D in _meshes:
 		var bounds := mesh.get_aabb()
 		for corner in 8:
-			var pixel := camera.unproject_position(mesh.to_global(bounds.get_endpoint(corner)))
-			_edge_margin = minf(_edge_margin, minf(pixel.x, viewport.x - pixel.x))
+			var point := mesh.to_global(bounds.get_endpoint(corner))
+			if phase == 2:
+				var offset := point - flight._to
+				_wave_radius = maxf(_wave_radius, Vector2(offset.x, offset.z).length())
+			var pixel := camera.unproject_position(point)
+			margin = minf(margin, minf(pixel.x, viewport.x - pixel.x))
 			top = minf(top, pixel.y)
 			bottom = maxf(bottom, pixel.y)
 		var local := mesh.global_transform.affine_inverse()
 		if bounds.intersects_segment(local * eye, local * (eye - camera.global_basis.z * 5)) != null:
 			_center_clear = false
-	_edge_margin = minf(_edge_margin, minf(top, viewport.y - bottom))
+	_edge_margin[phase] = minf(_edge_margin[phase], minf(margin, minf(top, viewport.y - bottom)))
 	var height := (bottom - top) / viewport.y
-	_min_height = minf(_min_height, height)
-	_max_height = maxf(_max_height, height)
+	if phase == 1:
+		_min_height = minf(_min_height, height)
+	# The final descent closes the distance to fit the landing circle.
+	if phase == 1 and flight._landing == 0.0:
+		_max_height = maxf(_max_height, height)
+	elif phase != 0:
+		_landing_height = maxf(_landing_height, height)
 
 
 func _check_view(interrupted := false) -> void:
@@ -93,13 +124,20 @@ func _check_view(interrupted := false) -> void:
 	_check(_samples.y > 0 and _visible.y >= 0.9 * _samples.y, "carry visibility", "%d/%d" % [_visible.y, _samples.y])
 	if not interrupted:
 		_check(_samples.z > 0 and _visible.z >= 0.7 * _samples.z, "departure visibility", "%d/%d" % [_visible.z, _samples.z])
-	_check(_min_height >= 0.15 and _max_height <= 0.45, "projected height during carry", "%.3f to %.3f" % [_min_height, _max_height])
-	_check(_edge_margin >= 0.0, "entire hero inside viewport during carry", "%.1f px margin" % _edge_margin)
+	_check(_min_height >= 0.15 and _max_height >= _min_height and _max_height <= 0.45,
+		"projected height during carry", "%.3f to %.3f" % [_min_height, _max_height])
+	for phase in (2 if interrupted else 3):
+		var label: String = ["close pickup", "carry and descent", "wave"][phase]
+		_check(is_finite(_edge_margin[phase]) and _edge_margin[phase] >= 0.0,
+			"entire hero inside viewport during " + label, "%.1f px margin" % _edge_margin[phase])
+	if not interrupted:
+		_check(_wave_radius > 0.0 and _wave_radius < 3.0, "touchdown and wave inside clearance", "%.3f m" % _wave_radius)
+		_check(_landing_height <= 0.65, "closer landing and wave height", "%.3f" % _landing_height)
 	_check(_max_scale > 0.0 and _max_scale <= 1.1, "natural limb scale throughout rescue", "%.3f" % _max_scale)
 	if not interrupted:
 		_check(_grip_in_view, "reaching glove in upper middle during flight")
 	_check(_clearance > 0.25 and is_finite(_clearance), "minimum mesh AABB clearance", "%.3f m" % _clearance)
-	_check(_center_clear, "crosshair clear during carry")
+	_check(_center_clear, "crosshair clear during pickup, carry and wave")
 
 
 func _ready() -> void:
@@ -128,6 +166,63 @@ func _ray(a: Vector3, b: Vector3) -> Dictionary:
 	return _map.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, MASK))
 
 
+## Make an accidental procedural fallback fail even if its framing still passes.
+func _check_rig() -> void:
+	var hero := JudgmentModels.hero()
+	var box := Models.local_aabb(hero)
+	_check(box.size.y >= 1.85 and box.size.y <= 1.95 and absf(box.position.y) < 0.001,
+		"adult Blender rig with feet at origin", str(box))
+	_check(not Models.has_collision(hero) and hero.find_children("*", "Camera3D", true, false).is_empty()
+		and hero.find_children("*", "Light3D", true, false).is_empty(), "visual-only rescue rig")
+	hero.free()
+	var raw := Models.instance("arkady")
+	for path in ["Body", "Head", "Arm_R/Glove_R", "Cape/CapeTail"]:
+		_check(raw.has_node(path), "raw rig fixture has " + path)
+		if not raw.has_node(path):
+			raw.free()
+			return
+	raw.add_child(Camera3D.new())
+	raw.get_node("Body").add_child(OmniLight3D.new())
+	raw.add_child(StaticBody3D.new())
+	_check(JudgmentModels._prepare_hero(raw) and not Models.has_collision(raw)
+		and raw.find_children("*", "Camera3D", true, false).is_empty()
+		and raw.find_children("*", "Light3D", true, false).is_empty(), "strip nonvisual descendants from valid rig")
+	raw.free()
+	var suffix := Models.instance("arkady")
+	suffix.get_node("Arm_R/Glove_R").name = "Glove_R2"
+	suffix.get_node("Arm_R").name = "Arm_R2"
+	var nested := Node3D.new()
+	nested.name = "Arm_R"
+	suffix.get_node("Body").add_child(nested)
+	_check(JudgmentModels._prepare_hero(suffix) and suffix.has_node("Arm_R/Glove"),
+		"direct suffix wins over nested exact name")
+	suffix.free()
+	var cape := Models.instance("arkady")
+	cape.get_node("Cape/CapeTail").name = "CapeTailTip"
+	_check(not JudgmentModels._prepare_hero(cape), "reject misleading cape prefix")
+	cape.free()
+	for exact in [true, false]:
+		var rig := Models.instance("arkady")
+		for name_suffix in ["2", "3"]:
+			var extra := rig.get_node("Head").duplicate()
+			extra.name = "Head" + name_suffix
+			rig.add_child(extra)
+		if not exact:
+			rig.get_node("Head").free()
+		_check(JudgmentModels._prepare_hero(rig) == exact, "prefer exact head" if exact else "reject ambiguous suffixes")
+		rig.free()
+	for root in [Camera3D.new(), OmniLight3D.new(), StaticBody3D.new()]:
+		var rig := Models.instance("arkady")
+		for part in rig.get_children():
+			root.add_child(part.duplicate())
+		rig.free()
+		_check(not JudgmentModels._prepare_hero(root), "reject nonvisual rig root " + root.get_class())
+		root.free()
+	var fallback := JudgmentModels._hero_procedural()
+	_check(fallback.has_node("Arm_R/Glove") and fallback.has_node("Cape/CapeTail"), "procedural rig still available")
+	fallback.free()
+
+
 func _run() -> void:
 	_p = Game.player
 	_map = Game.map
@@ -138,6 +233,7 @@ func _run() -> void:
 	if Engine.has_meta(RELOAD_KEY):
 		await _after_restart()
 		return
+	_check_rig()
 	await _step(210)
 	_check(Game.state == Game.State.INTRO and _watch.stuck_reason == "", "phone call: no rescue")
 	_d.skip_intro()
@@ -239,6 +335,18 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		if _p.collision_mask == 0 and _p.collision_layer == 0:
 			carry = true
 			peak = maxf(peak, _p.global_position.y)
+		if reason == "building" and not is_instance_valid(_wall) and flight._elapsed >= flight._duration - 0.1:
+			# Wall's near face is 3.05 m ahead: legal for the player, but
+			# through the cape of the previous 3.04 m standing pose.
+			_wall = StaticBody3D.new()
+			_wall.collision_layer = Game.LAYER_WORLD
+			var shape := CollisionShape3D.new()
+			var slab := BoxShape3D.new()
+			slab.size = Vector3(4, 2.2, 0.3)
+			shape.shape = slab
+			_wall.add_child(shape)
+			add_child(_wall)
+			_wall.global_transform = Transform3D(_p.global_basis, goal + _p.forward() * 3.2 + Vector3.UP * 1.1)
 		if not obstruction.is_empty() and not changed and flight._elapsed >= flight._duration - 0.05:
 			changed = true
 			if obstruction == "car":
@@ -279,6 +387,11 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	else:
 		await _step(105)
 	_check_view()
+	if reason == "building":
+		_check(_wall_samples >= 40 and _wall_clear and goal.distance_to(_p.global_position) < 0.05,
+			"landing unchanged and whole hero clears wall at 3.05 m throughout wave", str(_wall_samples))
+		if is_instance_valid(_wall):
+			_wall.free()
 	_check(_p.is_on_floor() and _watch.get_child_count() == 0, "landed and hero departed")
 
 

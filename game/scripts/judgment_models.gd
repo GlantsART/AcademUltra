@@ -1,7 +1,6 @@
 class_name JudgmentModels
 extends RefCounted
-## Procedural low-poly models for the "judgment" events: the kamikaze FPV drone and the
-## boy superhero «Аркадий Паровозов». Built from primitive meshes, no collisions, no assets.
+## Blender models for the judgment events, with procedural fallbacks.
 
 static var _mats := {}
 
@@ -99,8 +98,7 @@ static func _drone_from_glb() -> Node3D:
 	if root == null:
 		return null
 	root.name = "FpvDrone"
-	_strip_non_visual(root)
-	var ok := _has_visual_mesh(root) and drone_part(root, "Led") != null
+	var ok := _strip_non_visual(root) and _has_visual_mesh(root) and drone_part(root, "Led") != null
 	for i in 4:
 		ok = ok and drone_part(root, "Prop_%d" % i) != null
 	if not ok:
@@ -120,15 +118,22 @@ static func drone_part(root: Node, part_name: String) -> Node3D:
 	var exact := Models.find(root, part_name)
 	if exact:
 		return exact
+	return _suffixed_part(_descendants(root), part_name)
+
+
+static func _suffixed_part(nodes: Array, part_name: String) -> Node3D:
 	if part_name.is_empty() or part_name.right(1).is_valid_int():
 		return null
-	for n in _descendants(root):
+	var match_node: Node3D
+	for n in nodes:
 		var nm := String(n.name)
 		if n is Node3D and nm.begins_with(part_name):
 			var rest := nm.substr(part_name.length())
-			if rest.is_valid_int() and rest.to_int() >= 2 and not rest.begins_with("0") and not rest.begins_with("+") and not rest.begins_with("-"):
-				return n as Node3D
-	return null
+			if rest.is_valid_int() and rest.to_int() >= 2 and rest == str(rest.to_int()):
+				if match_node:
+					return null
+				match_node = n
+	return match_node
 
 
 static func _has_visual_mesh(root: Node) -> bool:
@@ -146,11 +151,15 @@ static func _descendants(n: Node) -> Array:
 	return out
 
 
-static func _strip_non_visual(root: Node) -> void:
-	for n in _descendants(root):
-		if is_instance_valid(n) and (n is Camera3D or n is Light3D or n is CollisionObject3D or n is CollisionShape3D):
-			n.get_parent().remove_child(n)
+## The caller owns the root and must discard it if it cannot be kept.
+static func _strip_non_visual(root: Node) -> bool:
+	if root is Camera3D or root is Light3D or root is CollisionObject3D \
+			or root is CollisionShape3D or root is CollisionPolygon3D:
+		return false
+	for n in root.get_children():
+		if not _strip_non_visual(n):
 			n.free()
+	return true
 
 
 ## Fallback when fpv_drone.glb is missing.
@@ -220,11 +229,49 @@ static func _drone_procedural() -> Node3D:
 
 # ---------------------------------------------------------------- hero
 
-## «Аркадий Паровозов»: a ~1.35 m tall boy superhero (origin at feet, faces -Z).
+## The rail rescuer faces -Z and stands on the root origin. Normalize importer
+## suffixes once, keeping the same paths for both rigs in the animation loop.
+static func hero() -> Node3D:
+	if Models.exists("arkady"):
+		var model := Models.instance("arkady")
+		if model:
+			if _prepare_hero(model):
+				model.name = "Hero"
+				return model
+			model.free()
+		push_warning("arkady.glb has no usable rescue rig; using the procedural hero")
+	return _hero_procedural()
+
+
+static func _rig_part(parent: Node, key: String) -> MeshInstance3D:
+	var part := parent.get_node_or_null(key)
+	if not part:
+		part = _suffixed_part(parent.get_children(), key)
+	return part as MeshInstance3D
+
+
+static func _prepare_hero(root: Node3D) -> bool:
+	if not _strip_non_visual(root):
+		return false
+	for key in ["Body", "Head", "Arm_L", "Arm_R", "Leg_L", "Leg_R", "Cape"]:
+		var part := _rig_part(root, key)
+		if not part or not part.mesh:
+			return false
+		part.name = key
+	for key in ["CapeTail", "Glove_L", "Glove_R"]:
+		var parent := root.get_node("Cape" if key == "CapeTail" else "Arm_" + key.right(1))
+		var child := _rig_part(parent, key)
+		if not child or not child.mesh or (key != "CapeTail" and parent.has_node("Glove")):
+			return false
+		child.name = "CapeTail" if key == "CapeTail" else "Glove"
+	return true
+
+
+## Procedural 1.35 m boy for missing or incomplete imports.
 ## Nodes: Body (torso mesh), Head (pivot at the neck), Arm_L/Arm_R (pivots at shoulders, mesh hangs
 ## along -Y), Leg_L/Leg_R (pivots at hips), Cape (pivot at the upper back, mesh hangs along -Y on the
 ## +Z side) with child pivot Cape/CapeTail for a flutter.
-static func hero() -> Node3D:
+static func _hero_procedural() -> Node3D:
 	var root := Node3D.new()
 	root.name = "Hero"
 	var skin := _m(Color(0.96, 0.78, 0.64), 0.85)
@@ -323,9 +370,9 @@ static func hero_pose_fly(hero: Node3D, t: float) -> void:
 ## Blend from standing to a forward reach. Pivot the flight pose around the
 ## chest so that turning around never swings the torso into the camera.
 static func hero_pose_carry(hero: Node3D, t: float, chest: Vector3, yaw: float, flying: float, grip: float) -> void:
-	var lean := (-1.04 + 0.025 * sin(t * 5.0)) * flying
+	var lean := (-0.98 + 0.025 * sin(t * 5.0)) * flying
 	hero.rotation = Vector3(lean, yaw, 0)
-	hero.global_position = chest - hero.global_basis.y * 0.82
+	hero.global_position = chest - hero.global_basis * hero.get_node("Body").position
 	hero.get_node("Head").rotation.x = 0.12 - lean * 0.8
 	hero.get_node("Leg_L").rotation.x = (0.15 + 0.08 * sin(t * 5.0)) * flying
 	hero.get_node("Leg_R").rotation.x = (0.04 - 0.08 * sin(t * 5.0)) * flying
@@ -336,21 +383,28 @@ static func hero_pose_carry(hero: Node3D, t: float, chest: Vector3, yaw: float, 
 	var spread := 0.12 + 0.24 * grip * flying
 	hero.get_node("Arm_L").rotation = Vector3(swing, 0, -spread)
 	hero.get_node("Arm_R").rotation = Vector3(swing, 0, spread)
-	_flutter_cape(hero.get_node("Cape"), t, 0.4 + 0.6 * flying)
+	_flutter_cape(hero.get_node("Cape"), t, 0.4 + 0.6 * flying, flying * grip)
 
 
 ## A quick wave once the player is safely on the ground.
 static func hero_wave(hero: Node3D, t: float) -> void:
 	var raised := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.78, 1.0, t))
-	hero.get_node("Arm_R").rotation.z = 0.12 + raised * (2.42 + 0.42 * sin(TAU * 2.5 * t))
+	var arm := hero.get_node("Arm_R") as Node3D
+	arm.rotation.z = 0.12 + raised * (2.42 + 0.42 * sin(TAU * 2.5 * t))
+	# Sweep the elbow back as the hand crosses shoulder height, keeping
+	# the glove in frame even in the square viewport.
+	arm.rotation.y = -0.62 * sin(arm.rotation.z) * smoothstep(0.0, 0.3, raised)
 	hero.get_node("Head").rotation.z = -0.12 * raised
 	_flutter_cape(hero.get_node("Cape"), t, 0.4)
 
 
-static func _flutter_cape(cape: Node3D, t: float, strength: float) -> void:
+static func _flutter_cape(cape: Node3D, t: float, strength: float, carrying := 0.0) -> void:
 	if cape == null:
 		return
-	cape.rotation = Vector3(-0.15 + strength * 0.12 * sin(t * 9.0), 0.05 * sin(t * 5.0), 0.06 * sin(t * 7.0 + 0.5))
+	# Let the pleats fall towards the boots so the player sees the broad face
+	# of the cape. Hinge only around X to keep the seam together.
+	var drape := lerpf(-0.09, 0.01, carrying)
+	cape.rotation = Vector3(drape + strength * 0.045 * sin(t * 9.0), 0.03 * sin(t * 5.0), 0.04 * sin(t * 7.0 + 0.5))
 	var tail := cape.get_node_or_null("CapeTail") as Node3D
 	if tail:
-		tail.rotation = Vector3(strength * (0.22 * sin(t * 12.0 + 1.0) - 0.1), 0.08 * sin(t * 8.0), 0.1 * sin(t * 10.0))
+		tail.rotation = Vector3(strength * (0.105 * sin(t * 12.0 + 1.0) + lerpf(-0.06, 0.1, carrying)), 0, 0)
