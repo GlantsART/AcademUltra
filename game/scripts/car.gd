@@ -6,7 +6,7 @@ const MAX_SPEED := 44.0
 const ENGINE := 2400.0         # на каждое из 4 ведущих колёс: до ≈8 м/с², 0→10 м/с ≈ 2 с со сглаженным газом
 const BRAKE := 60.0
 const MAX_STEER := 0.34375     # угол поворота колёс на малой скорости (рад)
-const MIN_STEER := 0.0625      # угол на высокой скорости (рад)
+const MIN_STEER := 0.078125    # угол на высокой скорости (рад)
 const STEER_RATE := 2.0        # скорость поворота руля (рад/с)
 const STEER_RETURN_RATE := 2.8125 # скорость возврата руля в центр (рад/с)
 const WHEEL_REST := 0.32
@@ -25,6 +25,10 @@ const BODY_LIMIT := Vector2(deg_to_rad(4.0), deg_to_rad(6.0)) # наклон м�
 const BODY_ACCEL := Vector2(7.0, 7.0) # ускорение для полного наклона: вдоль и вбок (м/с²)
 const BODY_ACCEL_FILTER := 6.0  # сглаживание ускорения от шума физики (с⁻¹)
 const BODY_TILT_RATE := 5.0     # скорость следования наклона за целью (с⁻¹), около 0.3–0.5 с без перехлёста
+const BODY_PITCH_UP := deg_to_rad(5.5) # наклон кузова назад (нос вверх) при полном разгоне (рад)
+const BODY_ACCEL_UP := 5.0      # ускорение для полного наклона назад (м/с²)
+const BODY_ROLL_FILTER := 14.0  # сглаживание бокового ускорения (с⁻¹), быстрее продольного
+const BODY_ROLL_RETURN_RATE := 14.0 # скорость возврата крена к нулю после поворота (с⁻¹)
 
 const THROTTLE_RISE := 1.2     # нарастание газа до полного за ≈0.85 с (с⁻¹)
 const THROTTLE_FALL := 4.0     # сброс газа за ≈0.25 с (с⁻¹)
@@ -295,10 +299,22 @@ func _update_body_tilt(delta: float) -> void:
 	var accel := global_basis.transposed() * (linear_velocity - _last_velocity) / delta
 	_last_velocity = linear_velocity
 	# Нос направлен по -Z: разгон поднимает нос, ускорение вправо кренит влево.
-	_accel_filtered = _accel_filtered.lerp(Vector2(-accel.z, accel.x), 1.0 - exp(-BODY_ACCEL_FILTER * delta))
+	# Продольная и боковая составляющие фильтруются с разной скоростью: крен реагирует быстрее.
+	var accel_target := Vector2(-accel.z, accel.x)
+	var k_pitch := 1.0 - exp(-BODY_ACCEL_FILTER * delta)
+	var k_roll := 1.0 - exp(-BODY_ROLL_FILTER * delta)
+	_accel_filtered = Vector2(lerpf(_accel_filtered.x, accel_target.x, k_pitch), lerpf(_accel_filtered.y, accel_target.y, k_roll))
 	# Наклон — плавная функция ускорения, без пружины и колебаний.
 	var target := (_accel_filtered / BODY_ACCEL).clamp(-Vector2.ONE, Vector2.ONE) * BODY_LIMIT
-	_body_tilt = _body_tilt.lerp(target, 1.0 - exp(-BODY_TILT_RATE * delta))
+	# При разгоне нос поднимается сильнее: свой предел и своё ускорение для полного наклона.
+	if _accel_filtered.x > 0.0:
+		target.x = clampf(_accel_filtered.x / BODY_ACCEL_UP, 0.0, 1.0) * BODY_PITCH_UP
+	# Крен, который уменьшается (или сменил знак), возвращается быстрее.
+	var roll_returning := absf(target.y) < absf(_body_tilt.y) or target.y * _body_tilt.y < 0.0
+	var roll_rate := BODY_ROLL_RETURN_RATE if roll_returning else BODY_TILT_RATE
+	_body_tilt = Vector2(
+		lerpf(_body_tilt.x, target.x, 1.0 - exp(-BODY_TILT_RATE * delta)),
+		lerpf(_body_tilt.y, target.y, 1.0 - exp(-roll_rate * delta)))
 
 	# Вращаем только модель вокруг середины осей. Колёса уже принадлежат VehicleWheel3D.
 	var tilt := Basis(Vector3.RIGHT, _body_tilt.x) * Basis(Vector3.BACK, _body_tilt.y)
