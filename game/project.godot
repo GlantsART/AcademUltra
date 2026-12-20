@@ -11,12 +11,13 @@ config_version=5
 [application]
 
 config/name="Академ Ультра"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/menu.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]
 
 Game="*res://scripts/game.gd"
+Prefs="*res://scripts/preferences.gd"
 Audio="*res://scripts/audio.gd"
 
 [display]

@@ -88,7 +88,7 @@ var _trauma := 0.0
 var _recoil := 0.0
 var _land_dip := 0.0
 var _was_on_floor := true
-var _fov_base := 80.0
+var _fov_base := float(Prefs.values.fov)
 var _look_delta := Vector2.ZERO
 var _snow: GPUParticles3D
 var _cs: CollisionShape3D
@@ -172,6 +172,7 @@ func _make_move_fx() -> void:
 			_slide_fx.append(p)
 	Audio.get_stream("slam_snow")  # warm the cache so the first impact doesn't hitch
 	_slide_loop = AudioStreamPlayer.new()
+	_slide_loop.bus = "Effects"
 	_slide_loop.name = "SlideLoop"
 	_slide_loop.stream = Audio.get_stream("slide_snow_loop", true)
 	_slide_loop.volume_db = -40.0

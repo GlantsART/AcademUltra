@@ -194,4 +194,4 @@ func _process(delta: float) -> void:
 	var want := global_position + back * (7.0 + speed01 * 2.0) + Vector3.UP * (2.9 + speed01 * 0.6)
 	cam.global_position = cam.global_position.lerp(want, clampf(delta * 8.0, 0.0, 1.0))
 	cam.look_at(global_position + Vector3.UP * 1.2 - back * 4.0, Vector3.UP)
-	cam.fov = lerpf(cam.fov, 74.0 + speed01 * 18.0, delta * 3.0)
+	cam.fov = lerpf(cam.fov, float(Prefs.values.fov) - 6.0 + speed01 * 18.0, delta * 3.0)
