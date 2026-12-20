@@ -624,73 +624,8 @@ def granny_blind(i):
     buf = reverb(buf, 0.4, 0.1, 5000, 270 + i)
     return buf
 
-# ------------------------------------------------------------------- zipper / stream
-def _zip_tooth(r, f, g=1.0):
-    m = N(0.004); tm = T(m)
-    y = (np.sin(2 * np.pi * f * tm + r.uniform(0, 6)) * np.exp(-tm / 0.0012)
-         + 0.7 * bp(white(m, r), 2200, 9000) * np.exp(-tm / 0.0008))
-    return y * g
-
-def _zipper(seed, d, rate0, rate1, f_lo, f_hi, gain_up=False):
-    r = rngs(seed); n = N(d); t = T(n)
-    buf = np.zeros(n)
-    # tooth times: rate (teeth/s) glides rate0 -> rate1
-    tt = 0.012; k = 0
-    while tt < d - 0.02:
-        u = tt / d
-        rate = rate0 + (rate1 - rate0) * u ** 1.3
-        g = (0.55 + 0.45 * r.random()) * (0.7 + 0.3 * (k % 2))
-        add(buf, _zip_tooth(r, r.uniform(f_lo, f_hi), g), tt)
-        tt += (1.0 / rate) * r.uniform(0.82, 1.18)
-        k += 1
-    # slider buzz + cloth rustle
-    env = np.minimum(1, t / 0.02) * np.minimum(1, (d - t) / 0.04)
-    rate_env = rate0 + (rate1 - rate0) * (t / d) ** 1.3
-    buzz = bp(white(n, r), f_lo * 0.8, f_hi * 1.4) * (0.5 + 0.5 * np.sin(2 * np.pi * np.cumsum(rate_env) / SR)) * env * 0.18
-    rustle = bp(white(n, r), 600, 3500) * env * (0.5 + 0.5 * lp(white(n, r), 25) * 4) * 0.08
-    y = buf * 0.5 + buzz + rustle
-    # metal slider/tab clink at the start (down) or at the end (up)
-    clink = metal_hit((3300, 4700, 6200), (0.012, 0.008, 0.005), N(0.05), r, 0.3, (3000, 9000), 0.003) * 0.35
-    add(y, clink, 0.0 if not gain_up else d - 0.07)
-    return y
-
-def zipper_down():
-    # unzipping: starts slow (the pull), accelerates
-    return _zipper(500, 0.52, 55, 190, 2500, 4200)
-
-def zipper_up():
-    # zipping up: a bit shorter, higher-pitched, quick then a final tug-click
-    y = _zipper(501, 0.4, 150, 105, 3000, 5200, gain_up=True)
-    return y
-
-def piss_stream_loop():
-    """Seamless (circular) stream pouring onto snow/ground: hiss, low gurgle, drops and bubbles."""
-    r = rngs(520); L = N(2.6)
-    def slow(fc, depth, seed):
-        m = lp(pnoise(L, rngs(seed)), fc, 2, True)
-        m = m / (np.max(np.abs(m)) + 1e-9)
-        return 1 + depth * m
-    hiss = bp(pnoise(L, r), 2200, 9500, 2, True) * np.clip(slow(9, 0.35, 5201) * slow(3, 0.2, 5202), 0.2, 2.0)
-    body = bp(pnoise(L, r), 350, 1800, 2, True) * np.clip(slow(6, 0.5, 5203) * slow(2, 0.3, 5204), 0.2, 2.0) * 0.9
-    low = lp(pnoise(L, r), 300, 2, True) * np.clip(slow(4, 0.4, 5205), 0.2, 2.0) * 0.35
-    # gurgle: bubble chirps (wrap-around placement -> exact loop)
-    bub = np.zeros(L)
-    for _ in range(int(L / SR * 55)):
-        dur = r.uniform(0.012, 0.03); m = N(dur); tm = T(m)
-        f0 = r.uniform(300, 1300)
-        ch = np.sin(2 * np.pi * np.cumsum(f0 * (1 + 1.6 * tm / dur)) / SR) * np.exp(-tm / (dur * 0.4))
-        j = r.integers(0, L)
-        bub[(j + np.arange(m)) % L] += ch * r.uniform(0.25, 1.0) * 0.55
-    # splashes / droplets hitting the ground
-    spl = np.zeros(L)
-    for _ in range(int(L / SR * 26)):
-        m = N(r.uniform(0.006, 0.02)); tm = T(m)
-        s = bp(white(m, r), r.uniform(1500, 3500), r.uniform(6000, 11000)) * np.exp(-tm / (m / SR * 0.35)) * np.minimum(1, tm / 0.001)
-        j = r.integers(0, L)
-        spl[(j + np.arange(m)) % L] += s * r.uniform(0.3, 1.0) * 1.2
-    y = hiss * 0.9 + body + low + bub + spl
-    y = hp(y, 150, 2, True)
-    return sat(y / (np.std(y) * 4.0), 1.2)
+# zipper_down.wav, zipper_up.wav and piss_stream_loop.wav are NOT generated here: they are real CC0
+# recordings (processed offline). See game/assets/audio/SOURCES.md. Do not add them to registry().
 
 # ------------------------------------------------------------------- player
 def footstep_snow(i):
@@ -1341,7 +1276,7 @@ def music_death():
     return buf * np.clip((3.4 - t) / 0.7, 0, 1)[:, None]
 
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "piss_stream_loop", "music_combat_loop", "music_drive_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop"}
 
 def registry():
     reg = {
@@ -1350,8 +1285,7 @@ def registry():
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
         "granny_jump": granny_jump, "granny_mutter_loop": granny_mutter_loop,
         "jump": jump, "land": land, "dash": dash, "slam_snow": slam_snow,
-        "slide_snow_loop": slide_snow_loop, "zipper_down": zipper_down, "zipper_up": zipper_up,
-        "piss_stream_loop": piss_stream_loop, "player_death": player_death, "heartbeat": heartbeat,
+        "slide_snow_loop": slide_snow_loop, "player_death": player_death, "heartbeat": heartbeat,
         "phone_ring": phone_ring, "phone_pickup": phone_pickup, "phone_hangup": phone_hangup,
         "hint": hint, "button_press": button_press, "timer_beep": timer_beep, "siren_loop": siren_loop,
         "car_engine_loop": car_engine_loop, "car_start": car_start, "car_door": car_door,
