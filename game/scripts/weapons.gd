@@ -298,7 +298,7 @@ func _fire() -> void:
 
 
 const BLAST_DEG: Array[float] = [35.0, 45.0, 60.0, 90.0]  # aim angle below the horizon
-const BLAST_UH: Array[Vector2] = [Vector2(6.0, 10.0), Vector2(8.0, 8.0), Vector2(10.0, 6.0), Vector2(13.0, 0.0)]  # (up, horizontal) m/s per anchor
+const BLAST_UH: Array[Vector2] = [Vector2(4.0, 8.0), Vector2(6.0, 6.0), Vector2(8.0, 4.0), Vector2(10.0, 0.0)]  # (up, horizontal) m/s per anchor
 const BLAST_REACH_DROP := 3.4  # m below the camera in which a surface must lie for an airborne blast jump
 
 

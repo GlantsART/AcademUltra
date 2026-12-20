@@ -2,6 +2,8 @@ extends Node
 ## Command-line test hooks (after "--"):
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win
+##   --mission=1..N|yarche|button|escape|drive  start right before that part of the story (skips the intro;
+##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 
 var args := {}
@@ -16,7 +18,7 @@ func _ready() -> void:
 	process_physics_priority = -100   # (process_priority does not affect _physics_process)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
-		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+		args[kv[0]] = kv[1] if kv.size() > 1 else ("" if kv[0] == "mission" else "1")   # bare --mission is a mistake
 	print("DEBUG args: ", args)
 
 
@@ -27,9 +29,9 @@ func _process(_delta: float) -> void:
 	if d == null or p == null:
 		return
 	if frame == 5:
-		if args.has("skipintro"):
-			Audio.stop_all()
-			d._end_intro()
+		var started := args.has("mission") and _start_mission(d, p, String(args["mission"]))
+		if not started and args.has("skipintro"):
+			d.skip_intro()
 		_apply_view(args.get("view", "player"))
 		if args.has("grannies"):
 			var n := int(args["grannies"])
@@ -153,6 +155,83 @@ func _flow_test(d: Director, p: Player) -> void:
 		_fire_pulse()   # the shot happens in the next physics step; reported in _physics_process
 	if args.has("_jump") and frame == int(args["_btn"]) + 225:
 		print("FLOW after jump: height gain=%.2f" % (p.global_position.y - float(args["_jump"])))
+
+
+## --mission: puts the player right before a part of the story and brings the Director there through
+## its own steps; nothing is played automatically. Returns false (normal start) for an unknown value.
+func _start_mission(d: Director, p: Player, value: String) -> bool:
+	var m: MapBuilder = Game.map
+	if m.waypoints.is_empty() or m.yarche == null:
+		push_warning("--mission: the map has no waypoints or no store")
+		return false
+	var key := value.to_lower()
+	var last := m.waypoints.size() - 1
+	var idx := -1
+	if key.is_valid_int() and int(key) >= 1 and int(key) <= last + 1:
+		idx = int(key) - 1
+	elif key == "yarche":
+		idx = last
+	elif not ["button", "escape", "drive"].has(key):
+		push_warning("--mission='%s' is unknown. Use 1..%d, yarche, button, escape or drive. Normal start." % [value, last + 1])
+		return false
+	var door := m.yarche_door
+	var out := door - m.yarche.global_position   # from the store outwards, as in Director._front_point
+	out.y = 0.0
+	out = out.normalized()
+	if idx >= 0:
+		# outside the activation radius, on the side of the previous point (the start for the first one)
+		var front := idx == last
+		var target := d._front_point() if front else MapBuilder.v3(m.waypoints[idx]["pos"])
+		var radius := Director.FRONT_RADIUS if front else float(m.waypoints[idx].get("radius", 12.0))
+		var prev := m.spawn_xf.origin if idx == 0 else MapBuilder.v3(m.waypoints[idx - 1]["pos"])
+		var back := out if front else prev - target
+		back.y = 0.0
+		back = back.normalized() if back.length() > 0.1 else out
+		d.skip_intro(idx)
+		_place(p, target + back * (radius + 6.0), back, door if front else target)
+		return true
+	d.skip_intro(last)
+	d._front_cleared = true   # the square is clear: the next step is the button
+	d._advance()
+	var button := m.red_button.global_position
+	var to_door := door - button
+	to_door.y = 0.0
+	to_door = to_door.normalized()
+	if key == "button":
+		_place(p, door - out * 6.0, -out, button, true)   # inside by the entrance, facing the button
+		return true
+	_place(p, button + to_door * 1.2, to_door, door, true)   # at the button, facing the exit
+	d._press_button()
+	if key == "drive":
+		var c: GetawayCar = Game.car
+		p.global_position = c.global_position + c.global_basis.x * 2.0
+		d._spawn_escape_crowd()
+		d._enter_car()
+	return true
+
+
+func _place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, inside := false) -> void:
+	var spot := _free_spot(p, pos, along, inside)
+	p.global_position = spot
+	p.velocity = Vector3.ZERO
+	var to := focus - spot
+	p.set_look(atan2(-to.x, -to.z), -0.05)
+
+
+## The wanted point or the nearest free one (further along `along`, then aside). The player's capsule is
+## tested 0.2 m above the ground; overlapping anything counts as busy.
+func _free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
+	var m: MapBuilder = Game.map
+	var side := along.cross(Vector3.UP)
+	for push in [0.0, 3.0, 6.0]:
+		for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
+			var c: Vector3 = pos + along * push + side * shift
+			c.y = 0.2
+			if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside \
+					and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
+				return c
+	push_warning("--mission: no free spot near %s, using it as is" % pos)
+	return Vector3(pos.x, 0.2, pos.z)
 
 
 func _nearest(d: Director, p: Player) -> float:

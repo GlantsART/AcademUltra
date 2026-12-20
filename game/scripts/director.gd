@@ -103,10 +103,7 @@ func _process_intro(delta: float) -> void:
 			_next_line()
 		return
 	if Input.is_action_just_pressed("skip"):
-		Audio.stop_all()
-		Audio.start_loop("wind_loop", -20.0)
-		_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
-		_end_intro()
+		skip_intro()
 		return
 	var line: Dictionary = _intro_lines[_intro_i]
 	if _intro_t > float(line.get("duration", 4.0)) + 0.35:
@@ -127,13 +124,21 @@ func _next_line() -> void:
 	Game.hud.show_phone_line(String(line.get("text", "")))
 
 
-func _end_intro() -> void:
+## Ends the phone call at once (skip key, debug launch); stop_all kills the ambient loops, so they restart.
+func skip_intro(start_index := 0) -> void:
+	Audio.stop_all()
+	Audio.start_loop("wind_loop", -20.0)
+	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+	_end_intro(start_index)
+
+
+func _end_intro(start_index := 0) -> void:
 	Audio.play("phone_hangup", -6.0, 0.0)
 	Game.hud.hide_phone()
 	phase = Phase.ROUTE
 	Game.set_state(Game.State.PLAY)
 	Audio.play_music("music_combat_loop", true, -11.0)
-	wp_index = 0
+	wp_index = start_index
 	_show_waypoint()
 
 
