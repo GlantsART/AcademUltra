@@ -329,6 +329,137 @@ func _check_curve() -> void:
 	await _step(2)
 
 
+func _puddle_size(p) -> float:
+	return p.decal.size.x
+
+
+## Standing on flat snow with the jet level, as in _check_range. Sizes are the decal's width.
+## Returns the decal sizes sampled over `steps` ticks.
+func _sample(p, steps: int) -> PackedFloat32Array:
+	var sizes := PackedFloat32Array()
+	for i in steps:
+		await _step(1)
+		sizes.append(_puddle_size(p))
+	return sizes
+
+
+func _monotonic(sizes: PackedFloat32Array) -> bool:
+	for i in range(1, sizes.size()):
+		if sizes[i] < sizes[i - 1] - 1.0e-6:
+			return false
+	return true
+
+
+func _max_jump(sizes: PackedFloat32Array) -> float:
+	var jump := 0.0
+	for i in range(1, sizes.size()):
+		jump = maxf(jump, absf(sizes[i] - sizes[i - 1]))
+	return jump
+
+
+## A puddle widens while the jet keeps hitting inside it, up to 3x, and only that one.
+func _check_puddle() -> void:
+	var stream := _p.piss
+	var start := Effects.PISS_SIZE
+	var limit := Effects.PISS_SIZE * Effects.PISS_MAX_GROWTH
+	var home := _p.global_position
+	_p.set_look(YAW)
+	stream._puddles.clear()
+	stream._splat_cd = 0.0
+	await _step(3)
+	_check(stream._puddles.size() == 1 and absf(_puddle_size(stream._puddles[0]) - start) < 0.1,
+		"a fresh puddle starts at its base size", "%d puddles" % stream._puddles.size())
+	var a = stream._puddles[0]
+	var first := _puddle_size(a)
+	var sizes := await _sample(a, 120)
+	_check(_monotonic(sizes) and _max_jump(sizes) < 0.01 and sizes[-1] > first + 0.3 and sizes[-1] < limit
+			and stream._puddles.size() == 1,
+		"puddle widens smoothly while the jet hits it", "%.3f -> %.3f m, step %.4f" % [first, sizes[-1], _max_jump(sizes)])
+	_check(absf(sizes[-1] - Effects.piss_size(a.age)) < 1.0e-5 and absf(Effects.piss_size(Effects.PISS_GROW_TIME) - limit) < 1.0e-5
+			and Effects.piss_size(Effects.PISS_GROW_TIME * 3.0) == limit,
+		"area grows linearly in time, the width capped at 3x")
+
+	# 1.5 m to the side: outside the puddle, so a new one starts and the old one stops.
+	var frozen := _puddle_size(a)
+	_p.global_position = home + Vector3(0, 0, 1.5)
+	_p.velocity = Vector3.ZERO
+	await _step(25)
+	var b = stream._puddles.back() if stream._puddles.size() > 1 else null
+	_check(b != null and b != a and stream._puddles.size() == 2 and absf(_puddle_size(a) - frozen) < 1.0e-6
+			and _puddle_size(b) >= start and _puddle_size(b) < start + 0.2 and absf(b.base.z - a.base.z - 1.5) < 0.2,
+		"hit 1.5 m away: new puddle at base size, the old one stops",
+		"old %.3f (was %.3f), new %.3f" % [_puddle_size(a), frozen, _puddle_size(b) if b else -1.0])
+
+	# Back on the first puddle: it resumes and the second one stays as it was.
+	var second := _puddle_size(b)
+	_p.global_position = home
+	_p.velocity = Vector3.ZERO
+	sizes = await _sample(a, 60)
+	_check(stream._puddles.size() == 2 and _puddle_size(a) > frozen + 0.05 and _monotonic(sizes)
+			and absf(_puddle_size(b) - second) < 1.0e-6,
+		"back on the old puddle: it grows again, the other stays",
+		"%.3f -> %.3f m, other %.3f" % [frozen, _puddle_size(a), _puddle_size(b)])
+
+	var biggest := 0.0
+	var deepest := 0.0
+	for i in 480:
+		await _step(1)
+		biggest = maxf(biggest, _puddle_size(a))
+		deepest = maxf(deepest, a.decal.size.y)
+	_check(absf(_puddle_size(a) - limit) < 1.0e-4 and biggest < limit + 1.0e-4 and deepest <= Effects.PISS_MAX_DEPTH + 1.0e-4
+			and stream._puddles.size() == 2,
+		"puddle stops at 3x the base size", "%.4f m of %.4f, depth %.3f" % [biggest, limit, deepest])
+
+	# The jet stops: the puddle keeps its size. Look down at it for the picture.
+	_key(KEY_F, false)
+	await _step(4)
+	var kept := _puddle_size(a)
+	_p.set_look(YAW, deg_to_rad(-22.0))
+	await _step(30)
+	_check(is_equal_approx(_puddle_size(a), kept) and is_equal_approx(kept, limit),
+		"stopped jet leaves the puddle at its size", "%.3f m" % kept)
+	if not _captures.is_empty():
+		# Only this puddle in the picture, not the trail of the earlier checks.
+		for d in Effects._decals:
+			d.visible = d == a.decal
+		await _snap("puddle")
+		for d in Effects._decals:
+			d.visible = true
+	_key(KEY_F, true)
+	_p.set_look(YAW)
+	await _step(30)
+
+
+## A decal the pool handed to another stain is no longer a puddle and must not be widened.
+func _check_puddle_pool() -> void:
+	var stream := _p.piss
+	stream._puddles.clear()
+	stream._splat_cd = 0.0
+	_p.set_look(YAW)
+	await _step(3)
+	_check(stream._puddles.size() == 1, "a puddle to take away", "%d" % stream._puddles.size())
+	var old = stream._puddles[0]
+	var decal: Decal = old.decal
+	for i in Effects.MAX_DECALS:
+		Effects.ground_splat(Vector3(400, 0, 400 + i))
+	_check(not old.alive() and decal.get_meta(Effects.PISS_META, 0) == 0
+			and not Effects.grow_piss(decal, old.serial, 5.0) and is_equal_approx(decal.size.x, 1.2),
+		"a decal reused by the pool is no longer the puddle", "size %.2f" % decal.size.x)
+	var taken: Vector3 = decal.size
+	await _step(30)
+	_check(decal.size == taken and stream._puddles.size() == 1 and stream._puddles[0] != old
+			and _puddle_size(stream._puddles[0]) < Effects.PISS_SIZE + 0.2,
+		"the jet starts a new puddle instead of widening the stolen decal")
+
+	# Freed with the scene: nothing left to grow, and no errors.
+	var fresh = stream._puddles[0]
+	fresh.decal.free()
+	_check(not fresh.alive(), "a freed decal is not a puddle")
+	await _step(3)
+	_check(not stream._puddles.has(fresh) and stream._puddles.size() == 1,
+		"a freed decal is dropped from the list and replaced")
+
+
 ## Sliding changes the body, not the jet: same speed, nozzle height follows the crouched eye.
 func _check_slide(speed: float) -> void:
 	var stream := _p.piss
@@ -479,6 +610,7 @@ func _run() -> void:
 	_check_plan()
 	await _check_curve()
 	_check(_max_rays <= 32, "at most 32 rays per tick", "%d" % _max_rays)
+	await _check_puddle()
 	for dist: float in [1.5, 2.5, 3.5]:
 		var face := _enemy(dist)
 		# At close range aim for the lower face to keep the splash above the bottom of the screen.
@@ -560,6 +692,11 @@ func _run() -> void:
 	g.run_over(Vector3.RIGHT * 10.0)
 	await _step(4)
 	_check(not _d.arena_active and _d.arena_kills == 1 and _d.alive_count() == 0, "kill ends arena")
+	_key(KEY_F, true)
+	await _step(30)
+	await _check_puddle_pool()
+	_key(KEY_F, false)
+	await _step(2)
 
 	# The imported torso box reaches 1.54 m. Aim at 1.18 m, just below the head box.
 	var upper := _enemy(1.6)

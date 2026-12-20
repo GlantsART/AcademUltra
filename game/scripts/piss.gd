@@ -22,9 +22,33 @@ const FAR_TOLERANCE := 0.015
 const TOLERANCE_RAMP := 0.6
 const MAX_STEP := 0.35
 const RIBBON_LENGTH := 6.0  # path length over which the ribbon thins out
+const MAX_PUDDLES := 8  # recent puddles searched for one to keep growing
+# A hit grows a puddle when it lands within PUDDLE_CORE of the decal's half-width (the blob without the
+# droplets around it; 0.2 m for a fresh one) of its centre and PUDDLE_LEVEL of its height.
+const PUDDLE_CORE := 0.59
+const PUDDLE_LEVEL := 0.25
 const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_HITBOX
 
+## A puddle this stream made: it widens only while the stream keeps hitting inside it.
+class Puddle:
+	var decal: Decal
+	var serial: int
+	var base: Vector3  # centre on the ground
+	var age := 0.0  # seconds of being hit
+
+	func _init(d: Decal, at: Vector3) -> void:
+		decal = d
+		serial = d.get_meta(Effects.PISS_META)
+		base = at
+
+	## False once the decal was freed or the pool gave it to another stain.
+	func alive() -> bool:
+		return is_instance_valid(decal) and decal.get_meta(Effects.PISS_META, 0) == serial
+
+
 var weapons: Weapons
+var _puddles: Array[Puddle] = []  # the last few, oldest first
+var _dt := 0.0
 var _held := 0.0
 var _ribbon := ImmediateMesh.new()
 var _splash := CPUParticles3D.new()
@@ -32,7 +56,6 @@ var _loop := AudioStreamPlayer.new()
 var _ray := PhysicsRayQueryParameters3D.new()
 var _times := PackedFloat64Array()  # chord boundaries along the flight, seconds
 var _rays := 0  # rays cast by the last tick (for tests)
-var _last_splat := Vector3.INF
 var _splat_cd := 0.0
 var _start := Vector3.ZERO  # local endpoints of the current trace, including misses
 var _tip := Vector3.ZERO
@@ -114,6 +137,7 @@ func advance(delta: float, eye_height: float, camera: Camera3D) -> void:
 			_loop.play()
 		visible = true
 	_splat_cd -= delta
+	_dt = delta
 	# World view direction in the player's yaw-only frame. Nothing in the scene steers the jet.
 	var aim := -camera.get_camera_transform().basis.z * global_basis
 	# Keep the base near the body as the player looks down.
@@ -229,8 +253,7 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 		if is_instance_valid(granny) and granny.above_chest(collider.get_meta("part"), at):
 			granny.blind()
 		return
-	if _splat_cd > 0.0 or at.distance_squared_to(_last_splat) <= 0.04:
-		return
+	var ground := at
 	if collider is CollisionObject3D and collider.collision_layer & Game.LAYER_VEHICLE:
 		# Drips land on the ground on the struck side, not on a decal left floating as the car moves.
 		_ray.collision_mask = Game.LAYER_WORLD
@@ -239,14 +262,43 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 		_rays += 1
 		var floor_hit := get_world_3d().direct_space_state.intersect_ray(_ray)
 		_ray.collision_mask = MASK
-		if floor_hit:
-			Effects.piss_splat(floor_hit.position)
-	elif normal.y > 0.75:
-		Effects.piss_splat(at)
-	else:
+		if not floor_hit:
+			return
+		ground = floor_hit.position
+	elif normal.y <= 0.75:
 		return
-	_last_splat = at
+	var puddle := _puddle_at(ground)
+	if puddle:
+		puddle.age += _dt
+		if not Effects.grow_piss(puddle.decal, puddle.serial, puddle.age):
+			_puddles.erase(puddle)
+		return
+	if _splat_cd > 0.0:
+		return
+	var decal := Effects.piss_splat(ground)
+	if decal:
+		_puddles.append(Puddle.new(decal, ground))
+		if _puddles.size() > MAX_PUDDLES:
+			_puddles.pop_front()
 	_splat_cd = 0.25
+
+
+## The recent puddle that this point of the floor lies in (nearest centre first), if it is still ours.
+func _puddle_at(ground: Vector3) -> Puddle:
+	var best: Puddle = null
+	var best_d2 := INF
+	for i in range(_puddles.size() - 1, -1, -1):
+		var p := _puddles[i]
+		if not p.alive():
+			_puddles.remove_at(i)
+			continue
+		var offset := ground - p.base
+		var radius := p.decal.size.x * 0.5 * PUDDLE_CORE
+		var flat := offset.x * offset.x + offset.z * offset.z
+		if flat <= radius * radius and absf(offset.y) <= PUDDLE_LEVEL and flat < best_d2:
+			best = p
+			best_d2 = flat
+	return best
 
 
 func stop() -> void:

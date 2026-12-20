@@ -4,11 +4,20 @@ extends RefCounted
 
 const MoveFx := preload("res://scripts/movement_effects.gd")
 const MAX_DECALS := 260
+# Piss puddles: a fresh one is PISS_SIZE wide and widens up to PISS_MAX_GROWTH times that in
+# PISS_GROW_TIME seconds of the stream hitting it. The decal box deepens a little as it widens.
+const PISS_SIZE := 0.68
+const PISS_DEPTH := 0.16
+const PISS_MAX_DEPTH := 0.24
+const PISS_MAX_GROWTH := 3.0
+const PISS_GROW_TIME := 9.0
+const PISS_META := &"piss"  # serial of the puddle living in a decal, removed when the pool reuses it
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
 static var _splat_textures: Array[Texture2D] = []
 static var _piss_texture: Texture2D
+static var _piss_serial := 0
 static var _blood_mesh: BoxMesh
 # Small fixed pools for impacts and blood (reuse impact nodes and meshes across shots).
 const POOL_PUFF := 12
@@ -276,12 +285,38 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 
 
 ## The stream already hit the floor; use a shallow projection so it doesn't stain nearby legs.
-static func piss_splat(at: Vector3) -> void:
-	if is_instance_valid(root) and _piss_texture:
-		_place_splat(at, 0.68, 0.16, _piss_texture)
+## Returns the puddle's decal, or null. Its serial is in the PISS_META meta (a puddle is the decal
+## plus that serial, see grow_piss).
+static func piss_splat(at: Vector3) -> Decal:
+	if not is_instance_valid(root) or not _piss_texture:
+		return null
+	var d := _place_splat(at, PISS_SIZE, PISS_DEPTH, _piss_texture)
+	_piss_serial += 1
+	d.set_meta(PISS_META, _piss_serial)
+	return d
 
 
-static func _place_splat(at: Vector3, size: float, depth: float, texture: Texture2D) -> void:
+## Size of a puddle after `age` seconds of being hit: area grows linearly from 1x to
+## PISS_MAX_GROWTH^2 x over PISS_GROW_TIME, so the width grows ~sqrt and reaches the limit.
+static func piss_size(age: float) -> float:
+	var area := lerpf(1.0, PISS_MAX_GROWTH * PISS_MAX_GROWTH, clampf(age / PISS_GROW_TIME, 0.0, 1.0))
+	return PISS_SIZE * sqrt(area)
+
+
+## Grows the puddle `d` to its size at `age`. Returns false, changing nothing, when the decal is gone
+## or was taken over by the pool for another stain (blood, a newer puddle): then it is not this puddle.
+static func grow_piss(d: Decal, serial: int, age: float) -> bool:
+	if not is_instance_valid(d) or d.get_meta(PISS_META, 0) != serial:
+		return false
+	var size := piss_size(age)
+	var depth := lerpf(PISS_DEPTH, PISS_MAX_DEPTH, (size - PISS_SIZE) / (PISS_SIZE * (PISS_MAX_GROWTH - 1.0)))
+	# The box stays on the same ground level while it gets deeper, so a slope doesn't cut the edge off.
+	d.global_position.y += (depth - d.size.y) * 0.25
+	d.size = Vector3(size, depth, size)
+	return true
+
+
+static func _place_splat(at: Vector3, size: float, depth: float, texture: Texture2D) -> Decal:
 	var d: Decal
 	if _decals.size() >= MAX_DECALS:
 		d = _decals.pop_front()
@@ -291,6 +326,7 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	else:
 		d = Decal.new()
 		root.add_child(d)
+	d.remove_meta(PISS_META)  # a reused decal is no longer anyone's puddle
 	d.texture_albedo = texture
 	d.size = Vector3(size, depth, size)
 	d.modulate = Color(1, 1, 1, 1)
@@ -300,6 +336,7 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	d.upper_fade = 0.2
 	d.lower_fade = 0.3
 	_decals.append(d)
+	return d
 
 
 static func snow_puff(pos: Vector3, normal: Vector3) -> void:
