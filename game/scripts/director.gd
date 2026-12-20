@@ -36,6 +36,8 @@ var arena_budget := 0           # arena grannies still to spawn
 var arena_cap := 0              # alive at once
 var arena_pack := Vector2i(2, 4)
 var arena_wave := Vector2(1.8, 3.2)
+var arena_first := 5            # the pack that comes at once when the arena starts
+var arena_hurry := 2            # this few alive or fewer: the next pack comes soon
 var arena_spawner := Callable() # (angle: float) -> bool: puts one granny of the arena on that side
 var mission: Node = null        # MissionAltar / MissionDorm while the route point is a story stage
 var _arena_wave_t := 0.0
@@ -366,7 +368,7 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	arena_budget = arena_target - adopted
 	_marker.visible = false
 	Audio.play("granny_scream_2", 0.0, 0.0)
-	_spawn_arena_pack(mini(5, arena_budget))
+	_spawn_arena_pack(mini(arena_first, arena_budget))
 	_arena_wave_t = 2.0
 
 
@@ -376,6 +378,8 @@ func start_arena(center: Vector3, k: int, opts := {}) -> void:
 	arena_cap = int(opts.get("cap", 0))
 	arena_pack = opts.get("pack", Vector2i(2, 4))
 	arena_wave = opts.get("wave", Vector2(1.8, 3.2))
+	arena_first = int(opts.get("first", 5))
+	arena_hurry = int(opts.get("hurry", 2))
 	arena_spawner = opts.get("spawner", Callable())
 	_start_arena(center, k, false)
 
@@ -384,6 +388,8 @@ func _reset_arena_tuning() -> void:
 	arena_cap = 0
 	arena_pack = Vector2i(2, 4)
 	arena_wave = Vector2(1.8, 3.2)
+	arena_first = 5
+	arena_hurry = 2
 	arena_spawner = Callable()
 
 
@@ -568,7 +574,7 @@ func _arena_spawn(delta: float) -> void:
 	if arena_budget <= 0:
 		return
 	var alive := alive_count()
-	if alive <= 2:
+	if alive <= arena_hurry:
 		_arena_wave_t = minf(_arena_wave_t, 0.8)   # don't leave him standing in an empty yard
 	_arena_wave_t -= delta
 	if _arena_wave_t > 0.0:

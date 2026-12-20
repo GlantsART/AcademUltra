@@ -169,22 +169,29 @@ func _run() -> void:
 	await _step(3)
 	_check(ma.state == MissionAltar.St.READING and Game.hud.subtitle_text().contains("билет"), "at the altar Anton reads the ticket",
 		"sub='%s'" % Game.hud.subtitle_text())
+	var before := _d.grannies.duplicate()
+	var look := _p.forward()
 	await _skip_dialogue(ma)
 	await _step(2)
 	_check(ma.state == MissionAltar.St.AMBUSH and _d.arena_active and _d.arena_target == int(ngu["arena_kills"]) and _d.arena_cap == MissionAltar.AMBUSH_CAP,
 		"then the ambush", "arena=%s target=%d cap=%d" % [_d.arena_active, _d.arena_target, _d.arena_cap])
 	_check(Game.hud._msg.text == "ЗАСАДА, ЗАЩИТИТЕ АВТОМАТ!" and Game.hud._obj_text.text == "Защити автомат по ОРГ",
 		"«Засада, защитите автомат»", "msg='%s' obj='%s'" % [Game.hud._msg.text, Game.hud._obj_text.text])
-	await _step(60 * 6)
-	var quads := {}
+	var alive_max := 0
+	for i in 12:
+		await _step(30)
+		alive_max = maxi(alive_max, _d.alive_count())
 	var n_amb := 0
+	var amb_widest := 0.0
 	for g in _d.grannies:
-		if is_instance_valid(g) and g.arena and g.home != Vector3.INF:
+		if is_instance_valid(g) and g.arena and g.home != Vector3.INF and not before.has(g):
 			var to: Vector3 = g.home - center   # where she appeared
-			if to.length() > 12.0:
-				n_amb += 1
-				quads[int(floor(fposmod(atan2(to.z, to.x), TAU) / (PI / 2.0)))] = true
-	_check(quads.size() >= 3, "grannies come from every side", "quadrants=%s of %d grannies" % [quads.keys(), n_amb])
+			to.y = 0.0
+			n_amb += 1
+			amb_widest = maxf(amb_widest, rad_to_deg(look.angle_to(to)))
+	_check(n_amb >= 2 and amb_widest < 100.0, "the ambush comes into view, not at his back",
+		"%d grannies, widest %.0f° from his look" % [n_amb, amb_widest])
+	_check(alive_max <= MissionAltar.AMBUSH_CAP + 6, "not too many at once", "alive at most %d" % alive_max)
 	_put(center + Vector3(MissionAltar.ZONE_R + 5.0, 0, 0))
 	await _step(2)
 	var all_go := _alive().size() > 0
@@ -264,6 +271,23 @@ func _run() -> void:
 		await _step(1)
 	Input.action_release("fire")
 	_check(not target.is_alive() and gun.shots > shots0, "the minigun mows the granny down", "shots=%d alive=%s" % [gun.shots - shots0, target.is_alive()])
+	# a crawler (both legs shot off) close in front of the minigun: Ildar finishes her with his pistol;
+	# one far out is the minigun's
+	_kill_all()
+	var cp := _d._snap_nav(gun.global_position + face * 6.0)
+	var crawler := _d.spawn_granny(cp if cp != Vector3.INF else gun.global_position + face * 6.0)
+	var fp := _d._snap_nav(gun.global_position + face * 30.0)
+	var far := _d.spawn_granny(fp if fp != Vector3.INF else gun.global_position + face * 30.0)
+	for g: Granny in [crawler, far]:
+		g.arena = true
+		g.take_hit("Leg_L", 100.0, -face, g.global_position)
+		g.take_hit("Leg_R", 100.0, -face, g.global_position)
+	var pistol_t := 0
+	while crawler.is_alive() and pistol_t < 120:
+		await _step(1)
+		pistol_t += 1
+	_check(crawler.legs_left() == 0 and not crawler.is_alive() and far.is_alive(), "Ildar shoots a crawler that got close",
+		"%.1f s, far alive=%s" % [pistol_t / 60.0, far.is_alive()])
 	await _step(30)
 	_d.arena_cap = MissionDorm.RAID_CAP
 	_d.arena_budget = mini(_d.arena_budget, 10)

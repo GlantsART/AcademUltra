@@ -18,9 +18,12 @@ const GUARDS_R := 130.0         # the grannies on the approach appear when he is
 const GUARDS := 6
 const NEAR_R := 70.0            # closer than this no stray grannies spawn (the yard is the ambush's)
 # the ambush (how many: the route point's arena_kills)
-const AMBUSH_CAP := 11          # alive at once
-const AMBUSH_PACK := Vector2i(2, 4)
-const AMBUSH_WAVE := Vector2(1.6, 2.6)   # seconds between packs
+const AMBUSH_CAP := 5           # alive at once
+const AMBUSH_PACK := Vector2i(1, 2)
+const AMBUSH_WAVE := Vector2(3.2, 4.8)   # seconds between packs
+const AMBUSH_FIRST := 2         # the pack that comes when the ambush starts
+const PACK_FRONT := 1.1         # a pack comes from within this angle (rad) of where he looks, so he sees it coming
+const FRONT_COS := -0.1         # ... and no granny of it appears farther than ~95° from where he looks
 const YARD_MAX := 60.0          # the courtyard walls are 43-72 m from the altar; farther is a gap in them
 
 enum St { APPROACH, READING, AMBUSH, TAKE, DONE }
@@ -37,6 +40,8 @@ var _guards_done := false
 var _ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
 var _last_side := 0.0
+var _pack_base := INF           # the director's angle of the pack being placed: a new value is a new pack
+var _look := 0.0                # where he looked when the pack was placed (angle round the altar)
 
 
 ## Altar facing "face" (towards the courtyard's open side) with the ticket on the cloth, and a warm light.
@@ -155,7 +160,8 @@ func _start_reading() -> void:
 
 func _start_ambush() -> void:
 	state = St.AMBUSH
-	director.start_arena(center, total, {"cap": AMBUSH_CAP, "pack": AMBUSH_PACK, "wave": AMBUSH_WAVE, "spawner": _spawn_one})
+	director.start_arena(center, total, {"cap": AMBUSH_CAP, "pack": AMBUSH_PACK, "wave": AMBUSH_WAVE,
+		"first": AMBUSH_FIRST, "hurry": 0, "spawner": _spawn_one})
 	Game.hud.flash_message("ЗАСАДА, ЗАЩИТИТЕ АВТОМАТ!", 3.5)
 	Game.hud.set_objective("Защити автомат по ОРГ")
 	Game.hud.set_objective_sub("Не отходи от алтаря")
@@ -164,12 +170,19 @@ func _start_ambush() -> void:
 	_watch_ticket(_dist(), 0.0)
 
 
-## One granny of the ambush on the side `angle` (a new side for each pack): out of a door of the building
-## if there is one there, else at the foot of the courtyard wall, as if she came out of it.
-func _spawn_one(angle: float) -> bool:
-	if absf(wrapf(angle - _last_side, -PI, PI)) < 0.9:
-		angle += PI * 0.7   # not the same side twice in a row
-	_last_side = angle
+## One granny of the ambush. The whole pack comes from one side, picked in front of him (not at his back),
+## and not the side of the last pack: out of a door of the building if there is one there, else at the foot
+## of the courtyard wall, as if she came out of it.
+func _spawn_one(base: float) -> bool:
+	if base != _pack_base:
+		_pack_base = base
+		var f := director.player.forward()
+		_look = atan2(f.z, f.x)
+		var side := _look + randf_range(-PACK_FRONT, PACK_FRONT)
+		if absf(wrapf(side - _last_side, -PI, PI)) < 0.6:
+			side = _look + (PACK_FRONT if wrapf(_last_side - _look, -PI, PI) < 0.0 else -PACK_FRONT)
+		_last_side = side
+	var angle := _last_side + randf_range(-0.25, 0.25)
 	var pp := director.player.global_position
 	var best := -1
 	var best_score := 0.3
@@ -177,7 +190,10 @@ func _spawn_one(angle: float) -> bool:
 		var sp: Vector3 = director.map.spots[i][0]
 		if sp.distance_to(pp) < 14.0 or int(director.map.spots[i][2]) != 0:
 			continue
-		var score := cos(atan2(sp.z - center.z, sp.x - center.x) - angle) + randf() * 0.4
+		var a_sp := atan2(sp.z - center.z, sp.x - center.x)
+		if cos(a_sp - _look) < FRONT_COS:
+			continue
+		var score := cos(a_sp - angle) + randf() * 0.4
 		if score > best_score:
 			best_score = score
 			best = i
@@ -186,6 +202,8 @@ func _spawn_one(angle: float) -> bool:
 	var space := director.map.get_world_3d().direct_space_state
 	for attempt in 6:
 		var a := angle + randf_range(-0.4, 0.4) * (attempt + 1)
+		if cos(a - _look) < FRONT_COS:
+			a = angle
 		var dir := Vector3(cos(a), 0, sin(a))
 		var q := PhysicsRayQueryParameters3D.create(center + Vector3(0, 1.0, 0) + dir * 3.0, center + Vector3(0, 1.0, 0) + dir * YARD_MAX, Game.LAYER_WORLD)
 		var hit := space.intersect_ray(q)

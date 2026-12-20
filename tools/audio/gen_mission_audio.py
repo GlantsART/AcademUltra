@@ -1,9 +1,11 @@
 #!/usr/bin/env python
-"""Sounds of stages 3-4: Anton's and Ildar's voices (from the raw TTS of gen_mission_voice.ps1) and the minigun.
+"""Sounds of stages 3-4: Anton's and Ildar's voices (from the raw TTS of gen_mission_voice.ps1), the minigun and
+Ildar's pistol.
 
 Usage:  powershell -File tools/audio/gen_mission_voice.ps1
         python tools/audio/gen_mission_audio.py
-Writes game/assets/audio/voice/<id>.wav, game/assets/audio/minigun_*.wav and game/data/mission_lines.json
+        python tools/audio/gen_mission_audio.py sounds pistol_shot   (only the named sounds)
+Writes game/assets/audio/voice/<id>.wav, game/assets/audio/minigun_*.wav, pistol_shot.wav and game/data/mission_lines.json
 ({id: {speaker, text, file, duration}}). Deterministic; numpy + gen_audio.py helpers only.
 """
 import csv
@@ -125,9 +127,25 @@ def minigun_spin_down():
     return norm(fade(y, 0.002, 0.1), -6.0)
 
 
-def sounds():
+def pistol_shot():
+    """Ildar's Makarov: a sharp, light crack, less body than the AK."""
+    r = rngs(831)
+    n = N(0.45)
+    t = T(n)
+    crack = hp(white(n, r), 2500) * np.exp(-t / 0.003) * 1.5
+    mid = bp(white(n, r), 400, 4000) * np.exp(-t / 0.02) * 1.0
+    boom = sine_f(ga.penv(260, 70, 0.02, n)) * np.exp(-t / 0.06) * 1.1
+    tail = lp(white(n, r), 1200) * np.exp(-t / 0.09) * 0.35
+    y = sat(crack + mid + boom + tail, 2.0)
+    y = reverb(y, 0.4, 0.2, 4000, 832)
+    return norm(fade(y, 0.0005, 0.05), -1.5)
+
+
+def sounds(only=()):
     for name, fn in (("minigun_fire_loop", minigun_fire_loop), ("minigun_spin_up", minigun_spin_up),
-                     ("minigun_spin_down", minigun_spin_down)):
+                     ("minigun_spin_down", minigun_spin_down), ("pistol_shot", pistol_shot)):
+        if only and name not in only:
+            continue
         y = fn()
         write_wav(os.path.join(ga.OUT, name + ".wav"), y)
         print(f"sound {name:18s} {len(y) / SR:5.2f}s peak={np.max(np.abs(y)):.2f} seam={abs(y[0] - y[-1]):.3f}")
@@ -138,4 +156,4 @@ if __name__ == "__main__":
     if "voice" in what:
         voices()
     if "sounds" in what:
-        sounds()
+        sounds([w for w in what if w not in ("voice", "sounds")])

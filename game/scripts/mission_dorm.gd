@@ -4,7 +4,9 @@ extends Node3D
 ## wardrobes, tables, stoves, chairs, mattresses, barbed wire) and left; Ildar stayed to cover them and sits
 ## by the door, bleeding. When Anton comes, Ildar tells him what happened, then the raid starts: a big crowd
 ## runs at the entrance from the front and a little from the side (the barricade is on the right), and Anton
-## mows them down with the minigun on its tripod (Minigun). After the raid he says goodbye to Ildar, who dies.
+## mows them down with the minigun on its tripod (Minigun). A legless granny crawling low through the blood and
+## the bodies is hard to see and below the minigun's lowest aim: once she is close, Ildar raises his pistol and
+## finishes her off from where he lies. After the raid Anton says goodbye to Ildar, who dies.
 ## The director hands the route point to this node (route "mission": "dorm") and calls tick() every frame.
 ## The set is built with the map, before the navigation bake: build_set().
 ##
@@ -22,6 +24,14 @@ const SPAWN_ANG := Vector2(-55.0, 20.0)   # degrees from the dormitory's front, 
 const SPAWN_DIST := Vector2(48.0, 75.0)   # from the minigun
 const WIRE_SLOW := 0.45         # grannies wade through the barbed wire this much slower
 const WIRE_HALF := Vector2(1.5, 0.55)     # a coil: half length (along its local X), half width
+# Ildar's pistol: he shoots the crawlers (no legs left) that got this close to the minigun or to him
+const CRAWL_R := 11.0
+const PISTOL_AIM := 0.35        # seconds from raising the arm to the shot
+const PISTOL_CD := Vector2(0.7, 1.1)      # seconds between shots
+const PISTOL_DOWN := 1.4        # with nobody to shoot for this long he lets the arm drop again
+# his left arm in the model: shoulder (the arm's pivot) and the hand lying on the snow
+const ARM_L_SHOULDER := Vector3(-0.205, 0.62, 0.21)
+const ARM_L_HAND := Vector3(-0.37, 0.04, -0.09)
 
 const GUN_AT := Vector2(5.5, 1.0)        # u, v
 const ILDAR_AT := Vector2(0.38, -4.2)
@@ -80,6 +90,18 @@ var _breath := 0.0
 var _torso: Node3D
 var _spawn_from := Vector3.ZERO
 var _front := Vector3.FORWARD
+var _arm: Node3D                # his left arm, with the pistol in the hand
+var _arm_rest: Basis            # its global basis lying on the snow
+var _muzzle: Node3D
+var _flash: MeshInstance3D
+var _flash_light: OmniLight3D
+var _flash_t := 0.0
+var _aim: Granny                # the crawler he is aiming at
+var _aim_t := 0.0
+var _shot_cd := 0.0
+var _idle_t := 0.0
+var _raise := 0.0               # 0 = arm on the snow, 1 = aimed
+var _aim_dir := Vector3.ZERO    # where the arm points when raised
 
 
 static func _at(u: float, v: float, y := 0.0) -> Vector3:
@@ -196,10 +218,53 @@ func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
 	total = int(wp.get("arena_kills", total))
 	_spawn_from = minigun.global_position
 	_front = kit["face"]
+	_arm = Models.find_prefix(ildar, "Arm_L")
+	if _arm:
+		_arm_rest = _arm.global_basis
+		_add_pistol()
 
 
 func _ready() -> void:
 	name = "MissionDorm"
+
+
+## A Makarov in his limp left hand, barrel along the forearm; a muzzle flash and its light at the barrel.
+func _add_pistol() -> void:
+	var down := ARM_L_HAND - ARM_L_SHOULDER   # the arm's own frame: identity at rest, origin at the shoulder
+	var gun := Node3D.new()
+	gun.name = "Pistol"
+	_arm.add_child(gun)
+	gun.transform = Transform3D(Basis.looking_at(down.normalized(), Vector3.RIGHT), down + down.normalized() * 0.02)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.09, 0.09, 0.1)
+	mat.metallic = 0.6
+	mat.roughness = 0.4
+	for b: Array in [[Vector3(0, 0.012, -0.07), Vector3(0.03, 0.035, 0.16)], [Vector3(0, -0.035, -0.015), Vector3(0.028, 0.075, 0.035)]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = b[1]
+		bm.material = mat
+		mi.mesh = bm
+		mi.position = b[0]
+		gun.add_child(mi)
+	_muzzle = Node3D.new()
+	_muzzle.position = Vector3(0, 0.015, -0.16)
+	gun.add_child(_muzzle)
+	_flash = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.3, 0.3)
+	var fm := ShaderMaterial.new()
+	fm.shader = Weapons.FLASH_SHADER
+	qm.material = fm
+	_flash.mesh = qm
+	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flash.visible = false
+	_muzzle.add_child(_flash)
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color(1.0, 0.75, 0.4)
+	_flash_light.omni_range = 6.0
+	_flash_light.light_energy = 0.0
+	_muzzle.add_child(_flash_light)
 
 
 func wants_ambient() -> bool:
@@ -213,6 +278,7 @@ func _dist_ildar() -> float:
 
 func tick(delta: float) -> void:
 	_breathe(delta)
+	_pistol_pose(delta)
 	var d := _dist_ildar()
 	match state:
 		St.APPROACH:
@@ -226,6 +292,7 @@ func tick(delta: float) -> void:
 			else:
 				Game.hud.set_prompt("[E] Встать за миниган" if minigun.can_use(p) else "")
 			_wire_slow()
+			_pistol(delta)
 		St.FAREWELL_WALK:
 			Game.hud.set_objective_sub("%d м" % int(d))
 			if d < FAREWELL_R:
@@ -312,6 +379,8 @@ func in_wire(p: Vector3) -> bool:
 ## The director's arena is over: the raid is dead.
 func arena_cleared() -> void:
 	state = St.FAREWELL_WALK
+	_aim = null
+	_idle_t = PISTOL_DOWN
 	minigun.dismount()
 	for g in director.grannies:
 		if is_instance_valid(g):
@@ -330,6 +399,91 @@ func _farewell() -> void:
 	Game.hud.set_objective_sub("")
 	Audio.stop_music()
 	Dialogue.play(self, ["anton_dorm_2", "ildar_6", "ildar_7"], _ildar_dies)
+
+
+## Ildar picks the nearest crawler close by that he can see, raises the pistol and shoots her in the head.
+func _pistol(delta: float) -> void:
+	if _arm == null:
+		return
+	_shot_cd -= delta
+	if _aim != null and (not is_instance_valid(_aim) or not _aim.is_alive()):
+		_aim = null
+	if _aim == null:
+		_aim = _pick_crawler()
+		_aim_t = 0.0
+	if _aim == null:
+		_idle_t += delta
+		return
+	_idle_t = 0.0
+	_aim_t += delta
+	if _aim_t >= PISTOL_AIM and _shot_cd <= 0.0 and _raise > 0.9:
+		_shoot(_aim)
+
+
+func _pick_crawler() -> Granny:
+	var best: Granny = null
+	var best_d := INF
+	var space := director.map.get_world_3d().direct_space_state
+	var skip: Array[RID] = [minigun._body.get_rid()]
+	for b in ildar.find_children("*", "StaticBody3D", true, false):
+		skip.append((b as StaticBody3D).get_rid())
+	for g in director.grannies:
+		if not is_instance_valid(g) or not g.is_alive() or g.legs_left() > 0:
+			continue
+		var d := minf(_flat(g.global_position, minigun.global_position), _flat(g.global_position, ildar_pos))
+		if d > CRAWL_R or d >= best_d:
+			continue
+		# from his shoulder, not the hand on the snow: the ground would hide everyone
+		var q := PhysicsRayQueryParameters3D.create(_arm.global_position, _aim_point(g), Game.LAYER_WORLD, skip)
+		if not space.intersect_ray(q).is_empty():
+			continue   # behind the barricade
+		best = g
+		best_d = d
+	return best
+
+
+func _flat(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+func _aim_point(g: Granny) -> Vector3:
+	var part: Node3D = g.parts.get("Head", g.parts.get("Torso", null))
+	return part.global_position if part else g.global_position + Vector3.UP * 0.3
+
+
+func _shoot(g: Granny) -> void:
+	_shot_cd = randf_range(PISTOL_CD.x, PISTOL_CD.y)
+	var from := _muzzle.global_position
+	var to := _aim_point(g)
+	var dir := (to - from).normalized()
+	Audio.play_at("pistol_shot", from, 2.0, 0.06)
+	Effects.tracer(from, to)
+	_flash.visible = true
+	_flash.rotation.z = randf() * TAU
+	_flash_light.light_energy = 3.0
+	_flash_t = 0.05
+	g.take_hit("Head" if g.parts.has("Head") else "Torso", 200.0, dir, to)
+
+
+## The arm rises to the target (or to where the last one was) and sinks back to the snow when he is done.
+func _pistol_pose(delta: float) -> void:
+	if _arm == null or state == St.DONE:
+		return
+	if _flash_t > 0.0:
+		_flash_t -= delta
+		if _flash_t <= 0.0:
+			_flash.visible = false
+			_flash_light.light_energy = 0.0
+	var up := _aim != null and is_instance_valid(_aim) or _idle_t < PISTOL_DOWN and _raise > 0.0
+	_raise = move_toward(_raise, 1.0 if up else 0.0, delta * (4.0 if up else 1.2))
+	var rest_dir := _arm_rest * (ARM_L_HAND - ARM_L_SHOULDER).normalized()
+	if _aim != null and is_instance_valid(_aim):
+		var want := (_aim_point(_aim) - _arm.global_position).normalized()
+		_aim_dir = _aim_dir.slerp(want, minf(1.0, delta * 8.0)) if _aim_dir != Vector3.ZERO else want
+	if _aim_dir == Vector3.ZERO:
+		return
+	var dir := rest_dir.slerp(_aim_dir, _raise)
+	_arm.global_basis = Basis(Quaternion(rest_dir, dir)) * _arm_rest
 
 
 ## The last breath: the head drops, the body sags against the wall, the hand slides off the wound.
