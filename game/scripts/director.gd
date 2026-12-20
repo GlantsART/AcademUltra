@@ -270,6 +270,11 @@ func _start_arena(center: Vector3, k: int, front: bool) -> void:
 
 func _advance() -> void:
 	wp_index += 1
+	_show_waypoint()
+
+
+## Shows the current waypoint; past the last one the button phase starts instead.
+func _show_waypoint() -> void:
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true
@@ -277,13 +282,6 @@ func _advance() -> void:
 		Game.hud.set_objective("Нажми красную кнопку в глубине магазина")
 		Game.hud.set_objective_sub("")
 		Audio.play("hint", -2.0, 0.0)
-		return
-	_show_waypoint()
-
-
-func _show_waypoint() -> void:
-	if wp_index >= map.waypoints.size():
-		_advance()
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
 	_marker.visible = true

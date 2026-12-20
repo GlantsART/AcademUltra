@@ -187,51 +187,61 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 		var back := out if front else prev - target
 		back.y = 0.0
 		back = back.normalized() if back.length() > 0.1 else out
+		if not _place(p, target + back * (radius + 6.0), back, door if front else target):
+			return false
 		d.skip_intro(idx)
-		_place(p, target + back * (radius + 6.0), back, door if front else target)
 		return true
-	d.skip_intro(last)
-	d._front_cleared = true   # the square is clear: the next step is the button
-	d._advance()
 	var button := m.red_button.global_position
 	var to_door := door - button
 	to_door.y = 0.0
 	to_door = to_door.normalized()
-	if key == "button":
-		_place(p, door - out * 6.0, -out, button, true)   # inside by the entrance, facing the button
-		return true
-	_place(p, button + to_door * 1.2, to_door, door, true)   # at the button, facing the exit
-	d._press_button()
+	var placed := true
+	match key:
+		"button":   # inside by the entrance, facing the button
+			placed = _place(p, door - out * 6.0, -out, button, true)
+		"escape":   # at the button, facing the exit
+			placed = _place(p, button + to_door * 1.2, to_door, door, true)
+		_:   # drive: next to the car
+			p.global_position = Game.car.global_position + Game.car.global_basis.x * 2.0
+	if not placed:
+		return false
+	d._front_cleared = true   # the square is clear: past the last waypoint the button phase starts
+	d.skip_intro(m.waypoints.size())
+	if key != "button":
+		d._press_button()
 	if key == "drive":
-		var c: GetawayCar = Game.car
-		p.global_position = c.global_position + c.global_basis.x * 2.0
 		d._spawn_escape_crowd()
 		d._enter_car()
 	return true
 
 
-func _place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, inside := false) -> void:
+## Puts the player on a free spot near `pos` and looks at `focus`. False (and a warning) if there is none.
+func _place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, inside := false) -> bool:
 	var spot := _free_spot(p, pos, along, inside)
+	if spot == Vector3.INF:
+		push_warning("--mission: no free spot near %s, normal start" % pos)
+		return false
 	p.global_position = spot
 	p.velocity = Vector3.ZERO
 	var to := focus - spot
 	p.set_look(atan2(-to.x, -to.z), -0.05)
+	return true
 
 
-## The wanted point or the nearest free one (further along `along`, then aside). The player's capsule is
-## tested 0.2 m above the ground; overlapping anything counts as busy.
+## The wanted point or the nearest free one (further along `along`, then aside); Vector3.INF if none. The
+## player's capsule is tested 0.2 m above the ground, then 1.2 m as a fallback; any overlap counts as busy.
 func _free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
 	var m: MapBuilder = Game.map
 	var side := along.cross(Vector3.UP)
-	for push in [0.0, 3.0, 6.0]:
-		for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
-			var c: Vector3 = pos + along * push + side * shift
-			c.y = 0.2
-			if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside \
-					and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
-				return c
-	push_warning("--mission: no free spot near %s, using it as is" % pos)
-	return Vector3(pos.x, 0.2, pos.z)
+	for y in [0.2, 1.2]:
+		for push in [0.0, 3.0, 6.0]:
+			for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
+				var c: Vector3 = pos + along * push + side * shift
+				c.y = y
+				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside \
+						and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
+					return c
+	return Vector3.INF
 
 
 func _nearest(d: Director, p: Player) -> float:
