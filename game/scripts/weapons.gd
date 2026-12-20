@@ -318,7 +318,7 @@ func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
 
 ## Shotgun blast impulse in world space (m/s) for a shot along `aim`: piecewise-linear in degrees below the horizon
 ## between the BLAST_DEG anchors (constant below the first). The horizontal part points opposite to the shot (none when
-## straight down); Player.blast_jump may redirect it along the current movement.
+## straight down); Player.blast_jump adds the vector as is.
 static func blast_impulse(aim: Vector3) -> Vector3:
 	var deg := clampf(rad_to_deg(asin(clampf(-aim.y, 0.0, 1.0))), BLAST_DEG[0], BLAST_DEG[-1])
 	var uh: Vector2 = BLAST_UH[-1]  # Vector2(up, horizontal)

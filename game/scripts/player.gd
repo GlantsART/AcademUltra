@@ -661,16 +661,11 @@ func add_trauma(amount: float) -> void:
 
 ## Shotgun blast at your own feet. impulse: world velocity to add, m/s (y up, xz away from the shot).
 ## A running dash is not interrupted: the impulse is added once on top of the real velocity.
-## An angled blast pushes along the real horizontal motion (never against it) and is carried to landing.
+## An angled blast (horizontal part, away from the shot) is carried to landing.
 func blast_jump(impulse: Vector3) -> void:
 	if is_dead:
 		return
-	var push := Vector2(impulse.x, impulse.z)
-	var moving := Vector2(velocity.x, velocity.z)
-	if push.length() > 0.001:
-		_blast_carry = true
-		if moving.length() > 0.1:
-			push = moving.normalized() * push.length()  # from a standstill the shot's own direction stays
+	_blast_carry = Vector2(impulse.x, impulse.z).length() > 0.001
 	if _dash_t > 0.0:
 		_dash_blast = true
 	else:
@@ -680,7 +675,7 @@ func blast_jump(impulse: Vector3) -> void:
 		_air_carry = false
 		_post_dash = false
 		velocity.y = maxf(velocity.y, 0.0) * 0.5
-	velocity += Vector3(push.x, impulse.y, push.y)
+	velocity += impulse
 	_land_dip = -0.08
 	add_trauma(0.25)
 	Audio.play("jump", -4.0)
