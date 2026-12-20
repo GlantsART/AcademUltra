@@ -1203,8 +1203,60 @@ def music_death():
     buf[:, 1] = reverb(sat(R_, 1.4), 2.2, 0.35, 2500, 58)
     return buf * np.clip((3.4 - t) / 0.7, 0, 1)[:, None]
 
+# ----------------------------------------------------------- judgment (drone / hero)
+def drone_buzz_loop():
+    """Angry FPV-drone whine: 4 detuned motors (saw-like partials, RPM wobble), noise, ESC tone.
+    Seamless: every frequency is a multiple of 0.5 Hz and all wobble LFOs have integer cycles in 2 s."""
+    r = rngs(360); L = N(2.0); t = T(L); D = 2.0
+    y = np.zeros(L)
+    motors = ((212.0, 3, 6.0, 0.0), (219.5, 5, 5.0, 1.3), (226.5, 4, 7.0, 2.1), (234.0, 7, 4.0, 4.0))
+    for f0, k, dev, ph0 in motors:
+        w = 2 * np.pi * k / D
+        # analytic phase of f(t) = f0 + dev*sin(w t + ph0) -> integer cycles over the loop
+        phase = f0 * t - dev / w * (np.cos(w * t + ph0) - np.cos(ph0))
+        m = np.zeros(L)
+        for h in range(1, 22):
+            m += np.sin(2 * np.pi * h * phase + 0.7 * h) / h ** 0.85
+        y += m
+    # 2nd-order blade-pass flutter (amplitude modulation, integer cycles)
+    y *= 1 + 0.16 * np.sin(2 * np.pi * 52 * t / D * 2) + 0.08 * np.sin(2 * np.pi * 9 * t / D)
+    # airy rasp and ESC whine
+    rasp = bp(pnoise(L, r), 1800, 7500, 2, True) * 0.55
+    esc = np.sin(2 * np.pi * 2610 * t) * 0.07 + np.sin(2 * np.pi * 3480 * t) * 0.035 * (1 + 0.5 * np.sin(2 * np.pi * 3 * t / D))
+    y = y / 8.0 + rasp * 0.5 + esc
+    y = sat(y, 2.4)
+    y = hp(y, 90, 2, True)
+    y = lp(y, 9000, 2, True)
+    return y
+
+
+def _chime(f, d, g=1.0):
+    n = N(d); t = T(n)
+    y = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 2 * t) * np.exp(-t / 0.25)
+         + 0.35 * np.sin(2 * np.pi * f * 3.01 * t) * np.exp(-t / 0.12) + 0.2 * square(f, n, 0.3) * np.exp(-t / 0.15))
+    return y * np.minimum(1, t / 0.004) * np.exp(-t / (d * 0.45)) * g
+
+
+def hero_whoosh():
+    """Air whoosh (rising/falling filtered noise) + short bright fanfare, ~1.3 s."""
+    r = rngs(361); n = N(1.3); t = T(n); buf = np.zeros(n)
+    nz = sweep(white(n, r), "bp", 250, 3200, 14, 1.4, curve=lambda u: np.sin(u * np.pi * 0.5) ** 1.3)
+    env = np.sin(np.clip(t / 0.75, 0, 1) * np.pi) ** 2 * np.clip((1.3 - t) / 0.4, 0, 1)
+    wh = nz * env * 2.2
+    # airy whistle riding on the sweep
+    fw = 500 + 1500 * np.clip(t / 0.7, 0, 1) ** 1.5
+    wh += np.sin(2 * np.pi * np.cumsum(fw) / SR) * env * 0.12
+    wh += lp(white(n, r), 160) * env * 1.2
+    add(buf, wh, 0.0, 0.8)
+    # cheerful fanfare: G5 C6 E6, then high G6 sparkle
+    for f, t0, d, g in ((784.0, 0.62, 0.3, 0.45), (1046.5, 0.70, 0.3, 0.45), (1318.5, 0.78, 0.32, 0.5), (1568.0, 0.88, 0.42, 0.7)):
+        add(buf, _chime(f, d, g), t0)
+    add(buf, _chime(3136.0, 0.3, 0.2), 0.9)
+    return reverb(buf, 0.6, 0.12, 6000, 62)
+
+
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop", "drone_buzz_loop"}
 
 def registry():
     reg = {
@@ -1221,6 +1273,7 @@ def registry():
         "wind_loop": wind_loop, "crow_1": crow_1, "explosion_big": explosion_big, "explosion_far": explosion_far,
         "music_combat_loop": music_combat_loop, "music_drive_loop": music_drive_loop,
         "music_victory": music_victory, "music_death": music_death,
+        "drone_buzz_loop": drone_buzz_loop, "hero_whoosh": hero_whoosh,
     }
     for i in (1, 2, 3):
         reg[f"hit_flesh_{i}"] = (lambda i=i: hit_flesh(i))

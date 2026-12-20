@@ -1,0 +1,280 @@
+class_name JudgmentModels
+extends RefCounted
+## Procedural low-poly models for the "judgment" events: the kamikaze FPV drone and the
+## boy superhero «Аркадий Паровозов». Built from primitive meshes, no collisions, no assets.
+
+static var _mats := {}
+
+
+# ---------------------------------------------------------------- helpers
+
+## Cached StandardMaterial3D. alpha < 1 makes it translucent, glow > 0 adds emission.
+static func _m(color: Color, rough := 0.7, glow := 0.0, alpha := 1.0, unshaded := false, additive := false) -> StandardMaterial3D:
+	var key := "%s_%s_%s_%s_%s_%s" % [color.to_html(true), rough, glow, alpha, unshaded, additive]
+	if _mats.has(key):
+		return _mats[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(color.r, color.g, color.b, alpha)
+	m.roughness = rough
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = glow
+	if alpha < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	if unshaded:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mats[key] = m
+	return m
+
+
+static func _mesh(parent: Node3D, part_name: String, mesh: Mesh, mat: Material, pos := Vector3.ZERO, rot_deg := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = part_name
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+
+static func _box(parent: Node3D, part_name: String, size: Vector3, pos: Vector3, mat: Material, rot_deg := Vector3.ZERO) -> MeshInstance3D:
+	var bm := BoxMesh.new()
+	bm.size = size
+	return _mesh(parent, part_name, bm, mat, pos, rot_deg)
+
+
+static func _cyl(parent: Node3D, part_name: String, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, seg := 8, rot_deg := Vector3.ZERO) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = seg
+	cm.rings = 1
+	return _mesh(parent, part_name, cm, mat, pos, rot_deg)
+
+
+static func _sphere(parent: Node3D, part_name: String, r: float, pos: Vector3, mat: Material, seg := 10, rings := 5, squash := 1.0, hemi := false) -> MeshInstance3D:
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0 * squash if not hemi else r * squash
+	sm.radial_segments = seg
+	sm.rings = rings
+	sm.is_hemisphere = hemi
+	return _mesh(parent, part_name, sm, mat, pos)
+
+
+static func _node(parent: Node3D, node_name: String, pos := Vector3.ZERO) -> Node3D:
+	var n := Node3D.new()
+	n.name = node_name
+	n.position = pos
+	parent.add_child(n)
+	return n
+
+
+# ---------------------------------------------------------------- FPV drone
+
+## Kamikaze FPV quadcopter, nose to -Z, ~0.5 m across with propellers.
+## Nodes: Body, Camera, Antenna, Payload, Arm_0..3, Motor_0..3, Prop_0..3 (spin around local Y),
+## Led (red emissive node, toggle `visible` to blink). Prop order: 0 front-left, 1 front-right,
+## 2 rear-left, 3 rear-right.
+static func drone() -> Node3D:
+	var root := Node3D.new()
+	root.name = "FpvDrone"
+	var carbon := _m(Color(0.06, 0.06, 0.07), 0.45)
+	var carbon_hi := _m(Color(0.17, 0.17, 0.19), 0.4)
+	var orange := _m(Color(1.0, 0.42, 0.05), 0.5, 1.2)
+	var olive := _m(Color(0.27, 0.32, 0.14), 0.8)
+	var strap := _m(Color(0.62, 0.55, 0.36), 0.9)
+	var lens := _m(Color(0.25, 0.55, 1.0), 0.2, 1.5)
+	var blade := _m(Color(0.1, 0.1, 0.11), 0.5)
+	var blur := _m(Color(0.75, 0.8, 0.85), 0.5, 0.0, 0.16)
+	# central stack
+	_box(root, "Body", Vector3(0.11, 0.028, 0.2), Vector3.ZERO, carbon)
+	_box(root, "TopPlate", Vector3(0.09, 0.008, 0.16), Vector3(0, 0.02, 0.0), carbon_hi)
+	_box(root, "Battery", Vector3(0.055, 0.035, 0.12), Vector3(0, 0.045, 0.025), _m(Color(0.1, 0.1, 0.13), 0.6))
+	_box(root, "BatteryStrap_0", Vector3(0.06, 0.038, 0.012), Vector3(0, 0.045, -0.015), orange)
+	_box(root, "BatteryStrap_1", Vector3(0.06, 0.038, 0.012), Vector3(0, 0.045, 0.065), orange)
+	# nose camera
+	var cam := _node(root, "Camera", Vector3(0, 0.022, -0.115))
+	cam.rotation_degrees.x = 22.0
+	_box(cam, "CamBody", Vector3(0.052, 0.046, 0.04), Vector3.ZERO, carbon_hi)
+	_cyl(cam, "Lens", 0.016, 0.016, 0.02, Vector3(0, 0, -0.027), lens, 8, Vector3(90, 0, 0))
+	_box(cam, "CamCheekL", Vector3(0.008, 0.05, 0.03), Vector3(-0.03, 0, 0.0), orange)
+	_box(cam, "CamCheekR", Vector3(0.008, 0.05, 0.03), Vector3(0.03, 0, 0.0), orange)
+	# antenna
+	var ant := _node(root, "Antenna", Vector3(0.025, 0.06, 0.095))
+	ant.rotation_degrees = Vector3(14, 0, -10)
+	_cyl(ant, "Mast", 0.004, 0.004, 0.13, Vector3(0, 0.065, 0), carbon, 5)
+	_box(ant, "Tip", Vector3(0.012, 0.012, 0.012), Vector3(0, 0.133, 0), orange)
+	# strapped warhead
+	var pay := _node(root, "Payload", Vector3(0, -0.058, -0.01))
+	_cyl(pay, "Charge", 0.04, 0.04, 0.2, Vector3.ZERO, olive, 8, Vector3(90, 0, 0))
+	_cyl(pay, "Cone", 0.0, 0.04, 0.06, Vector3(0, 0, -0.13), olive, 8, Vector3(90, 0, 0))
+	_cyl(pay, "Tail", 0.03, 0.04, 0.03, Vector3(0, 0, 0.115), carbon_hi, 8, Vector3(90, 0, 0))
+	for z in [-0.05, 0.05]:
+		_box(pay, "Strap", Vector3(0.088, 0.088, 0.014), Vector3(0, 0, z), strap)
+	_box(pay, "Mount", Vector3(0.03, 0.04, 0.1), Vector3(0, 0.045, 0.0), carbon)
+	# arms, motors, propellers
+	var reach := 0.16
+	var names_xz := [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
+	for i in 4:
+		var sx: float = names_xz[i].x
+		var sz: float = names_xz[i].y
+		var mp := Vector3(sx * reach, 0.0, sz * reach)
+		var arm_len := Vector2(mp.x, mp.z).length()
+		_box(root, "Arm_%d" % i, Vector3(0.03, 0.013, arm_len), Vector3(mp.x * 0.5, 0.0, mp.z * 0.5), carbon_hi, Vector3(0, rad_to_deg(atan2(mp.x, mp.z)), 0))
+		_cyl(root, "Motor_%d" % i, 0.027, 0.027, 0.04, mp + Vector3(0, 0.022, 0), carbon, 8)
+		_cyl(root, "MotorCap_%d" % i, 0.02, 0.02, 0.008, mp + Vector3(0, 0.046, 0), orange, 8)
+		var prop := _node(root, "Prop_%d" % i, mp + Vector3(0, 0.056, 0))
+		var tip := _m(Color(1.0, 0.42, 0.05), 0.5, 1.5) if sz < 0.0 else _m(Color(0.95, 0.95, 0.95), 0.5, 0.6)
+		_box(prop, "BladeA", Vector3(0.19, 0.004, 0.02), Vector3.ZERO, blade, Vector3(0, 0, 5))
+		_box(prop, "BladeB", Vector3(0.19, 0.004, 0.02), Vector3.ZERO, blade, Vector3(0, 90, 5))
+		_box(prop, "TipA", Vector3(0.018, 0.005, 0.022), Vector3(0.088, 0, 0), tip)
+		_box(prop, "TipB", Vector3(0.018, 0.005, 0.022), Vector3(-0.088, 0, 0), tip)
+		var disc := _cyl(prop, "Blur", 0.095, 0.095, 0.002, Vector3(0, 0.003, 0), blur, 12)
+		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# blinking LED with a soft glow so it reads at distance
+	var led := _sphere(root, "Led", 0.014, Vector3(0, 0.07, 0.1), _m(Color(1.0, 0.05, 0.05), 0.3, 8.0, 1.0, true), 8, 4)
+	led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glow := _sphere(led, "Glow", 0.05, Vector3.ZERO, _m(Color(1.0, 0.1, 0.05), 0.5, 0.0, 0.35, true, true), 8, 4)
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return root
+
+
+# ---------------------------------------------------------------- hero
+
+## «Аркадий Паровозов»: a ~1.35 m tall boy superhero (origin at feet, faces -Z).
+## Nodes: Body (torso mesh), Head (pivot at the neck), Arm_L/Arm_R (pivots at shoulders, mesh hangs
+## along -Y), Leg_L/Leg_R (pivots at hips), Cape (pivot at the upper back, mesh hangs along -Y on the
+## +Z side) with child pivot Cape/CapeTail for a flutter.
+static func hero() -> Node3D:
+	var root := Node3D.new()
+	root.name = "Hero"
+	var skin := _m(Color(0.96, 0.78, 0.64), 0.85)
+	var sweater := _m(Color(0.1, 0.58, 0.55), 0.95)
+	var stripe := _m(Color(1.0, 0.6, 0.12), 0.9)
+	var trousers := _m(Color(0.22, 0.2, 0.34), 0.9)
+	var boots := _m(Color(0.75, 0.3, 0.1), 0.6)
+	var red := _m(Color(0.85, 0.1, 0.16), 0.8)
+	var red_dark := _m(Color(0.6, 0.06, 0.12), 0.8)
+	var helmet := _m(Color(0.98, 0.72, 0.1), 0.45)
+	var gold := _m(Color(1.0, 0.82, 0.2), 0.4, 0.5)
+	var strap := _m(Color(0.12, 0.12, 0.15), 0.6)
+	var glass := _m(Color(0.35, 0.9, 1.0), 0.15, 1.6)
+	var dark := _m(Color(0.25, 0.05, 0.08), 0.8)
+
+	# legs: pivot at hip, trousers + boots hang down (total 0.62 m)
+	for side in [-1, 1]:
+		var leg := _node(root, "Leg_L" if side < 0 else "Leg_R", Vector3(0.08 * side, 0.62, 0))
+		_box(leg, "Trouser", Vector3(0.135, 0.5, 0.15), Vector3(0, -0.25, 0), trousers)
+		_box(leg, "Boot", Vector3(0.15, 0.13, 0.23), Vector3(0, -0.555, -0.03), boots)
+		_box(leg, "BootCuff", Vector3(0.155, 0.04, 0.16), Vector3(0, -0.47, 0), red_dark)
+
+	# torso
+	var body := _box(root, "Body", Vector3(0.3, 0.4, 0.18), Vector3(0, 0.82, 0), sweater)
+	_box(body, "Stripe", Vector3(0.305, 0.05, 0.185), Vector3(0, -0.02, 0), stripe)
+	_box(body, "Belt", Vector3(0.31, 0.04, 0.19), Vector3(0, -0.17, 0), red_dark)
+	_box(body, "Buckle", Vector3(0.05, 0.045, 0.02), Vector3(0, -0.17, -0.1), gold)
+	_cyl(body, "Emblem", 0.055, 0.055, 0.012, Vector3(0, 0.1, -0.094), gold, 10, Vector3(90, 0, 0))
+	_box(body, "EmblemMark", Vector3(0.05, 0.05, 0.012), Vector3(0, 0.1, -0.102), red, Vector3(0, 0, 45))
+	_box(body, "Collar", Vector3(0.2, 0.04, 0.14), Vector3(0, 0.215, 0), red)
+
+	# head (pivot at the neck)
+	var head := _node(root, "Head", Vector3(0, 1.03, 0))
+	_sphere(head, "Skull", 0.12, Vector3(0, 0.13, 0), skin, 10, 6)
+	_box(head, "Nose", Vector3(0.025, 0.03, 0.025), Vector3(0, 0.1, -0.118), skin)
+	_box(head, "Mouth", Vector3(0.055, 0.012, 0.012), Vector3(0, 0.05, -0.092), dark)
+	_box(head, "EarL", Vector3(0.02, 0.045, 0.035), Vector3(-0.12, 0.12, 0), skin)
+	_box(head, "EarR", Vector3(0.02, 0.045, 0.035), Vector3(0.12, 0.12, 0), skin)
+	# helmet-cap: dome, brim-less rim, crest and small side wings
+	_sphere(head, "Helmet", 0.14, Vector3(0, 0.165, 0), helmet, 10, 5, 1.0, true)
+	_cyl(head, "HelmetRim", 0.14, 0.14, 0.03, Vector3(0, 0.168, 0), red, 10)
+	_box(head, "Crest", Vector3(0.03, 0.05, 0.22), Vector3(0, 0.3, 0), red)
+	_box(head, "WingL", Vector3(0.03, 0.08, 0.1), Vector3(-0.14, 0.2, 0.0), gold, Vector3(0, 0, 20))
+	_box(head, "WingR", Vector3(0.03, 0.08, 0.1), Vector3(0.14, 0.2, 0.0), gold, Vector3(0, 0, -20))
+	# goggles
+	_cyl(head, "GoggleBand", 0.127, 0.127, 0.032, Vector3(0, 0.13, 0), strap, 10)
+	for side in [-1, 1]:
+		var gx: float = 0.05 * side
+		_cyl(head, "GoggleFrame", 0.044, 0.044, 0.03, Vector3(gx, 0.13, -0.115), strap, 8, Vector3(90, 0, 0))
+		_cyl(head, "GoggleLens", 0.034, 0.034, 0.032, Vector3(gx, 0.13, -0.119), glass, 8, Vector3(90, 0, 0))
+
+	# arms: pivot at the shoulder, hang along -Y
+	for side in [-1, 1]:
+		var arm := _node(root, "Arm_L" if side < 0 else "Arm_R", Vector3(0.19 * side, 0.99, 0))
+		_box(arm, "Sleeve", Vector3(0.09, 0.22, 0.095), Vector3(0, -0.11, 0), sweater)
+		_box(arm, "SleeveCuff", Vector3(0.095, 0.035, 0.1), Vector3(0, -0.215, 0), stripe)
+		_box(arm, "Glove", Vector3(0.085, 0.08, 0.09), Vector3(0, -0.27, 0), red)
+
+	# cape: pivot behind the neck, hangs along -Y on the +Z side, with a wavy tail
+	var cape := _node(root, "Cape", Vector3(0, 1.01, 0.1))
+	_box(cape, "CapeUpper", Vector3(0.3, 0.3, 0.02), Vector3(0, -0.15, 0.012), red)
+	_box(cape, "CapeCollar", Vector3(0.22, 0.05, 0.03), Vector3(0, 0.0, -0.01), red_dark)
+	_box(cape, "CapeMark", Vector3(0.09, 0.09, 0.01), Vector3(0, -0.2, 0.026), gold, Vector3(0, 0, 45))
+	var tail := _node(cape, "CapeTail", Vector3(0, -0.3, 0.012))
+	_box(tail, "CapeLower", Vector3(0.4, 0.36, 0.02), Vector3(0, -0.18, 0), red)
+	_box(tail, "CapeHem", Vector3(0.4, 0.03, 0.024), Vector3(0, -0.35, 0), red_dark)
+	return root
+
+
+## Superman flying pose. Leans the whole hero forward by setting `hero.rotation.x` (pivot is the
+## feet, so the caller positions/yaws the root only), arms stretched forward, legs trailing back,
+## head looking ahead, cape streaming behind and fluttering with time `t` (seconds).
+static func hero_pose_fly(hero: Node3D, t: float) -> void:
+	var lean := -1.3
+	hero.rotation.x = lean + 0.04 * sin(t * 2.3)
+	var arm_l := hero.get_node_or_null("Arm_L") as Node3D
+	var arm_r := hero.get_node_or_null("Arm_R") as Node3D
+	var leg_l := hero.get_node_or_null("Leg_L") as Node3D
+	var leg_r := hero.get_node_or_null("Leg_R") as Node3D
+	var head := hero.get_node_or_null("Head") as Node3D
+	var cape := hero.get_node_or_null("Cape") as Node3D
+	# arm local angle + lean = PI/2 -> arms point straight ahead in the world
+	if arm_l:
+		arm_l.rotation = Vector3(PI / 2.0 - lean + 0.05 * sin(t * 3.1), 0, 0.1)
+	if arm_r:
+		arm_r.rotation = Vector3(PI / 2.0 - lean + 0.05 * sin(t * 3.1 + 1.0), 0, -0.1)
+	if leg_l:
+		leg_l.rotation = Vector3(0.06 * sin(t * 4.0), 0, 0.03)
+	if leg_r:
+		leg_r.rotation = Vector3(0.06 * sin(t * 4.0 + 1.5), 0, -0.03)
+	if head:
+		head.rotation = Vector3(-lean * 0.85, 0, 0)
+	_flutter_cape(cape, t, 1.0)
+
+
+## Carrying pose: leaned less, arms reaching forward to hold someone, legs trailing,
+## cape fluttering (same lean convention as hero_pose_fly: rotates `hero.rotation.x`).
+static func hero_pose_carry(hero: Node3D, t: float) -> void:
+	var lean := -0.75
+	hero.rotation.x = lean + 0.03 * sin(t * 2.0)
+	var arm_l := hero.get_node_or_null("Arm_L") as Node3D
+	var arm_r := hero.get_node_or_null("Arm_R") as Node3D
+	var leg_l := hero.get_node_or_null("Leg_L") as Node3D
+	var leg_r := hero.get_node_or_null("Leg_R") as Node3D
+	var head := hero.get_node_or_null("Head") as Node3D
+	var cape := hero.get_node_or_null("Cape") as Node3D
+	if arm_l:
+		arm_l.rotation = Vector3(PI / 2.0 - lean + 0.35, 0, 0.18)
+	if arm_r:
+		arm_r.rotation = Vector3(PI / 2.0 - lean + 0.35, 0, -0.18)
+	if leg_l:
+		leg_l.rotation = Vector3(0.3 + 0.08 * sin(t * 5.0), 0, 0.03)
+	if leg_r:
+		leg_r.rotation = Vector3(0.1 + 0.08 * sin(t * 5.0 + 2.0), 0, -0.03)
+	if head:
+		head.rotation = Vector3(-lean * 0.8, 0, 0)
+	_flutter_cape(cape, t, 0.8)
+
+
+static func _flutter_cape(cape: Node3D, t: float, strength: float) -> void:
+	if cape == null:
+		return
+	cape.rotation = Vector3(-0.15 + strength * 0.12 * sin(t * 9.0), 0.05 * sin(t * 5.0), 0.06 * sin(t * 7.0 + 0.5))
+	var tail := cape.get_node_or_null("CapeTail") as Node3D
+	if tail:
+		tail.rotation = Vector3(strength * (0.22 * sin(t * 12.0 + 1.0) - 0.1), 0.08 * sin(t * 8.0), 0.1 * sin(t * 10.0))

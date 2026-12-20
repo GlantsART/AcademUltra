@@ -6,6 +6,7 @@ enum State { INTRO, PLAY, DRIVE, ENDING, DEAD, WON }
 const TEXT_DEATH := "Дни Академа сочтены"
 const TEXT_FOREST := "Ваш страх обрёк Академ на гибель"
 const TEXT_TIMEOUT := "Не успел. Умер героем..."
+const TEXT_DRONE := "Не смотри на других свысока, иначе жизнь посмотрит на тебя сверху вниз."
 const TEXT_WIN := "Родной Академ спасён"
 
 const LAYER_WORLD := 1
@@ -26,6 +27,8 @@ var kills := 0
 var play_time := 0.0
 var mouse_sensitivity := 0.0022
 var skip_intro_next := false  # after a restart the phone call is shorter to skip
+## "" | "drone" | "rescue": a scripted intervention is under way (FPV drone punishment / Arkady's rescue); only one at a time
+var intervention := ""
 
 # Scene references, filled by main.gd
 var main: Node3D
@@ -64,6 +67,7 @@ func is_playing() -> bool:
 func restart() -> void:
 	Engine.time_scale = 1.0
 	kills = 0
+	intervention = ""
 	play_time = 0.0
 	skip_intro_next = true
 	state = State.INTRO
