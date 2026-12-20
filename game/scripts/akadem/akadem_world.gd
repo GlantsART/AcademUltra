@@ -59,6 +59,7 @@ var _body: StaticBody3D
 var _col_faces := PackedVector3Array()  # props, rinks: committed as one trimesh
 var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of the navigation mesh
 var _store := {}                        # game mode: door, out, half width, depth of the store model
+var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
 
 
 func build() -> void:
@@ -161,6 +162,30 @@ func _blocks_store(b: Dictionary) -> bool:
 	var front := d.dot(o)
 	var along := absf(d.dot(Vector2(-o.y, o.x)))
 	return front > 0.0 and front < 9.0 and along < 9.0 and float(b.get("top", 0.0)) < 6.0
+
+
+## Game mode: is a spawn point at p inside a closed house or within `radius` of its wall? Only the street level
+## counts: raised parts and canopies above head height (base) and roofs below p.y are ignored; the store model
+## is not among the footprints. Courtyards (inner rings) are outside, but their walls still keep the radius.
+func in_building(p: Vector3, radius: float) -> bool:
+	var q := Vector2(p.x, p.z)
+	for kx in range(floori((q.x - radius) / CHUNK), floori((q.x + radius) / CHUNK) + 1):
+		for kz in range(floori((q.y - radius) / CHUNK), floori((q.y + radius) / CHUNK) + 1):
+			for fp: Dictionary in _foot.get(Vector2i(kx, kz), []):
+				if float(fp["base"]) > p.y + 1.5 or float(fp["top"]) < p.y:
+					continue
+				if not (fp["rect"] as Rect2).grow(radius).has_point(q):
+					continue
+				var inside := false
+				for ring: PackedVector2Array in fp["rings"]:
+					if Geometry2D.is_point_in_polygon(q, ring):
+						inside = not inside   # even-odd: a courtyard ring cancels the outer one
+					for i in ring.size():
+						if Geometry2D.get_closest_point_to_segment(q, ring[i], ring[(i + 1) % ring.size()]).distance_to(q) < radius:
+							return true
+				if inside:
+					return true
+	return false
 
 
 ## Everything the final blast takes down: building chunks and domes (with flying debris), then the street
@@ -312,6 +337,22 @@ func _box_faces(xf: Transform3D, box: AABB) -> void:
 		var cc: Vector3 = xf * (c[f[2]] as Vector3)
 		var d: Vector3 = xf * (c[f[3]] as Vector3)
 		_col_faces.append_array([a, b, cc, a, cc, d])
+
+
+## A static body with a two-sided trimesh made of `faces` (in the parent's local space).
+func _add_collider(parent: Node3D, faces: PackedVector3Array, layers: int, node_name: String) -> void:
+	if faces.is_empty():
+		return
+	var body := StaticBody3D.new()
+	body.name = node_name
+	body.collision_layer = layers
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	parent.add_child(body)
 
 
 ## Instances of one mesh, split into square chunks so frustum culling and draw distances work.
@@ -493,7 +534,8 @@ func _new_facade_tool() -> SurfaceTool:
 
 
 ## Buildings go into 120 m chunks by their centre: one mesh per chunk (walls near the play area, distant
-## walls, roofs, undersides as surfaces) and one collider for the walls the player can reach.
+## walls, roofs, undersides as surfaces) and two colliders for the near buildings: walls (also the navigation
+## source) and roofs with the undersides of raised parts.
 func _build_buildings() -> void:
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
@@ -503,11 +545,11 @@ func _build_buildings() -> void:
 	for b in data.get("buildings", []):
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
 			continue   # the store model stands here instead
-		var v: Array = b.get("v", [])
+		var pts := _pts(b.get("v", []))
 		var c := Vector2.ZERO
-		for p in v:
-			c += Vector2(float(p[0]), float(p[1]))
-		c /= maxf(v.size(), 1)
+		for p in pts:
+			c += p
+		c /= maxf(pts.size(), 1)
 		var k := Vector2i(floori(c.x / CHUNK), floori(c.y / CHUNK))
 		if not groups.has(k):
 			var under := SurfaceTool.new()
@@ -515,13 +557,24 @@ func _build_buildings() -> void:
 			var roofs := SurfaceTool.new()
 			roofs.begin(Mesh.PRIMITIVE_TRIANGLES)
 			groups[k] = {"play": _new_facade_tool(), "far": _new_facade_tool(), "roof": roofs, "under": under,
-				"n_play": 0, "n_far": 0, "n_under": 0, "top": 0.0}
+				"n_play": 0, "n_far": 0, "n_under": 0, "top": 0.0, "col": PackedVector3Array()}
 		var g: Dictionary = groups[k]
 		var o := Vector3((k.x + 0.5) * CHUNK, 0, (k.y + 0.5) * CHUNK)
 		var near := bool(b.get("play", false)) or String(b.get("key", "")) != ""
-		_facade(g["play"] if near else g["far"], b, o)
+		if not near and boundary.size() > 2:
+			# "play" is decided by the centre alone: a border house sharing any area with the play zone is near too
+			var outer := pts   # one ring: all vertices; with courtyards the outer ring comes first
+			var rings: Array = b.get("rings", [])
+			if rings.size() > 1:
+				outer = PackedVector2Array()
+				for i in rings[0]:
+					outer.append(pts[int(i)])
+			near = not Geometry2D.intersect_polygons(outer, boundary).is_empty()
+		_facade(g["play"] if near else g["far"], b, pts, o)
 		g["n_play" if near else "n_far"] += 1
-		if _roof(g["roof"], g["under"], b, o):
+		if near and game_mode:
+			_add_footprint(b, pts)
+		if _roof(g["roof"], g["under"], b, o, g["col"], near):
 			g["n_under"] += 1
 		g["top"] = maxf(float(g["top"]), float(b.get("top", 6.0)))
 	for k: Vector2i in groups:
@@ -537,12 +590,9 @@ func _build_buildings() -> void:
 		if int(g["n_play"]) > 0:
 			(g["play"] as SurfaceTool).commit(mesh)
 			mats.append(fmat)
-			var body := StaticBody3D.new()
-			body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
-			var cs := CollisionShape3D.new()
-			cs.shape = mesh.create_trimesh_shape()
-			body.add_child(cs)
-			root.add_child(body)
+			# the walls are also what the navigation mesh is baked from; the roofs below are not
+			_add_collider(root, mesh.get_faces(), Game.LAYER_WORLD | Game.LAYER_NAV, "WallCollision")
+		_add_collider(root, g["col"], Game.LAYER_WORLD, "RoofCollision")
 		if int(g["n_far"]) > 0:
 			(g["far"] as SurfaceTool).commit(mesh)
 			mats.append(fmat)
@@ -561,8 +611,7 @@ func _build_buildings() -> void:
 		chunks.append(root)
 
 
-func _facade(st: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> void:
-	var v: Array = b.get("v", [])
+func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3) -> void:
 	var base := float(b.get("base", 0.0))
 	var top := float(b.get("top", 6.0))
 	var f: Array = b.get("f", [3.0, 3.2, 1.4, 1.5, 0.8])
@@ -576,9 +625,6 @@ func _facade(st: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> void:
 	var c0 := Color(float(f[0]), float(f[1]), float(f[2]), float(f[3]))
 	var c2 := Color(acc.r, acc.g, acc.b, pitched)
 	var c3 := Color(plc.r, plc.g, plc.b, bands)
-	var pts := PackedVector2Array()
-	for p in v:
-		pts.append(Vector2(float(p[0]), float(p[1])))
 	var rings: Array = b.get("rings", [])
 	for ri in rings.size():
 		var ring: Array = rings[ri]
@@ -615,7 +661,9 @@ func _facade(st: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> void:
 
 
 ## Roof (flat or hipped) and, for raised pieces and eaves, the underside. Returns true if it drew an underside.
-func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o := Vector3.ZERO) -> bool:
+## collide: also appends the collision triangles to `faces` (chunk-local): the visible roof and the underside
+## of a raised part (base > 0.4), but not the decorative eave undersides.
+func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o: Vector3, faces: PackedVector3Array, collide: bool) -> bool:
 	var v: Array = b.get("v", [])
 	var base := float(b.get("base", 0.0))
 	var top := float(b.get("top", 6.0))
@@ -633,6 +681,8 @@ func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o := Vector3.ZERO
 			for p in [p0, p1, p2]:
 				st.set_normal(n)
 				st.add_vertex(p)
+				if collide:
+					faces.append(p)
 			# eave underside, so the overhang is not see-through
 			for p in [p2, p1, p0]:
 				under.set_normal(Vector3.DOWN)
@@ -643,17 +693,47 @@ func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o := Vector3.ZERO
 		for i in range(0, tris.size() - 2, 3):
 			for k in 3:
 				var p = v[int(tris[i + k])]
+				var pos := Vector3(float(p[0]), top, float(p[1])) - o
 				st.set_normal(Vector3.UP)
-				st.add_vertex(Vector3(float(p[0]), top, float(p[1])) - o)
+				st.add_vertex(pos)
+				if collide:
+					faces.append(pos)
 	if base > 0.4:
 		var tris: Array = b.get("tris", [])
 		for i in range(0, tris.size() - 2, 3):
 			for k in [2, 1, 0]:
 				var p = v[int(tris[i + k])]
+				var pos := Vector3(float(p[0]), base, float(p[1])) - o
 				under.set_normal(Vector3.DOWN)
-				under.add_vertex(Vector3(float(p[0]), base, float(p[1])) - o)
+				under.add_vertex(pos)
+				if collide:
+					faces.append(pos)
 				drew_under = true
 	return drew_under
+
+
+## Remembers a near building's footprint (rings in world XZ, bounds, heights) for in_building, indexed by CHUNK.
+func _add_footprint(b: Dictionary, pts: PackedVector2Array) -> void:
+	if pts.is_empty():
+		return
+	var rings := []
+	for ring in b.get("rings", []):
+		var r := PackedVector2Array()
+		for i in ring:
+			r.append(pts[int(i)])
+		rings.append(r)
+	if rings.is_empty():
+		rings.append(pts)
+	var rect := Rect2(pts[0], Vector2.ZERO)
+	for q in pts:
+		rect = rect.expand(q)
+	var fp := {"rect": rect, "rings": rings, "base": float(b.get("base", 0.0)), "top": float(b.get("top", 6.0))}
+	for kx in range(floori(rect.position.x / CHUNK), floori(rect.end.x / CHUNK) + 1):
+		for kz in range(floori(rect.position.y / CHUNK), floori(rect.end.y / CHUNK) + 1):
+			var k := Vector2i(kx, kz)
+			if not _foot.has(k):
+				_foot[k] = []
+			_foot[k].append(fp)
 
 
 func _build_domes() -> void:
@@ -692,6 +772,7 @@ func _build_domes() -> void:
 		var mi := _add_mesh(m, "Dome")
 		mi.position = Vector3(d["p"][0], 0, d["p"][1])
 		mi.set_meta("sink", float(d["y"]) + h + 6.0)
+		_add_collider(mi, m.get_faces(), Game.LAYER_WORLD, "DomeCollision")
 		domes.append(mi)
 		if d.get("flag", false):
 			var fl := MeshInstance3D.new()

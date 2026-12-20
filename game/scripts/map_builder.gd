@@ -116,6 +116,11 @@ func in_yarche(pos: Vector3, margin := 0.0) -> bool:
 		and l.z > yarche_box.position.z - margin and l.z < yarche_box.end.z + margin
 
 
+## Does a capsule of this radius at `p` overlap a house (not the "Ярче!" store)? The old map has no such houses.
+func in_building(_p: Vector3, _radius: float) -> bool:
+	return false
+
+
 func _place(model: String, item: Dictionary, collide := true, parent: Node3D = null) -> Node3D:
 	var n := Models.instance(model)
 	(parent if parent else _static_root).add_child(n)

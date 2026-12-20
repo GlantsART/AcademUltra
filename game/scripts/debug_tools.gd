@@ -328,7 +328,7 @@ func _free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector
 			for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
 				var c: Vector3 = pos + along * push + side * shift
 				c.y = y
-				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside \
+				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside and not m.in_building(c, 0.4) \
 						and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
 					return c
 	return Vector3.INF

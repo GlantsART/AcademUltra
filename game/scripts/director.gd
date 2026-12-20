@@ -558,8 +558,9 @@ func _spawn_at_spot(i: int, n: int, start_state: int, arena := false) -> int:
 		var s := _snap_nav(pos)
 		if s == Vector3.INF:
 			continue
-		if bench and s.distance_to(Vector3(pos.x, s.y, pos.z)) < 1.5:
-			s = Vector3(pos.x, s.y, pos.z)   # keep her exactly in front of the seat
+		var exact := Vector3(pos.x, s.y, pos.z)
+		if bench and s.distance_to(exact) < 1.5 and not map.in_building(exact, Granny.BODY_RADIUS):
+			s = exact   # keep her exactly in front of the seat (unless that spot is inside a house)
 		var g := spawn_granny(s, 0, start_state)
 		g.arena = arena
 		if bench and start_state == Granny.S.WANDER:
@@ -599,14 +600,16 @@ func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
 	return false
 
 
+## Nearest walkable point to `p` (the point itself until the navmesh is ready); INF if none or inside a house.
 func _snap_nav(p: Vector3) -> Vector3:
-	if not map.is_nav_ready:
-		return Vector3(p.x, 0.1, p.z)
-	var nav_map := map.get_world_3d().navigation_map
-	var s := NavigationServer3D.map_get_closest_point(nav_map, p)
-	if s.distance_to(Vector3(p.x, s.y, p.z)) > 4.0:
-		return Vector3.INF
-	return s + Vector3(0, 0.1, 0)
+	var s := Vector3(p.x, 0.1, p.z)
+	if map.is_nav_ready:
+		var nav_map := map.get_world_3d().navigation_map
+		var c := NavigationServer3D.map_get_closest_point(nav_map, p)
+		if c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0:
+			return Vector3.INF
+		s = c + Vector3(0, 0.1, 0)
+	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) else s
 
 
 func _visible_from_player(p: Vector3) -> bool:

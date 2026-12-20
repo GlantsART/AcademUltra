@@ -51,6 +51,10 @@ func open_exit() -> void:
 	world.open_boundary()
 
 
+func in_building(p: Vector3, radius: float) -> bool:
+	return world != null and world.in_building(p, radius)
+
+
 ## The store model's front goes on the front wall of the OSM building, its door in the middle.
 func _place_store(y: Dictionary) -> void:
 	var door := v3(y.get("door", [0, 0]))

@@ -11,6 +11,7 @@ const TORSO_HP := 100.0
 const LEAP_RANGE := 6.5
 const LEAP_SPEED := 15.0
 const KILL_RADIUS := 1.05
+const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
 # sitting on a bench: the body (capsule) stands in front of the seat, the model is moved back and down
@@ -45,6 +46,7 @@ var _flinch := 0.0
 var _flinch_dir := 1.0
 var _path := PackedVector3Array()
 var _path_i := 0
+var _detour := false      # close to the player but stuck on a wall: following a fresh nav path round it
 var _repath_t := randf() * 0.5
 var _leap_cd := randf_range(0.5, 1.5)
 var _scream_t := randf_range(1.0, 5.0)
@@ -76,7 +78,7 @@ func _ready() -> void:
 	floor_snap_length = 0.5
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.32
+	cap.radius = BODY_RADIUS
 	cap.height = 1.5
 	cs.shape = cap
 	cs.position.y = 0.75
@@ -332,7 +334,7 @@ func _physics_process(delta: float) -> void:
 			if dir.length() > 0.1:
 				_face(dir, delta * 8.0)
 			hspeed = Vector2(velocity.x, velocity.z).length()
-			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable():
+			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable() and not _wall_between():
 				target.kill("granny", self)
 			elif dist < LEAP_RANGE and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead:
 				state = S.WINDUP
@@ -356,7 +358,7 @@ func _physics_process(delta: float) -> void:
 			hspeed = 0.0
 			if not target.is_dead and not target.is_invulnerable():
 				var d3 := (target.global_position + Vector3.UP * 0.9).distance_to(global_position + Vector3.UP * 0.9)
-				if d3 < KILL_RADIUS + 0.35:
+				if d3 < KILL_RADIUS + 0.35 and not _wall_between():
 					target.kill("granny", self)
 			if is_on_floor() and _state_t > 0.15:
 				state = S.RECOVER
@@ -400,6 +402,14 @@ func _goal_pos() -> Vector3:
 	return target.global_position
 
 
+## A wall, roof or floor between the body centres of her and the player: no kill through it.
+## Only called once the kill range is already met, so the ray is always short.
+func _wall_between() -> bool:
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.9,
+		target.global_position + Vector3.UP * 0.9, Game.LAYER_WORLD)
+	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
 func _touches_player(r: float) -> bool:
 	var d := target.global_position - global_position
 	# jumping (or shotgun-jumping) over her head is safe
@@ -422,16 +432,28 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 		_flank = clampf(_flank + randf_range(-1.0, 1.0), -1.0, 1.0)
 	var t := Time.get_ticks_msec() / 1000.0
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
-	if dist < 9.0 or map_b == null or not map_b.is_nav_ready:
+	var nav_ok := map_b != null and map_b.is_nav_ready
+	var near := dist < 9.0
+	if not near or not nav_ok:
+		_detour = false
+	elif not _detour and is_on_wall():
+		_detour = true   # close and pressed against a wall: walk the nav path round it
+		_repath_t = 0.0  # a fresh close path at once, never the old far one
+	if nav_ok and (_detour or not near):
+		_repath_t -= delta
+		if _repath_t <= 0.0:
+			_repath_t = randf_range(0.4, 0.9)
+			if _detour and not is_on_wall():
+				_detour = false   # free again: the detour ends with this path timer
+			else:
+				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+				var nav_map := get_world_3d().navigation_map
+				_path = NavigationServer3D.map_get_path(nav_map, global_position, sub_goal, true)
+				_path_i = 0
+	if not nav_ok or (near and not _detour):
 		return (dn + weave).normalized() + _separation()
-	_repath_t -= delta
-	if _repath_t <= 0.0:
-		_repath_t = randf_range(0.4, 0.9)
-		var sub_goal := goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
-		var nav_map := get_world_3d().navigation_map
-		_path = NavigationServer3D.map_get_path(nav_map, global_position, sub_goal, true)
-		_path_i = 0
-	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < 1.2:
+	var reach := 0.35 if _detour else 1.2  # a tight detour must hug the corner
+	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < reach:
 		_path_i += 1
 	if _path_i < _path.size():
 		var d := _path[_path_i] - global_position
