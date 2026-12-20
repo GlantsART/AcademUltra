@@ -5,10 +5,10 @@ extends VehicleBody3D
 const MAX_SPEED := 44.0
 const ENGINE := 2400.0         # на каждое из 4 ведущих колёс: до ≈8 м/с², 0→10 м/с ≈ 2 с со сглаженным газом
 const BRAKE := 60.0
-const MAX_STEER := 0.275       # угол поворота колёс на малой скорости (рад), вдвое меньше прежнего
-const MIN_STEER := 0.05        # угол на высокой скорости (рад), вдвое меньше прежнего
-const STEER_RATE := 1.6        # скорость поворота руля (рад/с), вдвое меньше прежней
-const STEER_RETURN_RATE := 2.25 # скорость возврата руля в центр (рад/с), вдвое меньше прежней
+const MAX_STEER := 0.34375     # угол поворота колёс на малой скорости (рад)
+const MIN_STEER := 0.0625      # угол на высокой скорости (рад)
+const STEER_RATE := 2.0        # скорость поворота руля (рад/с)
+const STEER_RETURN_RATE := 2.8125 # скорость возврата руля в центр (рад/с)
 const WHEEL_REST := 0.32
 const COM_HEIGHT := 0.0        # на уровне начала модели, ниже осей колёс (м)
 const WHEEL_TRAVEL := 0.30     # предельный ход подвески (м)
@@ -21,13 +21,10 @@ const TILT_DAMPING := 1.0      # гашение крена и тангажа: ф
 const TILT_STIFFNESS := 90.0   # возвращающий момент на радиан сверх порога, на кг
 const TILT_GUARD_DAMP := 6.0   # дополнительное гашение при угрозе переворота
 
-const BODY_LIMIT := Vector2(deg_to_rad(5.0), deg_to_rad(6.5)) # тангаж и крен модели
-const BODY_SPRING := 40.0      # жёсткость визуальной пружины к нулю (с⁻²), около 1 Гц
-const BODY_DAMPING := Vector2(2.2, 12.0) # затухание (с⁻¹): тангаж ≈ 0.17 — 2–3 колебания; крен ≈ критическое — один наклон без перехлёста
-const BODY_ACCEL_FILTER := 12.0 # сглаживание ускорения от шума физики (с⁻¹)
-const BODY_KICK := Vector2(0.05, 0.0075)    # толчок скорости пружины на изменение ускорения: тангаж и крен (рад/с на м/с²)
-const BODY_JERK_MAX := Vector2(120.0, 200.0) # предел скорости изменения ускорения для толчка (м/с³)
-const BODY_VELOCITY_MAX := Vector2(1.2, 1.0) # предел скорости раскачки (рад/с)
+const BODY_LIMIT := Vector2(deg_to_rad(4.0), deg_to_rad(6.0)) # наклон модели при полном ускорении: тангаж и крен
+const BODY_ACCEL := Vector2(7.0, 7.0) # ускорение для полного наклона: вдоль и вбок (м/с²)
+const BODY_ACCEL_FILTER := 6.0  # сглаживание ускорения от шума физики (с⁻¹)
+const BODY_TILT_RATE := 5.0     # скорость следования наклона за целью (с⁻¹), около 0.3–0.5 с без перехлёста
 
 const THROTTLE_RISE := 1.2     # нарастание газа до полного за ≈0.85 с (с⁻¹)
 const THROTTLE_FALL := 4.0     # сброс газа за ≈0.25 с (с⁻¹)
@@ -73,7 +70,6 @@ var _cam_shape: SphereShape3D
 var _model_rest := Transform3D.IDENTITY
 var _body_pivot := Vector3.ZERO
 var _body_tilt := Vector2.ZERO
-var _tilt_velocity := Vector2.ZERO
 var _last_velocity := Vector3.ZERO
 var _accel_filtered := Vector2.ZERO # сглаженное ускорение: вдоль (+вперёд) и вбок (+вправо), м/с²
 var _throttle := 0.0                # сглаженный газ вперёд, 0..1
@@ -284,14 +280,13 @@ func _physics_process(delta: float) -> void:
 		_engine_snd.pitch_scale = 0.75 + clampf(speed_abs / 22.0, 0.0, 1.6) + gas_used * 0.12
 
 
-## Полный сброс динамического состояния: газ, тяга, фильтр ускорения и раскачка кузова.
+## Полный сброс динамического состояния: газ, тяга, фильтр ускорения и наклон кузова.
 func _reset_state() -> void:
 	_throttle = 0.0
 	engine_force = 0.0
 	_last_velocity = linear_velocity
 	_accel_filtered = Vector2.ZERO
 	_body_tilt = Vector2.ZERO
-	_tilt_velocity = Vector2.ZERO
 	model.transform = _model_rest
 
 
@@ -300,20 +295,10 @@ func _update_body_tilt(delta: float) -> void:
 	var accel := global_basis.transposed() * (linear_velocity - _last_velocity) / delta
 	_last_velocity = linear_velocity
 	# Нос направлен по -Z: разгон поднимает нос, ускорение вправо кренит влево.
-	var previous := _accel_filtered
-	_accel_filtered = previous.lerp(Vector2(-accel.z, accel.x), 1.0 - exp(-BODY_ACCEL_FILTER * delta))
-	# Резкая смена ускорения (сброс газа, тормоз, остановка) добавляет толчок: кузов качается по инерции.
-	var jerk := ((_accel_filtered - previous) / delta).clamp(-BODY_JERK_MAX, BODY_JERK_MAX)
-	var kick := jerk * BODY_KICK * delta  # не зависит от частоты физики
-	_tilt_velocity += kick + (-_body_tilt * BODY_SPRING - _tilt_velocity * BODY_DAMPING) * delta
-	_tilt_velocity = _tilt_velocity.clamp(-BODY_VELOCITY_MAX, BODY_VELOCITY_MAX)
-	var next_tilt := _body_tilt + _tilt_velocity * delta
-	_body_tilt = next_tilt.clamp(-BODY_LIMIT, BODY_LIMIT)
-	# Упор в предел гасит скорость в эту сторону, чтобы не было «удара».
-	if next_tilt.x != _body_tilt.x:
-		_tilt_velocity.x = 0.0
-	if next_tilt.y != _body_tilt.y:
-		_tilt_velocity.y = 0.0
+	_accel_filtered = _accel_filtered.lerp(Vector2(-accel.z, accel.x), 1.0 - exp(-BODY_ACCEL_FILTER * delta))
+	# Наклон — плавная функция ускорения, без пружины и колебаний.
+	var target := (_accel_filtered / BODY_ACCEL).clamp(-Vector2.ONE, Vector2.ONE) * BODY_LIMIT
+	_body_tilt = _body_tilt.lerp(target, 1.0 - exp(-BODY_TILT_RATE * delta))
 
 	# Вращаем только модель вокруг середины осей. Колёса уже принадлежат VehicleWheel3D.
 	var tilt := Basis(Vector3.RIGHT, _body_tilt.x) * Basis(Vector3.BACK, _body_tilt.y)
