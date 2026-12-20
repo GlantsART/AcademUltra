@@ -3,7 +3,7 @@ extends VehicleBody3D
 ## Anton's orange Niva: responsive arcade handling on real suspension, runs grannies over.
 
 const MAX_SPEED := 44.0
-const ENGINE := 5200.0
+const ENGINE := 2400.0         # на каждое из 4 ведущих колёс: до ≈8 м/с², 0→10 м/с ≈ 2 с со сглаженным газом
 const BRAKE := 60.0
 const MAX_STEER := 0.55
 const WHEEL_REST := 0.32
@@ -18,11 +18,20 @@ const TILT_DAMPING := 0.25     # слабое гашение крена и та�
 const TILT_STIFFNESS := 90.0   # возвращающий момент на радиан сверх порога, на кг
 const TILT_GUARD_DAMP := 6.0   # дополнительное гашение при угрозе переворота
 
-const BODY_LIMIT := Vector2(deg_to_rad(2.0), deg_to_rad(3.5)) # тангаж и крен модели
-const BODY_ACCEL := 16.0       # ускорение для полного отклонения пружины (м/с²)
+const BODY_LIMIT := Vector2(deg_to_rad(5.0), deg_to_rad(6.5)) # тангаж и крен модели
+const BODY_ACCEL := Vector2(8.0, 12.0) # ускорение для полного отклонения пружины: вдоль и вбок (м/с²)
 const BODY_RESPONSE := 0.75    # запас до предела для перехлёста
-const BODY_SPRING := 100.0     # жёсткость визуальной пружины (с⁻²)
-const BODY_DAMPING := 4.5      # затухание раскачки (с⁻¹)
+const BODY_SPRING := 40.0      # жёсткость визуальной пружины (с⁻²), около 1 Гц
+const BODY_DAMPING := 2.2      # затухание раскачки (с⁻¹), коэффициент ≈ 0.17: 2–3 колебания
+const BODY_ACCEL_FILTER := 12.0 # сглаживание ускорения от шума физики (с⁻¹)
+const BODY_KICK := Vector2(0.05, 0.015)     # импульс скорости пружины на изменение ускорения: тангаж и крен (рад/с на м/с²)
+const BODY_JERK_MAX := Vector2(120.0, 200.0) # предел скорости изменения ускорения для толчка (м/с³)
+const BODY_VELOCITY_MAX := Vector2(1.2, 1.0) # предел скорости раскачки (рад/с)
+
+const THROTTLE_RISE := 1.2     # нарастание газа до полного за ≈0.85 с (с⁻¹)
+const THROTTLE_FALL := 4.0     # сброс газа за ≈0.25 с (с⁻¹)
+const LOW_SPEED_BOOST := 1.0   # множитель тяги ниже LOW_SPEED (1.0 — без буста)
+const LOW_SPEED := 8.0         # порог скорости для буста (м/с)
 
 const CAM_FOCUS_HEIGHT := 1.2  # высота центра орбиты и точки взгляда (м)
 const CAM_PITCH_MIN := deg_to_rad(-12.0) # от штатного возвышения 14° над центром
@@ -65,6 +74,9 @@ var _body_pivot := Vector3.ZERO
 var _body_tilt := Vector2.ZERO
 var _tilt_velocity := Vector2.ZERO
 var _last_velocity := Vector3.ZERO
+var _accel_filtered := Vector2.ZERO # сглаженное ускорение: вдоль (+вперёд) и вбок (+вправо), м/с²
+var _throttle := 0.0                # сглаженный газ вперёд, 0..1
+var _engaged := false               # игрок был в машине: нужен однократный сброс при выходе
 var _body_center := Vector3.ZERO  # центр коллайдера кузова (локально)
 var _body_half := Vector3.ONE     # половины размеров коллайдера кузова
 var _speed := 0.0
@@ -78,6 +90,7 @@ func _ready() -> void:
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3.UP * COM_HEIGHT
 	angular_damp = 1.2
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE # без добавки проектного 0.1, иначе предел скорости падает
 	linear_damp = 0.05
 	continuous_cd = true
 
@@ -151,7 +164,8 @@ func forward() -> Vector3:
 
 func enter() -> void:
 	active = true
-	_last_velocity = linear_velocity
+	_engaged = true
+	_reset_state()
 	_cam_yaw = global_rotation.y
 	_cam_look_yaw = 0.0
 	_cam_look_pitch = 0.0
@@ -186,10 +200,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	_speed = linear_velocity.dot(forward())
 	if not active:
-		engine_force = 0.0
 		brake = 2.0
-		if _body_tilt != Vector2.ZERO or _tilt_velocity != Vector2.ZERO:
-			_reset_body_tilt()
+		if _engaged:
+			_engaged = false
+			_reset_state()
 		return
 	_update_body_tilt(delta)
 	var throttle := Input.get_axis("move_back", "move_forward")
@@ -197,20 +211,32 @@ func _physics_process(delta: float) -> void:
 	var handbrake := Input.is_action_pressed("handbrake")
 	var speed_abs := absf(_speed)
 
+	# Газ вперёд нарастает плавно и сбрасывается быстрее; тормоз и задний ход берут сырой ввод.
+	# S обнуляет газ сразу; W при откате назад — это тормоз, газ не копится.
+	if throttle < 0.0:
+		_throttle = 0.0
+	else:
+		var gas_target := throttle if _speed >= -1.0 else 0.0
+		var gas_rate := THROTTLE_RISE if gas_target > _throttle else THROTTLE_FALL
+		_throttle = move_toward(_throttle, gas_target, gas_rate * delta)
+
 	# throttle / brake / reverse
 	var ef := 0.0
 	var br := 0.0
-	if throttle > 0.0:
-		if _speed < -1.0:
-			br = BRAKE * throttle
-		else:
-			ef = ENGINE * throttle * clampf(1.0 - _speed / MAX_SPEED, 0.0, 1.0)
-			ef *= 1.35 if speed_abs < 8.0 else 1.0
-	elif throttle < 0.0:
+	var gas_used := 0.0  # газ, реально пошедший в тягу или реверс (для звука)
+	if throttle < 0.0:
 		if _speed > 1.0:
 			br = BRAKE * -throttle
 		else:
 			ef = ENGINE * 0.55 * throttle * clampf(1.0 + _speed / 14.0, 0.0, 1.0)
+			gas_used = -throttle
+	elif throttle > 0.0 and _speed < -1.0:
+		br = BRAKE * throttle
+	elif _throttle > 0.0:
+		# остаточная тяга: и при нажатом W, и пока газ спадает после отпускания
+		ef = ENGINE * _throttle * clampf(1.0 - _speed / MAX_SPEED, 0.0, 1.0)
+		ef *= LOW_SPEED_BOOST if speed_abs < LOW_SPEED else 1.0
+		gas_used = _throttle
 	else:
 		br = 1.5
 	engine_force = ef * engine_sign
@@ -248,17 +274,21 @@ func _physics_process(delta: float) -> void:
 			global_transform = Transform3D(Basis(Vector3.UP, yaw), global_position + Vector3.UP * 1.2)
 			linear_velocity = Vector3.ZERO
 			angular_velocity = Vector3.ZERO
-			_reset_body_tilt()
+			_reset_state()
 	else:
 		_flip_t = 0.0
 
 	_run_over(delta)
 	if _engine_snd:
-		_engine_snd.pitch_scale = 0.75 + clampf(speed_abs / 22.0, 0.0, 1.6) + absf(throttle) * 0.12
+		_engine_snd.pitch_scale = 0.75 + clampf(speed_abs / 22.0, 0.0, 1.6) + gas_used * 0.12
 
 
-func _reset_body_tilt() -> void:
+## Полный сброс динамического состояния: газ, тяга, фильтр ускорения и раскачка кузова.
+func _reset_state() -> void:
+	_throttle = 0.0
+	engine_force = 0.0
 	_last_velocity = linear_velocity
+	_accel_filtered = Vector2.ZERO
 	_body_tilt = Vector2.ZERO
 	_tilt_velocity = Vector2.ZERO
 	model.transform = _model_rest
@@ -269,10 +299,22 @@ func _update_body_tilt(delta: float) -> void:
 	var accel := global_basis.transposed() * (linear_velocity - _last_velocity) / delta
 	_last_velocity = linear_velocity
 	# Нос направлен по -Z: разгон поднимает нос, ускорение вправо кренит влево.
-	var load_ratio := (Vector2(-accel.z, accel.x) / BODY_ACCEL).clamp(-Vector2.ONE, Vector2.ONE)
+	var previous := _accel_filtered
+	_accel_filtered = previous.lerp(Vector2(-accel.z, accel.x), 1.0 - exp(-BODY_ACCEL_FILTER * delta))
+	var load_ratio := (_accel_filtered / BODY_ACCEL).clamp(-Vector2.ONE, Vector2.ONE)
 	var target := load_ratio * BODY_LIMIT * BODY_RESPONSE
-	_tilt_velocity += ((target - _body_tilt) * BODY_SPRING - _tilt_velocity * BODY_DAMPING) * delta
-	_body_tilt = (_body_tilt + _tilt_velocity * delta).clamp(-BODY_LIMIT, BODY_LIMIT)
+	# Резкая смена ускорения (сброс газа, тормоз, остановка) добавляет толчок: кузов качается по инерции.
+	var jerk := ((_accel_filtered - previous) / delta).clamp(-BODY_JERK_MAX, BODY_JERK_MAX)
+	var kick := jerk * BODY_KICK * delta  # не зависит от частоты физики
+	_tilt_velocity += kick + ((target - _body_tilt) * BODY_SPRING - _tilt_velocity * BODY_DAMPING) * delta
+	_tilt_velocity = _tilt_velocity.clamp(-BODY_VELOCITY_MAX, BODY_VELOCITY_MAX)
+	var next_tilt := _body_tilt + _tilt_velocity * delta
+	_body_tilt = next_tilt.clamp(-BODY_LIMIT, BODY_LIMIT)
+	# Упор в предел гасит скорость в эту сторону, чтобы не было «удара».
+	if next_tilt.x != _body_tilt.x:
+		_tilt_velocity.x = 0.0
+	if next_tilt.y != _body_tilt.y:
+		_tilt_velocity.y = 0.0
 
 	# Вращаем только модель вокруг середины осей. Колёса уже принадлежат VehicleWheel3D.
 	var tilt := Basis(Vector3.RIGHT, _body_tilt.x) * Basis(Vector3.BACK, _body_tilt.y)
