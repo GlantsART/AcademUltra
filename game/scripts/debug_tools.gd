@@ -2,6 +2,8 @@ extends Node
 ## Command-line test hooks (after "--"):
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
+##   --stuck=under|building|wedge (skips the intro and exercises the stuck detector)
+##   --drone (frame 20: the FPV drone of the "cheese" punishment is sent at the player; use with --skipintro)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
@@ -54,7 +56,7 @@ func _process(_delta: float) -> void:
 		if args.has("novsync"):
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		var started := args.has("mission") and _start_mission(d, p, String(args["mission"]))
-		if not started and args.has("skipintro"):
+		if not started and (args.has("skipintro") or args.has("stuck")):
 			d.skip_intro()
 		_apply_view(args.get("view", "player"))
 		if args.has("cam"):   # a free camera for screenshots: --cam=x,y,z --look=x,y,z
@@ -66,6 +68,8 @@ func _process(_delta: float) -> void:
 			cam.global_position = Vector3(a[0], a[1], a[2])
 			cam.look_at(Vector3(l[0], l[1], l[2]), Vector3.UP)
 			cam.make_current()
+		if args.has("stuck"):
+			_place_stuck(p, args["stuck"])
 		if args.has("grannies"):
 			var n := int(args["grannies"])
 			var fwd := p.forward()
@@ -125,6 +129,10 @@ func _process(_delta: float) -> void:
 		_fire_pulse()
 	if args.has("kill") and frame == 60:
 		p.kill("granny", null)
+	if args.has("drone") and frame == 20:   # after --skipintro (frame 5): sends the FPV drone of the "cheese" punishment
+		var cheese := Game.main.get_node_or_null("CheeseWatch") as CheeseWatch
+		if cheese:
+			cheese.launch_drone()
 	if args.has("restarttest") and frame == 200 and not Engine.has_meta("restarted"):
 		Engine.set_meta("restarted", true)   # once: the reloaded scene makes a new debug node
 		print("RESTART now")
@@ -138,6 +146,39 @@ func _process(_delta: float) -> void:
 			img.save_png(String(args["shot"]))
 			print("SHOT saved ", args["shot"], " fps=", Engine.get_frames_per_second(), " grannies=", d.alive_count(), " kills=", Game.kills)
 		get_tree().quit()
+
+
+## Exercise the normal detector, including its delays and input checks.
+func _place_stuck(p: Player, mode: String) -> void:
+	p.velocity = Vector3.ZERO
+	match mode:
+		"under":
+			p.global_position.y = -5.0
+		"building":
+			var map := Game.map as AkademMap
+			var nearest := INF
+			var start := p.global_position
+			for chunk in map.world._foot.values():
+				for fp: Dictionary in chunk:
+					var c := (fp.rect as Rect2).get_center()
+					var pos := Vector3(c.x, 0.05, c.y)
+					var d := pos.distance_squared_to(start)
+					if d < nearest and map.in_town(pos) and map.in_building(pos, 0.0):
+						nearest = d
+						p.global_position = pos
+		"wedge":
+			# Pin him in mid-air with movement held, as if caught between two edges.
+			var pin := p.global_position + Vector3.UP * 4
+			Input.action_press("move_forward")
+			for i in 210:
+				if not is_instance_valid(p) or not p.controls_enabled or Game.intervention != "":
+					break
+				p.global_position = pin
+				p.velocity = Vector3.ZERO
+				await get_tree().physics_frame
+			Input.action_release("move_forward")
+		_:
+			push_warning("--stuck: use under, building or wedge")
 
 
 ## Simulated click: "fire" is held for exactly one physics step, which is when Weapons reads it.

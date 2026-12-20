@@ -222,7 +222,7 @@ func _spawn_one(base: float) -> bool:
 
 ## While he is out of the ring every granny runs for the ticket; the first one there takes it.
 func _watch_ticket(d: float, delta: float) -> void:
-	var out := d > ZONE_R
+	var out := d > ZONE_R and Game.intervention != "rescue"   # carried off by the rescue is not leaving
 	_away_t = _away_t + delta if out else 0.0
 	if out != away:
 		away = out
@@ -235,7 +235,7 @@ func _watch_ticket(d: float, delta: float) -> void:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
 		g.goal_override = center if out else Vector3.INF
-		if out and _away_t >= AWAY_GRACE and Vector2(g.global_position.x - center.x, g.global_position.z - center.z).length() < GRAB_R:
+		if out and not g.blinded and _away_t >= AWAY_GRACE and Vector2(g.global_position.x - center.x, g.global_position.z - center.z).length() < GRAB_R:
 			_lose(g)
 			return
 

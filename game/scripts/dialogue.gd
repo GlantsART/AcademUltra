@@ -49,6 +49,7 @@ static func play(parent: Node, ids: Array, on_done := Callable()) -> Dialogue:
 
 func _ready() -> void:
 	_voice = AudioStreamPlayer.new()
+	_voice.bus = "Voices"
 	_voice.volume_db = 2.0
 	add_child(_voice)
 	_next()

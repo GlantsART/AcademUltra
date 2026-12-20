@@ -28,6 +28,7 @@ var _parts: Array[Dictionary] = []   # per weapon: pump, magazine nodes and thei
 var _cooldown := 0.0
 var _reload_t := -1.0
 var _switch_t := 0.0
+var _holstered := false
 var _kick := 0.0
 var _sway := Vector3.ZERO
 var _spread_bloom := 0.0
@@ -123,12 +124,26 @@ func def() -> Dictionary:
 	return DEFS[current]
 
 
-func switch_to(i: int) -> void:
-	if i == current or _switch_t > 0.0:
-		return
+func _cancel_animation() -> void:
 	_reload_t = -1.0
 	_pump_t = -1.0
 	_reset_parts()
+
+
+func set_holstered(value: bool) -> void:
+	_holstered = value
+	visible = not value
+	if value:
+		_cancel_animation()
+		_emit_ammo()
+	else:
+		_switch_t = 0.18
+
+
+func switch_to(i: int) -> void:
+	if _holstered or i == current or _switch_t > 0.0:
+		return
+	_cancel_animation()
 	models[current].visible = false
 	current = i
 	models[current].visible = true
@@ -140,7 +155,7 @@ func switch_to(i: int) -> void:
 
 func reload() -> void:
 	var d := def()
-	if _reload_t >= 0.0 or mags[current] >= int(d["mag"]):
+	if _holstered or _reload_t >= 0.0 or mags[current] >= int(d["mag"]):
 		return
 	_reload_t = 0.0
 	_pump_t = -1.0
@@ -164,7 +179,7 @@ func _physics_process(delta: float) -> void:
 			_reset_parts()
 			_emit_ammo()
 
-	if player and player.controls_enabled and player.mount == null and _reload_t < 0.0 and _switch_t <= 0.0:
+	if player and player.controls_enabled and player.mount == null and not _holstered and _reload_t < 0.0 and _switch_t <= 0.0:
 		var clicked: bool = Input.is_action_just_pressed("fire")
 		var want: bool = clicked or (bool(d["auto"]) and Input.is_action_pressed("fire"))
 		if want and _cooldown <= 0.0:

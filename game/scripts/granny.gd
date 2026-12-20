@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND }
 
 const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
 const LIMB_HP := 30.0
@@ -11,6 +11,7 @@ const TORSO_HP := 100.0
 const LEAP_RANGE := 6.5
 const LEAP_SPEED := 15.0
 const KILL_RADIUS := 1.05
+const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
@@ -32,6 +33,7 @@ var seated := false           # sits on a bench (her body stands in front of it)
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
+var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
@@ -68,6 +70,8 @@ var _burst := 1.0
 var _burst_t := randf_range(0.5, 2.5)
 var _wander_goal := Vector3.INF
 var _wander_t := 0.0
+var _blind_dir := Vector3.FORWARD
+var _blind_turn := 1.0
 
 
 func setup(v: int, player: Player) -> void:
@@ -82,9 +86,9 @@ func _ready() -> void:
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = BODY_RADIUS
-	cap.height = 1.5
+	cap.height = BODY_HEIGHT
 	cs.shape = cap
-	cs.position.y = 0.75
+	cs.position.y = BODY_HEIGHT * 0.5
 	add_child(cs)
 
 	model = Models.instance("granny_%d" % variant)
@@ -153,6 +157,36 @@ func is_alive() -> bool:
 	return state != S.DYING and state != S.DEAD
 
 
+## Test in torso space so the upper 35% follows her scale, lean and flinches.
+func above_chest(part: String, point: Vector3) -> bool:
+	if part == "Head":
+		return true
+	if part != "Torso" or not parts.has(part) or not boxes.has(part):
+		return false
+	var box: AABB = boxes[part]
+	var local := (parts[part] as Node3D).to_local(point)
+	return local.y >= box.position.y + box.size.y * 0.65
+
+
+func blind() -> void:
+	if blinded or not is_alive():
+		return
+	blinded = true
+	seated = false
+	wake_delay = -1.0
+	home = global_position
+	_blind_dir = -global_basis.z
+	_wander_t = 0.0
+	state = S.BLIND
+	_state_t = 0.0
+	velocity = Vector3.UP * minf(velocity.y, 0.0)
+	var prop := Models.find(model, "Weapon")
+	if prop:
+		prop.visible = false
+	_scream_t = randf_range(4.0, 8.0)
+	Audio.play_at(Audio.pick("granny_blind", 3), global_position)
+
+
 # ------------------------------------------------------------------ damage
 
 func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void:
@@ -189,7 +223,7 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 				Effects.blood_burst(point, dir, 60, true)
 				_die(dir, false)
 			else:
-				Audio.play_at(Audio.pick("granny_scream", 4), global_position, -4.0, 0.15)
+				Audio.play_at(_cry(), global_position, -4.0, 0.15)
 		_:
 			limb_hp[part] = limb_hp.get(part, LIMB_HP) - damage
 			if limb_hp[part] <= 0.0:
@@ -202,7 +236,11 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 					speed = 1.6
 				elif part.begins_with("Leg"):
 					speed *= 0.62
-				Audio.play_at(Audio.pick("granny_scream", 4), global_position, 0.0, 0.2)
+				Audio.play_at(_cry(), global_position, 0.0, 0.2)
+
+
+func _cry() -> String:
+	return Audio.pick("granny_blind", 3) if blinded else Audio.pick("granny_scream", 4)
 
 
 func _neck_local() -> Vector3:
@@ -252,7 +290,7 @@ func knockback(dir: Vector3, force: float) -> void:
 
 
 func start_chase(alarm := false) -> void:
-	if not is_alive() or state == S.AMBUSH:
+	if blinded or not is_alive() or state == S.AMBUSH:
 		return
 	seated = false
 	standing = false
@@ -305,10 +343,13 @@ func _physics_process(delta: float) -> void:
 	_scream_t -= delta
 	if _scream_t <= 0.0:
 		_scream_t = randf_range(3.0, 7.0)
-		Audio.play_at(Audio.pick("granny_cackle", 2) if randf() < 0.5 else Audio.pick("granny_scream", 4), global_position, -6.0, 0.2)
+		var sound := Audio.pick("granny_cackle", 2) if not blinded and randf() < 0.5 else _cry()
+		Audio.play_at(sound, global_position, -6.0, 0.2)
 
 	var hspeed := 0.0
 	match state:
+		S.BLIND:
+			hspeed = _stumble(delta)
 		S.WANDER:
 			if wake_delay > 0.0:
 				wake_delay -= delta
@@ -373,9 +414,10 @@ func _physics_process(delta: float) -> void:
 		S.RECOVER:
 			velocity.x = lerpf(velocity.x, 0.0, delta * 6.0)
 			velocity.z = lerpf(velocity.z, 0.0, delta * 6.0)
-			_face(to_p, delta * 4.0)
+			if not blinded:
+				_face(to_p, delta * 4.0)
 			if _state_t > 0.55:
-				state = S.CHASE
+				state = S.BLIND if blinded else S.CHASE
 		S.STAGGER:
 			# thrown back by a blast: slide, land, get up
 			if is_on_floor():
@@ -487,6 +529,29 @@ func _separation() -> Vector3:
 	return push * 0.9
 
 
+## Uneven loops around the spot where she lost sight. Turn away from walls immediately.
+func _stumble(delta: float) -> float:
+	_wander_t -= delta
+	if _wander_t <= 0.0:
+		_wander_t = randf_range(2.2, 5.5)
+		_blind_turn = -signf(_blind_turn) * randf_range(0.9, 1.6)
+	_blind_dir = _blind_dir.rotated(Vector3.UP, _blind_turn * delta)
+	var back := home - global_position
+	back.y = 0.0
+	if back.length() > 1.6:
+		_blind_dir = _blind_dir.lerp(back.normalized(), minf(delta * 3.0, 1.0)).normalized()
+	if is_on_wall():
+		var n := get_wall_normal()
+		n.y = 0.0
+		_blind_dir = n.normalized().rotated(Vector3.UP, randf_range(-0.8, 0.8))
+		_blind_turn *= -1.0
+	var pace := minf(1.25, speed * 0.25) * (0.72 + 0.28 * sin(_phase * 1.5))
+	velocity.x = _blind_dir.x * pace
+	velocity.z = _blind_dir.z * pace
+	_face(_blind_dir, delta * 6.0)
+	return pace
+
+
 ## Loiter around home: shuffle to a random spot, stand there muttering, repeat.
 func _wander(delta: float) -> float:
 	if home == Vector3.INF:
@@ -537,6 +602,8 @@ func _animate(delta: float, hspeed: float) -> void:
 		body_y = -0.15 * clampf(_state_t / 0.3, 0, 1)
 	elif state == S.LEAP:
 		lean = -0.2
+	elif blinded:
+		lean = 0.28 + 0.06 * s
 	if legs == 1:
 		_hop += delta * 7.0
 		body_y += absf(sin(_hop)) * 0.25 - 0.05
@@ -555,6 +622,8 @@ func _animate(delta: float, hspeed: float) -> void:
 	if parts.has("Head"):
 		var h: Transform3D = rest["Head"]
 		var hb := Basis.from_euler(_twitch * 0.6 + Vector3(lean * 0.6, 0, 0))
+		if blinded:
+			hb = Basis.from_euler(Vector3(0.42 + 0.12 * s, 0.25 * sin(_phase * 1.8), s * 0.12))
 		parts["Head"].transform = Transform3D(hb * h.basis, h.origin)
 	for side: String in ["L", "R"]:
 		var sgn := 1.0 if side == "L" else -1.0
@@ -572,6 +641,16 @@ func _animate(delta: float, hspeed: float) -> void:
 			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
 		if parts.has(arm):
 			var ar: Transform3D = rest[arm]
+			if blinded and parts.has("Head"):
+				# One rigid mesh per arm: aim the palm at the moving eye and foreshorten the sleeve.
+				var rub := sin(_phase * 3.5 + sgn)
+				var eye := Vector3(-sgn * (0.055 + rub * 0.018), 0.165 + rub * 0.014, -0.16)
+				var reach_eye: Vector3 = parts["Head"].transform * eye - ar.origin
+				var palm := Vector3(-sgn * 0.14, -0.43, -0.17)
+				var lift := Basis(Quaternion(palm.normalized(), reach_eye.normalized()))
+				ar.basis = lift.scaled(Vector3.ONE * (reach_eye.length() / palm.length()))
+				parts[arm].transform = ar
+				continue
 			# arms stretched forward and clawing like a maniac
 			var reach := -1.4 - 0.4 * sin(_phase * 2.0 + sgn) * run
 			if state == S.WINDUP:

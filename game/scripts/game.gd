@@ -6,6 +6,7 @@ enum State { INTRO, PLAY, DRIVE, ENDING, DEAD, WON }
 const TEXT_DEATH := "Дни Академа сочтены"
 const TEXT_FOREST := "Ваш страх обрёк Академ на гибель"
 const TEXT_TIMEOUT := "Не успел. Умер героем..."
+const TEXT_DRONE := "Не смотри на других свысока, иначе жизнь посмотрит на тебя сверху вниз."
 const TEXT_WIN := "Родной Академ спасён"
 
 const LAYER_WORLD := 1
@@ -26,6 +27,8 @@ var kills := 0
 var play_time := 0.0
 var mouse_sensitivity := 0.0022
 var skip_intro_next := false  # after a restart the phone call is shorter to skip
+## "" | "drone" | "rescue": a scripted intervention is under way (FPV drone punishment / Arkady's rescue); only one at a time
+var intervention := ""
 
 # Scene references, filled by main.gd
 var main: Node3D
@@ -41,7 +44,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if state == State.PLAY or state == State.DRIVE:
+	if not get_tree().paused and state in [State.PLAY,State.DRIVE]:
 		play_time += delta
 
 
@@ -61,9 +64,26 @@ func is_playing() -> bool:
 	return state == State.PLAY
 
 
-func restart() -> void:
+var continuing := false
+const SAVE := "user://route.json"
+
+
+func checkpoint() -> Dictionary:
+	if FileAccess.file_exists(SAVE):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+		if data is Dictionary and data.get("version") == 1 and data.has_all(["wp","x","y","z","yaw","front","kills","time"]):
+			for key in ["wp","x","y","z","yaw","kills","time"]:
+				if typeof(data[key]) not in [TYPE_FLOAT,TYPE_INT]:
+					return {}
+			if data.wp >= 0 and data.front is bool:
+				return data
+	return {}
+
+
+func reset_run() -> void:
 	Engine.time_scale = 1.0
 	kills = 0
+	intervention = ""
 	play_time = 0.0
 	skip_intro_next = true
 	state = State.INTRO
@@ -74,4 +94,8 @@ func restart() -> void:
 	map = null
 	car = null
 	Audio.stop_all()
+
+
+func restart() -> void:
+	reset_run()
 	get_tree().call_deferred("reload_current_scene")

@@ -337,6 +337,21 @@ def ak_shot():
     y = reverb(y, 0.35, 0.18, 3500, 11)
     return y
 
+def sword_slash():
+    """Fast blade pass, percussive cut and short inharmonic steel ring."""
+    r = rngs(928)
+    n = N(0.50)
+    t = T(n)
+    swing = np.exp(-((t - 0.060) / 0.038)**2)
+    air = bp(white(n, r), 260, 2100) + 0.32 * bp(white(n, r), 3400, 9800)
+    whistle = sine_f(1750 - 1420 * np.clip(t / 0.115, 0, 1))
+    x = swing * (2.1 * air + 0.11 * whistle)
+    edge = metal_hit([1167, 2051, 3217, 4943, 7671], [0.076, 0.119, 0.075, 0.049, 0.027],
+                     n, r, 0.66, (1700, 12000), 0.013, [0.3, 0.48, 0.32, 0.17, 0.08])
+    add(x, edge, 0.067, 0.82)
+    add(x, thud(n, 265, 64, 0.018, 0.034, 0.58, r, 1300), 0.068, 0.96)
+    return reverb(np.tanh(x * 1.5), 0.35, 0.055, seed=929)
+
 def shotgun_shot():
     r = rngs(102); n = N(0.95); t = T(n)
     crack = hp(white(n, r), 1200) * np.exp(-t / 0.009) * 1.6
@@ -554,6 +569,78 @@ def granny_mutter_loop():
     mix = lp(mix, 3000, 2)
     mix = reverb(mix, 1.2, 0.5, 2500, 33)
     return loop_xfade(mix, L, xf)
+
+def _cough(r, d=0.14, f0=190, g=1.0):
+    """Short wet cough / throat clear: voiced rasp thump + noisy burst."""
+    n = N(d); t = T(n)
+    env = np.exp(-t / (d * 0.4)) * np.minimum(1, t / 0.004)
+    v = glottal_voice(d, [(0, f0 * 1.3), (d, f0)], [(0, "a"), (d, "o")], r, 0.1, (0, 0), 1.3, 3.0, env, 0.9, 0)
+    nz = bp(white(n, r), 500, 3500) * env * 0.6
+    return (v * 0.8 + nz) * g
+
+def _spit(r, d=0.07, g=1.0):
+    """Spluttering 'ptfu' - lip burst + fricative puff."""
+    n = N(d); t = T(n)
+    y = bp(white(n, r), 1200, 7000) * np.exp(-t / 0.022) * np.minimum(1, t / 0.003)
+    y += 0.5 * lp(white(n, r), 700) * np.exp(-t / 0.01) * np.minimum(1, t / 0.002) * 2
+    return y * g
+
+def granny_blind(i):
+    """Granny hit in the eyes by a spray: disgusted 'fuu', whiny 'ai-ai-ai', sobbing wail, coughing/spitting."""
+    r = rngs(260 + i)
+    d = (1.35, 1.5, 1.6)[i - 1]
+    n = N(d); t = T(n)
+    buf = np.zeros(n)
+    if i == 1:
+        # "фу-у-у": fricative, then a falling, nasal-ish disgusted groan, then cough + spit
+        add(buf, bp(white(N(0.14), r), 1500, 7000) * np.hanning(N(0.14)) * 0.25, 0.0)
+        dv = 0.62; nv = N(dv); tv = T(nv)
+        amp = np.minimum(1, tv / 0.05) * np.minimum(1, (dv - tv) / 0.1) * (1 + 0.25 * np.sin(2 * np.pi * 6.5 * tv))
+        y = glottal_voice(dv, [(0, 330), (0.12, 440), (dv * 0.6, 390), (dv, 250)],
+                          [(0, "u"), (0.25, "o"), (dv, "u")], r, 0.05, (5.5, 0.06), 0.5, 3.5,
+                          np.clip(amp, 0, 1.3), 1.1, 0)
+        add(buf, y, 0.1, 0.9)
+        add(buf, _cough(r, 0.15, 200, 0.8), 0.82)
+        add(buf, _spit(r, 0.07, 0.35), 0.99)
+        add(buf, _cough(r, 0.13, 230, 0.6), 1.08)
+    elif i == 2:
+        # "ай-ай-ай": three pained yelps, each shorter and higher, then a sniffle-sob
+        starts = (0.0, 0.36, 0.68)
+        lens = (0.34, 0.3, 0.3)
+        peaks = (540, 600, 660)
+        for k in range(3):
+            dk = lens[k]; nk = N(dk); tk = T(nk)
+            amp = np.minimum(1, tk / 0.015) * np.minimum(1, (dk - tk) / 0.07) * (1 + 0.3 * np.sin(2 * np.pi * 9 * tk))
+            y = glottal_voice(dk, [(0, peaks[k] * 0.8), (dk * 0.3, peaks[k]), (dk, peaks[k] * 0.62)],
+                              [(0, "a"), (dk * 0.55, "e"), (dk, "i")], rngs(2620 + k), 0.05, (6.5, 0.06), 0.45, 4.0,
+                              np.clip(amp, 0, 1.3), 1.12, 0)
+            add(buf, y, starts[k] + 0.02, 0.9 + 0.08 * k)
+        # sob/whimper
+        ds = 0.34; ns = N(ds); ts = T(ns)
+        amp = np.minimum(1, ts / 0.03) * np.minimum(1, (ds - ts) / 0.1) * (0.6 + 0.4 * np.sin(2 * np.pi * 12 * ts))
+        y = glottal_voice(ds, [(0, 480), (ds * 0.5, 520), (ds, 360)], [(0, "i"), (ds, "u")], r, 0.07, (11, 0.08),
+                          0.6, 3.0, np.clip(amp, 0, 1.2), 1.1, 1)
+        add(buf, y, 1.05, 0.6)
+        add(buf, bp(white(N(0.1), r), 900, 4500) * np.hanning(N(0.1)) * 0.15, 1.0)   # sniff
+    else:
+        # plaintive rising wail "и-и-и-а-а" with heavy vibrato and a choking cough at the end
+        dw = 1.15; nw = N(dw); tw = T(nw)
+        amp = np.minimum(1, tw / 0.06) * np.minimum(1, (dw - tw) / 0.12)
+        amp = amp * (1 + 0.35 * np.sin(2 * np.pi * 7.5 * tw)) * (0.85 + 0.15 * lp(white(nw, r), 20) * 8)
+        y = glottal_voice(dw, [(0, 360), (0.3, 520), (0.7, 600), (dw, 400)],
+                          [(0, "e"), (0.35, "i"), (0.8, "a"), (dw, "u")], r, 0.05, (6.0, 0.09), 0.5, 3.5,
+                          np.clip(amp, 0, 1.4), 1.14, 1)
+        y2 = glottal_voice(dw, [(0, 540), (0.3, 780), (0.7, 900), (dw, 600)],
+                           [(0, "e"), (0.35, "i"), (0.8, "a"), (dw, "u")], rngs(2630), 0.07, (6.5, 0.1), 0.4, 3.5,
+                           np.clip(amp * 0.7, 0, 1.4), 1.2, 0)
+        add(buf, y + 0.25 * y2, 0.0, 0.85)
+        add(buf, _cough(r, 0.16, 210, 0.85), 1.2)
+        add(buf, _spit(r, 0.07, 0.35), 1.38)
+    buf = reverb(buf, 0.4, 0.1, 5000, 270 + i)
+    return buf
+
+# zipper_down.wav, zipper_up.wav and piss_stream_loop.wav are NOT generated here: they are real CC0
+# recordings (processed offline). See game/assets/audio/SOURCES.md. Do not add them to registry().
 
 # ------------------------------------------------------------------- player
 def footstep_snow(i):
@@ -1203,11 +1290,64 @@ def music_death():
     buf[:, 1] = reverb(sat(R_, 1.4), 2.2, 0.35, 2500, 58)
     return buf * np.clip((3.4 - t) / 0.7, 0, 1)[:, None]
 
+# ----------------------------------------------------------- judgment (drone / hero)
+def drone_buzz_loop():
+    """Angry FPV-drone whine: 4 detuned motors (saw-like partials, RPM wobble), noise, ESC tone.
+    Seamless: every frequency is a multiple of 0.5 Hz and all wobble LFOs have integer cycles in 2 s."""
+    r = rngs(360); L = N(2.0); t = T(L); D = 2.0
+    y = np.zeros(L)
+    motors = ((212.0, 3, 6.0, 0.0), (219.5, 5, 5.0, 1.3), (226.5, 4, 7.0, 2.1), (234.0, 7, 4.0, 4.0))
+    for f0, k, dev, ph0 in motors:
+        w = 2 * np.pi * k / D
+        # analytic phase of f(t) = f0 + dev*sin(w t + ph0) -> integer cycles over the loop
+        phase = f0 * t - dev / w * (np.cos(w * t + ph0) - np.cos(ph0))
+        m = np.zeros(L)
+        for h in range(1, 22):
+            m += np.sin(2 * np.pi * h * phase + 0.7 * h) / h ** 0.85
+        y += m
+    # 2nd-order blade-pass flutter (amplitude modulation, integer cycles)
+    y *= 1 + 0.16 * np.sin(2 * np.pi * 52 * t / D * 2) + 0.08 * np.sin(2 * np.pi * 9 * t / D)
+    # airy rasp and ESC whine
+    rasp = bp(pnoise(L, r), 1800, 7500, 2, True) * 0.55
+    esc = np.sin(2 * np.pi * 2610 * t) * 0.07 + np.sin(2 * np.pi * 3480 * t) * 0.035 * (1 + 0.5 * np.sin(2 * np.pi * 3 * t / D))
+    y = y / 8.0 + rasp * 0.5 + esc
+    y = sat(y, 2.4)
+    y = hp(y, 90, 2, True)
+    y = lp(y, 9000, 2, True)
+    return y
+
+
+def _chime(f, d, g=1.0):
+    n = N(d); t = T(n)
+    y = (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 2 * t) * np.exp(-t / 0.25)
+         + 0.35 * np.sin(2 * np.pi * f * 3.01 * t) * np.exp(-t / 0.12) + 0.2 * square(f, n, 0.3) * np.exp(-t / 0.15))
+    return y * np.minimum(1, t / 0.004) * np.exp(-t / (d * 0.45)) * g
+
+
+def hero_whoosh():
+    """Air whoosh (rising/falling filtered noise) + short bright fanfare, ~1.3 s."""
+    r = rngs(361); n = N(1.3); t = T(n); buf = np.zeros(n)
+    nz = sweep(white(n, r), "bp", 250, 3200, 14, 1.4, curve=lambda u: np.sin(u * np.pi * 0.5) ** 1.3)
+    env = np.sin(np.clip(t / 0.75, 0, 1) * np.pi) ** 2 * np.clip((1.3 - t) / 0.4, 0, 1)
+    wh = nz * env * 2.2
+    # airy whistle riding on the sweep
+    fw = 500 + 1500 * np.clip(t / 0.7, 0, 1) ** 1.5
+    wh += np.sin(2 * np.pi * np.cumsum(fw) / SR) * env * 0.12
+    wh += lp(white(n, r), 160) * env * 1.2
+    add(buf, wh, 0.0, 0.8)
+    # cheerful fanfare: G5 C6 E6, then high G6 sparkle
+    for f, t0, d, g in ((784.0, 0.62, 0.3, 0.45), (1046.5, 0.70, 0.3, 0.45), (1318.5, 0.78, 0.32, 0.5), (1568.0, 0.88, 0.42, 0.7)):
+        add(buf, _chime(f, d, g), t0)
+    add(buf, _chime(3136.0, 0.3, 0.2), 0.9)
+    return reverb(buf, 0.6, 0.12, 6000, 62)
+
+
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop", "drone_buzz_loop"}
 
 def registry():
     reg = {
+        "sword_slash": sword_slash,
         "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
@@ -1221,6 +1361,7 @@ def registry():
         "wind_loop": wind_loop, "crow_1": crow_1, "explosion_big": explosion_big, "explosion_far": explosion_far,
         "music_combat_loop": music_combat_loop, "music_drive_loop": music_drive_loop,
         "music_victory": music_victory, "music_death": music_death,
+        "drone_buzz_loop": drone_buzz_loop, "hero_whoosh": hero_whoosh,
     }
     for i in (1, 2, 3):
         reg[f"hit_flesh_{i}"] = (lambda i=i: hit_flesh(i))
@@ -1228,6 +1369,8 @@ def registry():
     for i in (1, 2, 3, 4):
         reg[f"granny_scream_{i}"] = (lambda i=i: granny_scream(i))
         reg[f"footstep_snow_{i}"] = (lambda i=i: footstep_snow(i))
+    for i in (1, 2, 3):
+        reg[f"granny_blind_{i}"] = (lambda i=i: granny_blind(i))
     for i in (1, 2):
         reg[f"granny_death_{i}"] = (lambda i=i: granny_death(i))
         reg[f"granny_cackle_{i}"] = (lambda i=i: granny_cackle(i))

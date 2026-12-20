@@ -1,0 +1,17 @@
+  Body       1028 tris
+  Payload     362 tris
+  Prop_0      100 tris
+  Blur_0       12 tris
+  Prop_1      100 tris
+  Blur_1       12 tris
+  Prop_2      100 tris
+  Blur_2       12 tris
+  Prop_3      100 tris
+  Blur_3       12 tris
+  Led          36 tris
+  LedGlow      24 tris
+AABB size (x, y-up, z-depth) = 0.503 0.282 0.495 | Godot y range -0.102 0.18
+preview fpv_drone.png projected size 0.613 0.397 ortho_scale 0.699
+preview fpv_drone_under.png projected size 0.606 0.324 ortho_scale 0.691
+ASSET_OK fpv_drone tris=1898
+[('Body', (0.0, 0.0, 0.0), None), ('Payload', (0.0, 0.0, -0.058), None), ('Prop_0', (-0.16, 0.16, 0.047), None), ('Blur_0', (-0.16, 0.16, 0.047), 'Prop_0'), ('Prop_1', (0.16, 0.16, 0.047), None), ('Blur_1', (0.16, 0.16, 0.047), 'Prop_1'), ('Prop_2', (-0.16, -0.16, 0.047), None), ('Blur_2', (-0.16, -0.16, 0.047), 'Prop_2'), ('Prop_3', (0.16, -0.16, 0.047), None), ('Blur_3', (0.16, -0.16, 0.047), 'Prop_3'), ('Led', (0.0, -0.094, 0.0505), None), ('LedGlow', (0.0, -0.094, 0.0505), 'Led')]

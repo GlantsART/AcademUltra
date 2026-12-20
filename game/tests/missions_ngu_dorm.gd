@@ -290,6 +290,10 @@ func _run() -> void:
 	_check(gun.user == _p and _p.mount == gun and not _p.weapons.visible and Game.hud._obj_text.text == "Отбей рейд бабок",
 		"[E] takes the minigun", "user=%s" % gun.user)
 	_check(_p.global_position.distance_to(gun.seat_position()) < 0.05, "he stands behind it")
+	Input.action_press("piss")
+	await _step(30)
+	_check(not _p.piss.visible and not _p.weapons.visible, "F does nothing at the minigun, the guns stay away")
+	Input.action_release("piss")
 	gun.aim_input(Vector2(-5000.0, 0.0))   # a mouse flick far to the left
 	var y0 := gun.yaw
 	await _step(12)

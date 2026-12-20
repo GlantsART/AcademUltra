@@ -4,10 +4,20 @@ extends RefCounted
 
 const MoveFx := preload("res://scripts/movement_effects.gd")
 const MAX_DECALS := 260
+# Piss puddles: a fresh one is PISS_SIZE wide and widens up to PISS_MAX_GROWTH times that in
+# PISS_GROW_TIME seconds of the stream hitting it. The decal box deepens a little as it widens.
+const PISS_SIZE := 0.68
+const PISS_DEPTH := 0.16
+const PISS_MAX_DEPTH := 0.24
+const PISS_MAX_GROWTH := 3.0
+const PISS_GROW_TIME := 9.0
+const PISS_META := &"piss"  # serial of the puddle living in a decal, removed when the pool reuses it
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
 static var _splat_textures: Array[Texture2D] = []
+static var _piss_texture: Texture2D
+static var _piss_serial := 0
 static var _blood_mesh: BoxMesh
 # Small fixed pools for impacts and blood (reuse impact nodes and meshes across shots).
 const POOL_PUFF := 12
@@ -82,6 +92,7 @@ static func reset(new_root: Node3D) -> void:
 	if _splat_textures.is_empty():
 		for i in 5:
 			_splat_textures.append(_make_splat(i))
+		_piss_texture = _make_splat(5, Color(1.0, 0.78, 0.04))
 	var blood_mat := StandardMaterial3D.new()
 	blood_mat.albedo_color = Color(0.6, 0.02, 0.02)
 	blood_mat.roughness = 0.3
@@ -191,7 +202,7 @@ static func _fire_pooled(p: CPUParticles3D, pos: Vector3, dir: Vector3, amount :
 
 
 ## Procedural splat texture: a blob with droplets around it.
-static func _make_splat(seed_i: int) -> Texture2D:
+static func _make_splat(seed_i: int, tint := Color(0.55, 0.02, 0.03)) -> Texture2D:
 	var size := 128
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
@@ -213,7 +224,7 @@ static func _make_splat(seed_i: int) -> Texture2D:
 				v = maxf(v, clampf((r - dd) / 3.0 + 0.5, 0.0, 1.0))
 			if v > 0.0:
 				var shade := 0.75 + 0.25 * rng.randf()
-				img.set_pixel(x, y, Color(0.55 * shade, 0.02, 0.03, v * 0.95))
+				img.set_pixel(x, y, Color(tint.r * shade, tint.g, tint.b, v * 0.95))
 	return ImageTexture.create_from_image(img)
 
 
@@ -270,6 +281,42 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 		at = hit.position
 	else:
 		at.y = 0.0
+	_place_splat(at, size, 1.2, _splat_textures.pick_random())
+
+
+## The stream already hit the floor; use a shallow projection so it doesn't stain nearby legs.
+## Returns the puddle's decal, or null. Its serial is in the PISS_META meta (a puddle is the decal
+## plus that serial, see grow_piss).
+static func piss_splat(at: Vector3) -> Decal:
+	if not is_instance_valid(root) or not _piss_texture:
+		return null
+	var d := _place_splat(at, PISS_SIZE, PISS_DEPTH, _piss_texture)
+	_piss_serial += 1
+	d.set_meta(PISS_META, _piss_serial)
+	return d
+
+
+## Size of a puddle after `age` seconds of being hit: area grows linearly from 1x to
+## PISS_MAX_GROWTH^2 x over PISS_GROW_TIME, so the width grows ~sqrt and reaches the limit.
+static func piss_size(age: float) -> float:
+	var area := lerpf(1.0, PISS_MAX_GROWTH * PISS_MAX_GROWTH, clampf(age / PISS_GROW_TIME, 0.0, 1.0))
+	return PISS_SIZE * sqrt(area)
+
+
+## Grows the puddle `d` to its size at `age`. Returns false, changing nothing, when the decal is gone
+## or was taken over by the pool for another stain (blood, a newer puddle): then it is not this puddle.
+static func grow_piss(d: Decal, serial: int, age: float) -> bool:
+	if not is_instance_valid(d) or d.get_meta(PISS_META, 0) != serial:
+		return false
+	var size := piss_size(age)
+	var depth := lerpf(PISS_DEPTH, PISS_MAX_DEPTH, (size - PISS_SIZE) / (PISS_SIZE * (PISS_MAX_GROWTH - 1.0)))
+	# The box stays on the same ground level while it gets deeper, so a slope doesn't cut the edge off.
+	d.global_position.y += (depth - d.size.y) * 0.25
+	d.size = Vector3(size, depth, size)
+	return true
+
+
+static func _place_splat(at: Vector3, size: float, depth: float, texture: Texture2D) -> Decal:
 	var d: Decal
 	if _decals.size() >= MAX_DECALS:
 		d = _decals.pop_front()
@@ -279,15 +326,17 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 	else:
 		d = Decal.new()
 		root.add_child(d)
-	d.texture_albedo = _splat_textures[randi() % _splat_textures.size()]
-	d.size = Vector3(size, 1.2, size)
+	d.remove_meta(PISS_META)  # a reused decal is no longer anyone's puddle
+	d.texture_albedo = texture
+	d.size = Vector3(size, depth, size)
 	d.modulate = Color(1, 1, 1, 1)
 	d.cull_mask = 1
-	d.global_position = at + Vector3(0, 0.3, 0)
+	d.global_position = at + Vector3.UP * (depth * 0.25)
 	d.rotation = Vector3(0, randf() * TAU, 0)
 	d.upper_fade = 0.2
 	d.lower_fade = 0.3
 	_decals.append(d)
+	return d
 
 
 static func snow_puff(pos: Vector3, normal: Vector3) -> void:

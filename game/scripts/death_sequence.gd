@@ -78,6 +78,8 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 		caption = Game.TEXT_FOREST
 	elif cause == "explosion":
 		caption = Game.TEXT_TIMEOUT
+	elif cause == "drone":
+		caption = Game.TEXT_DRONE
 	Game.set_state(Game.State.DEAD)
 	if Game.hud:
 		Game.hud.show_death(caption, 2.8)

@@ -457,6 +457,7 @@ func _bus_drive() -> void:
 
 func _bus_sound(sound: String, db: float, pitch: float) -> AudioStreamPlayer3D:
 	var a := AudioStreamPlayer3D.new()
+	a.bus = "Effects"
 	a.stream = Audio.get_stream(sound, true)
 	a.unit_size = 12.0
 	a.max_distance = 160.0
