@@ -1088,13 +1088,14 @@ def main():
           f"  ground={W}x{H} squeeze={dict(ks)} keys={[k['id'] for k in keypoints]} t={time.time() - t0:.1f}s")
 
 
-# The story route (IDEAS.md, "СЮЖЕТ"): ordinary granny clearing at each point for now, then the store.
+# The story route (IDEAS.md, "СЮЖЕТ"): granny clearing at each point, then the store. Extras go into the
+# route point as they are: "meeting": N grannies stand in a circle at the point (the director's meeting).
 ROUTE = [
-    ('tsvetnoy_stop', 'Беги к остановке «Цветной проезд»', 12),
-    ('tsvetnoy', 'Иди во дворы Цветного проезда', 18),
-    ('ngu_new', 'Иди к новому корпусу НГУ — его надо отстоять', 25),
-    ('dorm4', 'Пробейся к общаге №4', 30),
-    ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40),
+    ('tsvetnoy_stop', 'Беги к остановке «Цветной проезд»', 16, {}),
+    ('tsvetnoy', 'Иди во дворы Цветного проезда', 18, {'meeting': 12}),
+    ('ngu_new', 'Иди к новому корпусу НГУ — его надо отстоять', 25, {}),
+    ('dorm4', 'Пробейся к общаге №4', 30, {}),
+    ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40, {}),
 ]
 
 
@@ -1128,13 +1129,13 @@ def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sbound
         return p
 
     route = []
-    for key, hint, kills in ROUTE:
+    for key, hint, kills, extra in ROUTE:
         if key not in kp:
             print(f'WARNING: route point {key} missing')
             continue
         p = kp[key]['p'] if key != 'tsvetnoy' else (centre_of('tsvetnoy') or kp[key]['p'])
         q = open_point(p, 2.5)
-        route.append({'id': key, 'pos': r2(q), 'radius': 14, 'hint': hint, 'arena_kills': kills})
+        route.append({'id': key, 'pos': r2(q), 'radius': 14, 'hint': hint, 'arena_kills': kills, **extra})
 
     # the store: the game's "Ярче!" model replaces the OSM box; its front goes on the OSM front wall
     (door, out, _) = fronts['yarche']

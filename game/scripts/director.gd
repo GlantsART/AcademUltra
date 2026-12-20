@@ -8,6 +8,13 @@ enum Phase { INTRO, ROUTE, BUTTON, ESCAPE_FOOT, DRIVE, ENDED }
 const ESCAPE_TIME := 120.0
 const FOREST_WARN := 2.0
 const FOREST_DEATH := 6.5
+const FOREST_AMBUSH_BACK := 1.3    # she appears this far behind his back
+const FOREST_AMBUSH_DELAY := 0.2   # and kills him this soon
+const OBJECTIVE_CLEAR := "Зачистить точку от бабок"
+# grannies' meeting (a route point with "meeting": N): N grannies stand in a circle and talk
+const MEETING_RADIUS := 3.6
+const MEETING_NOTICE := 18.0     # they notice him this close
+const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from this close starts the fight
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
@@ -42,6 +49,9 @@ var _intro_t := 0.0
 var _beep_t := 0.0
 var _mutter: AudioStreamPlayer
 var _spot_used := {}        # bench spot index -> msec when grannies were last seated there
+var _meeting: Array = []    # grannies of the meeting at the current route point, until the fight starts
+var _meeting_wp := -1       # route point whose meeting has been placed
+var _meeting_shot := false  # he fired in sight of the meeting
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -195,7 +205,7 @@ func _route_logic() -> void:
 	if wp_index >= map.waypoints.size():
 		return
 	if arena_active:
-		Game.hud.set_objective_sub("Бабок повержено: %d / %d" % [arena_kills, arena_target])
+		# no granny counter: the point is clear when every one of them is dead
 		if arena_budget <= 0 and alive_count() == 0:
 			arena_active = false
 			Audio.play("hint", -2.0, 0.0)
@@ -205,7 +215,7 @@ func _route_logic() -> void:
 				Game.hud.flash_message("Площадка чиста! Заходи в «Ярче!»")
 				_show_waypoint()
 			else:
-				Game.hud.flash_message("Двор зачищен!")
+				Game.hud.flash_message("Точка зачищена!")
 				_advance()
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
@@ -216,19 +226,96 @@ func _route_logic() -> void:
 		radius = FRONT_RADIUS
 	var d := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
 	Game.hud.set_objective_sub("%d м" % int(d))
+	var k := int(wp.get("arena_kills", 0))
+	var meet := int(wp.get("meeting", 0))
+	if meet > 0:
+		if _meeting_wp != wp_index:
+			_spawn_meeting(pos, meet)
+		if _meeting_alarmed(pos, d):
+			_start_meeting_fight(pos, k)
+			return
 	if d < radius:
 		if _is_store_wp() and not _front_cleared:
 			_start_arena(pos, FRONT_EXTRA, true)
-			Game.hud.set_objective("Перебей всех бабок перед «Ярче!»")
+			_show_clear_objective()
 			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
 			return
-		var k := int(wp.get("arena_kills", 0))
 		if k > 0:
 			_start_arena(pos, k, false)
-			Game.hud.set_objective("Отбейся от бабок!")
+			_show_clear_objective()
 			Game.hud.flash_message("ЗАСАДА!")
 		else:
 			_advance()
+
+
+func _show_clear_objective() -> void:
+	Game.hud.set_objective(OBJECTIVE_CLEAR)
+	Game.hud.set_objective_sub("")
+
+
+# ------------------------------------------------------------------ grannies' meeting
+
+## The meeting: n grannies stand in a circle round the route point, facing each other, and talk.
+func _spawn_meeting(center: Vector3, n: int) -> void:
+	_meeting_wp = wp_index
+	_meeting_shot = false
+	for g in _meeting:
+		if is_instance_valid(g):
+			g.queue_free()
+	_meeting.clear()
+	var a0 := randf() * TAU
+	for i in n:
+		var a := a0 + TAU * i / n
+		var s := Vector3.INF
+		for r: float in [MEETING_RADIUS, MEETING_RADIUS + 1.5, MEETING_RADIUS - 1.2]:
+			s = _snap_nav(center + Vector3(cos(a), 0, sin(a)) * r)
+			if s != Vector3.INF:
+				break
+		if s == Vector3.INF:
+			continue
+		var g := spawn_granny(s, 0, Granny.S.WANDER)
+		g.standing = true
+		g.aggro_radius = 0.0   # the director decides when the meeting notices him (_meeting_alarmed)
+		g.leash = INF
+		var to := center - s
+		g.rotation.y = atan2(to.x, to.z) + PI   # facing the middle of the circle (model front is -Z)
+		_meeting.append(g)
+
+
+## The meeting turns on him when he comes close, when one of them is hit (she screams and the rest
+## start the chase), or when he opens fire in sight of them, however far.
+func _meeting_alarmed(center: Vector3, d: float) -> bool:
+	if d < MEETING_NOTICE or _meeting_shot:
+		return true
+	for g in _meeting:
+		if not is_instance_valid(g) or not g.is_alive() or g.state != Granny.S.WANDER:
+			return true
+	return false
+
+
+func on_player_fired() -> void:
+	if phase != Phase.ROUTE or arena_active or _meeting.is_empty() or _meeting_wp != wp_index:
+		return
+	var c := MapBuilder.v3(map.waypoints[wp_index]["pos"])
+	if player.global_position.distance_to(c) > MEETING_SHOT_DIST:
+		return
+	for g in _meeting:
+		if is_instance_valid(g) and _visible_from_player(g.global_position):
+			_meeting_shot = true
+			return
+
+
+## The whole meeting charges, and more grannies (`k`) come out of the doors and off the benches round
+## the yard. Same objective as any other point.
+func _start_meeting_fight(center: Vector3, k: int) -> void:
+	var meeting := _meeting.filter(func(g): return is_instance_valid(g) and g.is_alive())
+	_meeting.clear()
+	for g in meeting:
+		g.arena = true
+		g.start_chase(false)
+	_start_arena(center, k, false, meeting)
+	_show_clear_objective()
+	Game.hud.flash_message("БАБКИ ЗАМЕТИЛИ ТЕБЯ!")
 
 
 func _is_store_wp() -> bool:
@@ -246,7 +333,8 @@ func _front_point() -> Vector3:
 ## An arena has a fixed number of grannies: those already chasing nearby join it, the rest
 ## arrive in packs from different sides. It ends when all of them are dead, so nobody is
 ## left over to follow the player to the next yard.
-func _start_arena(center: Vector3, k: int, front: bool) -> void:
+## `keep`: grannies that join however far they are (the meeting); with them, `k` more come on top.
+func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> void:
 	arena_active = true
 	arena_center = center
 	_front_stage = front
@@ -255,13 +343,13 @@ func _start_arena(center: Vector3, k: int, front: bool) -> void:
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
-		if g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
+		if keep.has(g) or g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
 			g.arena = true
 			g.start_chase(false)
 			adopted += 1
 		else:
 			g.queue_free()
-	arena_target = adopted + k if front else maxi(k, adopted)
+	arena_target = adopted + k if front or not keep.is_empty() else maxi(k, adopted)
 	arena_budget = arena_target - adopted
 	_marker.visible = false
 	Audio.play("granny_scream_2", 0.0, 0.0)
@@ -365,7 +453,7 @@ func _ambient_spawn(delta: float) -> void:
 	var t := clampf(elapsed / 540.0, 0.0, 1.0)  # ramps up over ~9 minutes
 	var cap := int(lerpf(5.0, 10.0, t))
 	_spawn_t = lerpf(5.5, 3.0, t) * randf_range(0.7, 1.3)
-	var alive := alive_count()
+	var alive := alive_count() - _meeting.size()   # the meeting waits at its point, it is not a stray
 	if alive >= cap:
 		return
 	# keep the next arena (and the store square) for its own wave
@@ -395,7 +483,7 @@ func _despawn_strays(delta: float) -> void:
 	_despawn_t = 1.0
 	var pp := player.global_position
 	for g in grannies:
-		if not is_instance_valid(g) or not g.is_alive() or g.arena:
+		if not is_instance_valid(g) or not g.is_alive() or g.arena or _meeting.has(g):
 			continue
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
@@ -656,20 +744,21 @@ func _forest_check(delta: float) -> void:
 		_forest_ambush()
 
 
+## She appears right behind him, out of sight, and kills him at once: no time to turn, shoot or dodge.
 func _forest_ambush() -> void:
 	_ambush_done = true
 	var fwd := player.forward()
 	fwd.y = 0
-	fwd = fwd.normalized()
-	var p := player.global_position + fwd * 2.4
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	player.controls_enabled = false
+	player.velocity = Vector3(0.0, player.velocity.y, 0.0)   # he stops dead: she is on his back
+	var p := player.global_position - fwd * FOREST_AMBUSH_BACK
 	var g := spawn_granny(p, randi_range(1, 3))
 	g.state = Granny.S.AMBUSH
-	g.look_at(player.global_position, Vector3.UP)
-	g.rotate_y(PI)
+	g.rotation.y = atan2(fwd.x, fwd.z) + PI   # looks where he looks: at his back (model front is -Z)
 	Audio.play("granny_jump", 6.0, 0.0)
 	Audio.play("granny_scream_1", 4.0, 0.0)
-	player.controls_enabled = false
-	get_tree().create_timer(0.35).timeout.connect(func():
+	get_tree().create_timer(FOREST_AMBUSH_DELAY).timeout.connect(func():
 		if is_instance_valid(player) and not player.is_dead:
 			player.kill("forest", g))
 

@@ -173,6 +173,7 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game -
 godot --headless --fixed-fps 60 --path game res://tests/movement_regression.tscn
 godot --path game res://tests/combat_smoke.tscn
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
+godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 ```
 
 Первая команда проверяет движение, в том числе присед на месте, замедление скольжения после
@@ -183,6 +184,8 @@ godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 Третья проверяет приземление на плоскую и скатную крыши, проход под приподнятой частью здания
 и обнаружение преграды между бабкой и игроком. Она также проверяет, как карта определяет, попадает ли
 персонаж при появлении внутрь дома или в стену.
+Четвёртая проверяет полосу леса между городом и внешней стеной, бабку из леса за спиной, задание
+«Зачистить точку от бабок» без счётчика и собрание бабок во дворах Цветного проезда.
 
 В отладочном режиме строки `FIRST_SHOT` отмечают начало первого выстрела из каждого оружия,
 завершение его обработки и отрисовку кадра. При запуске с `--verbose` добавляются отметки

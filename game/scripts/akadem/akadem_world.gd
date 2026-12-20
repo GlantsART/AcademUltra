@@ -60,6 +60,10 @@ var _col_faces := PackedVector3Array()  # props, rinks: committed as one trimesh
 var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of the navigation mesh
 var _store := {}                        # game mode: door, out, half width, depth of the store model
 var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
+var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
+
+const FOREST_BAND := 60.0   # game mode: forest strip between the town outline and the outer wall
+const WALL_HEIGHT := 40.0
 
 
 func build() -> void:
@@ -128,6 +132,29 @@ func build() -> void:
 	print("AKADEM_BUILT ms=", Time.get_ticks_msec() - t0, " buildings=", data.get("buildings", []).size(),
 		" roads=", data.get("roads", []).size(), " trees=", data.get("trees", []).size() / 5,
 		" signs=", data.get("signs", []).size())
+
+
+## The outer wall's outline: the town outline grown by FOREST_BAND in game mode (just the outline otherwise).
+func wall_ring() -> PackedVector2Array:
+	if not game_mode or boundary.size() < 3:
+		return boundary
+	if _wall_ring.is_empty():
+		var best := 0.0
+		for poly in Geometry2D.offset_polygon(boundary, FOREST_BAND, Geometry2D.JOIN_ROUND):
+			var area := absf(_area(poly))   # the outline is the biggest piece (any hole lies inside it)
+			if area > best:
+				best = area
+				_wall_ring = poly
+		if _wall_ring.is_empty():
+			_wall_ring = boundary
+	return _wall_ring
+
+
+static func _area(poly: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in poly.size():
+		s += poly[i].cross(poly[(i + 1) % poly.size()])
+	return s * 0.5
 
 
 func in_play(p: Vector3) -> bool:
@@ -569,7 +596,8 @@ func _build_buildings() -> void:
 				outer = PackedVector2Array()
 				for i in rings[0]:
 					outer.append(pts[int(i)])
-			near = not Geometry2D.intersect_polygons(outer, boundary).is_empty()
+			# (in the game: any area inside the outer wall, so the houses of the forest strip are solid too)
+			near = not Geometry2D.intersect_polygons(outer, wall_ring()).is_empty()
 		_facade(g["play"] if near else g["far"], b, pts, o)
 		g["n_play" if near else "n_far"] += 1
 		if near and game_mode:
@@ -1131,16 +1159,20 @@ func _build_treeline() -> void:
 
 # ------------------------------------------------------------ boundary (invisible) & debug overlays
 
+## The wall stands FOREST_BAND metres outside the town outline: the player can step out of town into the
+## forest (where the director's forest ambush gets him), but not walk off the map. High enough that no
+## shotgun jump clears it.
 func _build_boundary() -> void:
 	var faces := PackedVector3Array()
-	var n := boundary.size()
+	var ring := wall_ring()
+	var n := ring.size()
 	for i in n:
-		var a := boundary[i]
-		var b := boundary[(i + 1) % n]
+		var a := ring[i]
+		var b := ring[(i + 1) % n]
 		var a0 := Vector3(a.x, -1, a.y)
 		var b0 := Vector3(b.x, -1, b.y)
-		var b1 := Vector3(b.x, 8, b.y)
-		var a1 := Vector3(a.x, 8, a.y)
+		var b1 := Vector3(b.x, WALL_HEIGHT, b.y)
+		var a1 := Vector3(a.x, WALL_HEIGHT, a.y)
 		faces.append_array([a0, b0, b1, a0, b1, a1])
 	boundary_body = StaticBody3D.new()
 	boundary_body.name = "Boundary"

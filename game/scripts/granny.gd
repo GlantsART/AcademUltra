@@ -29,6 +29,7 @@ var leash := 55.0             # a chasing granny gives up when the player is thi
 var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
 var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
+var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var speed := 5.6
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
@@ -252,6 +253,7 @@ func start_chase(alarm := false) -> void:
 	if not is_alive() or state == S.AMBUSH:
 		return
 	seated = false
+	standing = false
 	if state == S.WANDER:
 		state = S.CHASE
 		_state_t = 0.0
@@ -312,7 +314,7 @@ func _physics_process(delta: float) -> void:
 					start_chase(false)
 			if dist < (aggro_radius * 0.7 if seated else aggro_radius):
 				start_chase(true)
-			elif seated:
+			elif seated or standing:
 				velocity.x = 0.0
 				velocity.z = 0.0
 			else:

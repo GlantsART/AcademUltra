@@ -215,6 +215,8 @@ func _fire() -> void:
 	Audio.play(String(d["sound"]), -1.0 if d["id"] == "shotgun" else -4.0, 0.05)
 	if d["id"] == "shotgun":
 		_pump_t = 0.0
+	if Game.director and Game.director.has_method("on_player_fired"):
+		Game.director.on_player_fired()
 
 	var muzzle: Node3D = _parts[current]["muzzle"]
 	_flash.global_position = muzzle.global_position
