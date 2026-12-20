@@ -60,6 +60,7 @@ var _col_faces := PackedVector3Array()  # props, rinks: committed as one trimesh
 var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of the navigation mesh
 var _store := {}                        # game mode: door, out, half width, depth of the store model
 var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
+var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
 
 
 func build() -> void:
@@ -326,7 +327,29 @@ static func _lin(hex: String) -> Color:
 	return Color.html(hex).srgb_to_linear()
 
 
+## Only boxes used for solid collision count, never the bounds of a whole shelter or building.
+func in_solid_prop(point: Vector3) -> bool:
+	var chunk := Vector2i(floori(point.x / CHUNK), floori(point.z / CHUNK))
+	for solid: Dictionary in _solid_props.get(chunk, []):
+		if (solid.box as AABB).has_point((solid.inverse as Transform3D) * point):
+			return true
+	return false
+
+
 func _box_faces(xf: Transform3D, box: AABB) -> void:
+	# A fully enclosed capsule touches no triangles. Retain only shells large
+	# enough to contain it; a small inward margin keeps surface contact out.
+	if game_mode:
+		var size := box.size * xf.basis.get_scale()
+		if size[size.min_axis_index()] >= 0.8:
+			var bounds := xf * box
+			var solid := {"inverse": xf.affine_inverse(), "box": box.grow(-0.1)}
+			for x in range(floori(bounds.position.x / CHUNK), floori(bounds.end.x / CHUNK) + 1):
+				for z in range(floori(bounds.position.z / CHUNK), floori(bounds.end.z / CHUNK) + 1):
+					var chunk := Vector2i(x, z)
+					if not _solid_props.has(chunk):
+						_solid_props[chunk] = []
+					_solid_props[chunk].append(solid)
 	var p := box.position
 	var e := box.end
 	var c := [Vector3(p.x, p.y, p.z), Vector3(e.x, p.y, p.z), Vector3(e.x, p.y, e.z), Vector3(p.x, p.y, e.z),

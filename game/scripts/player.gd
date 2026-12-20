@@ -716,7 +716,7 @@ func forward() -> Vector3:
 	return -global_basis.z  # horizontal facing of the body (yaw only), stays valid up to 90° down
 
 
-## cause: "granny" | "forest" | "explosion"
+## cause: "granny" | "forest" | "explosion" | "drone"
 func kill(cause: String, attacker: Node3D = null) -> void:
 	if is_dead:
 		return

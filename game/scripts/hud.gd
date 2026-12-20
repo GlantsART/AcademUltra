@@ -30,6 +30,7 @@ var _small: Label
 var _blood: ColorRect
 var _end_wait := -1.0
 var _msg_t := 0.0
+var _msg_lock := 0.0  # seconds an urgent message still shields the line from ordinary flash_message calls
 
 
 func _ready() -> void:
@@ -262,6 +263,7 @@ func _process(delta: float) -> void:
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	_hitmark.modulate.a = _hit_t / 0.18
 	_blood.color.a = maxf(_blood.color.a - delta * 0.8, 0.0)
+	_msg_lock = maxf(_msg_lock - delta, 0.0)
 	if _msg_t > 0.0:
 		_msg_t -= delta
 		if _msg_t <= 0.0:
@@ -302,7 +304,12 @@ func set_objective_sub(text: String) -> void:
 	_obj_sub.visible = text != ""
 
 
-func flash_message(text: String, time := 2.5) -> void:
+## urgent: the message keeps the line for its whole time; ordinary calls in the meantime are dropped
+## (e.g. the drone warning must not be overwritten by "Двор зачищен!"). Another urgent one replaces it.
+func flash_message(text: String, time := 2.5, urgent := false) -> void:
+	if _msg_lock > 0.0 and not urgent:
+		return
+	_msg_lock = time if urgent else 0.0
 	_msg.text = text
 	_msg_t = time
 	_msg.scale = Vector2.ONE

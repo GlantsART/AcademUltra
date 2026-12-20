@@ -45,6 +45,14 @@ func _ready() -> void:
 	Game.director = director
 	add_child(director)
 
+	var stuck := StuckWatch.new()
+	stuck.name = "StuckWatch"
+	add_child(stuck)
+
+	var cheese := CheeseWatch.new()
+	cheese.name = "CheeseWatch"
+	add_child(cheese)
+
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if not OS.get_cmdline_user_args().is_empty():
 		var dbg: Node = load("res://scripts/debug_tools.gd").new()
