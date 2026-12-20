@@ -5,7 +5,7 @@ enum State { INTRO, PLAY, DRIVE, ENDING, DEAD, WON }
 
 const TEXT_DEATH := "Дни Академа сочтены"
 const TEXT_FOREST := "Ваш страх обрёк Академ на гибель"
-const TEXT_TIMEOUT := "Не успел. Дни Академа сочтены"
+const TEXT_TIMEOUT := "Не успел. Умер героем..."
 const TEXT_WIN := "Родной Академ спасён"
 
 const LAYER_WORLD := 1

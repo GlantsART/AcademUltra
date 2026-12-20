@@ -74,7 +74,7 @@ func setup(v: int, player: Player) -> void:
 
 func _ready() -> void:
 	collision_layer = Game.LAYER_ENEMY
-	collision_mask = Game.LAYER_WORLD
+	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	floor_snap_length = 0.5
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -270,6 +270,7 @@ func _die(dir: Vector3, gibbed: bool) -> void:
 	state = S.DYING
 	_state_t = 0.0
 	collision_layer = 0
+	collision_mask = Game.LAYER_WORLD  # мёртвые тела не упираются в машину
 	for h in hitboxes.values():
 		h.queue_free()
 	hitboxes.clear()
@@ -406,7 +407,7 @@ func _goal_pos() -> Vector3:
 ## Only called once the kill range is already met, so the ray is always short.
 func _wall_between() -> bool:
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.9,
-		target.global_position + Vector3.UP * 0.9, Game.LAYER_WORLD)
+		target.global_position + Vector3.UP * 0.9, Game.LAYER_WORLD | Game.LAYER_VEHICLE)
 	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
