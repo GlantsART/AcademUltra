@@ -705,7 +705,7 @@ func kill(cause: String, attacker: Node3D = null) -> void:
 	is_dead = true
 	controls_enabled = false  # the setter also stops slide/slam and their effects
 	weapons.visible = false
-	velocity = Vector3.ZERO
+	velocity = Vector3(0.0, 0.0 if is_on_floor() else minf(velocity.y, 0.0), 0.0)  # in the air the body keeps falling, see DeathSequence
 	_snow.reparent(get_parent())
 	died.emit(cause)
 	DeathSequence.play(self, cause, attacker)

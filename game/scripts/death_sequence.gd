@@ -6,6 +6,7 @@ extends Node
 var head: RigidBody3D
 var cam: Camera3D
 var body: Node3D
+var _faller: Player  # killed in the air: falls until it lands, then the body topples
 var t := 0.0
 var _look_target := Vector3.ZERO
 var _settled_basis := Basis.IDENTITY
@@ -45,7 +46,10 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 	Effects.blood_spurt(body, neck, Vector3.UP, 5.0)
 	Effects.blood_burst(eye, Vector3.UP + away, 80, true)
 	player.collision_layer = 0
-	player.collision_mask = 0
+	if player.is_on_floor():
+		player.collision_mask = 0
+	else:
+		_faller = player   # keeps its world / vehicle mask and falls on until it lands (_physics_process)
 
 	# the head
 	head = RigidBody3D.new()
@@ -79,24 +83,45 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 		Game.hud.show_death(caption, 2.8)
 	get_tree().create_timer(2.8).timeout.connect(func(): Audio.play("music_death", -2.0, 0.0))
 
-	# body falls after a couple of seconds
+	# on the ground the body falls after a couple of seconds, in the air right after it lands
+	if _faller == null:
+		_topple(1.9)
+	_look_target = body.global_position + Vector3.UP * 0.9
+
+
+## The headless body collapses after `delay` seconds.
+func _topple(delay: float) -> void:
 	var fall_dir := -1.0 if randf() < 0.5 else 1.0
 	var tw := body.create_tween()
-	tw.tween_interval(1.9)
+	tw.tween_interval(delay)
 	tw.tween_callback(func(): Audio.play_at("land", body.global_position, 2.0))
 	tw.tween_property(body, "rotation:x", fall_dir * 1.5, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(body, "position:y", body.position.y + 0.12, 0.55)
 	tw.tween_callback(func():
 		Effects.ground_splat(body.global_position + body.global_basis.z * -fall_dir * 0.6, 2.6)
 		Audio.play_at(Audio.pick("gore_splat", 3), body.global_position, 0.0))
-	_look_target = body.global_position + Vector3.UP * 0.9
+
+
+## A player killed in the air falls to the ground as a normal capsule; the body model follows it.
+func _physics_process(delta: float) -> void:
+	if _faller == null or not is_instance_valid(_faller):
+		return
+	_faller.velocity.y -= Player.GRAVITY * delta
+	_faller.move_and_slide()
+	body.global_position = _faller.global_position
+	if _faller.is_on_floor():
+		_faller.velocity = Vector3.ZERO
+		_faller.collision_mask = 0
+		_faller = null
+		_topple(0.0)
 
 
 func _process(delta: float) -> void:
 	if head == null or not is_instance_valid(head):
 		return
 	t += delta
-	_look_target = body.global_position + Vector3.UP * (0.9 if t < 2.0 else 0.3)
+	# aim at the chest, lower as the body tilts (also right after an early landing)
+	_look_target = body.global_position + Vector3.UP * lerpf(0.9, 0.3, clampf(absf(body.rotation.x) / 1.5, 0.0, 1.0))
 	# first the head tumbles freely (camera follows the rigid body), then it settles lying on its side
 	if t > 0.9:
 		var k := clampf((t - 0.9) / 1.4, 0.0, 1.0)
