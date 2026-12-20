@@ -38,10 +38,8 @@ func _ready() -> void:
 	_model = JudgmentModels.drone()
 	add_child(_model)
 	for i in 4:
-		var prop := _model.find_child("Prop_%d" % i, true, false) as Node3D
-		if prop:
-			_props.append(prop)
-	_led = _model.find_child("Led", true, false) as Node3D
+		_props.append(JudgmentModels.drone_part(_model, "Prop_%d" % i))   # index i = prop i (null if missing)
+	_led = JudgmentModels.drone_part(_model, "Led")
 	_buzz = AudioStreamPlayer3D.new()
 	_buzz.name = "Buzz"
 	_buzz.stream = Audio.get_stream("drone_buzz_loop", true)
@@ -121,6 +119,8 @@ func _orient(delta: float) -> void:
 
 func _animate(delta: float, dist: float) -> void:
 	for i in _props.size():
+		if _props[i] == null:
+			continue
 		_props[i].rotate_object_local(Vector3.UP, (1.0 if i % 2 == 0 else -1.0) * 120.0 * delta)
 	if _led:
 		_led.visible = fmod(_t, 0.3) < 0.15

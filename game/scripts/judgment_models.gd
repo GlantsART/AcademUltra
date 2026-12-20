@@ -82,6 +82,79 @@ static func _node(parent: Node3D, node_name: String, pos := Vector3.ZERO) -> Nod
 ## Led (red emissive node, toggle `visible` to blink). Prop order: 0 front-left, 1 front-right,
 ## 2 rear-left, 3 rear-right.
 static func drone() -> Node3D:
+	if Models.exists("fpv_drone"):
+		var model := _drone_from_glb()
+		if model:
+			return model
+		push_warning("fpv_drone.glb is unusable (failed to load or Prop_0..3 / Led missing): procedural drone")
+	return _drone_procedural()
+
+
+## The Blender model (blender/scripts/prop_drone.py): Prop_0..3 with a Blur_i child each, Led (+ LedGlow).
+## No cameras/lights/collisions are expected; strip them anyway. Translucent discs and the LED do not
+## cast shadows. Returns null if the model failed to load (Models.instance then hands out its stand-in
+## cube) or lacks a required part, so the caller can fall back to the procedural drone.
+static func _drone_from_glb() -> Node3D:
+	var root := Models.instance("fpv_drone")
+	if root == null:
+		return null
+	root.name = "FpvDrone"
+	_strip_non_visual(root)
+	var ok := _has_visual_mesh(root) and drone_part(root, "Led") != null
+	for i in 4:
+		ok = ok and drone_part(root, "Prop_%d" % i) != null
+	if not ok:
+		root.free()
+		return null
+	for n in _descendants(root):
+		var nm := String(n.name)
+		if n is GeometryInstance3D and (nm.begins_with("Blur") or nm.begins_with("Led")):
+			(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return root
+
+
+## A drone part by exact name (Prop_0..3, Led, ...). Besides the exact name only the Godot glTF importer's
+## own de-duplication (a second node "Led" becomes "Led2", "Led3"...) is accepted, and only for names that do
+## not end in a digit: "Prop_1" + "2" would be indistinguishable from "Prop_12", and "LedGlow" is not "Led".
+static func drone_part(root: Node, part_name: String) -> Node3D:
+	var exact := Models.find(root, part_name)
+	if exact:
+		return exact
+	if part_name.is_empty() or part_name.right(1).is_valid_int():
+		return null
+	for n in _descendants(root):
+		var nm := String(n.name)
+		if n is Node3D and nm.begins_with(part_name):
+			var rest := nm.substr(part_name.length())
+			if rest.is_valid_int() and rest.to_int() >= 2 and not rest.begins_with("0") and not rest.begins_with("+") and not rest.begins_with("-"):
+				return n as Node3D
+	return null
+
+
+static func _has_visual_mesh(root: Node) -> bool:
+	for n in _descendants(root):
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			return true
+	return false
+
+
+static func _descendants(n: Node) -> Array:
+	var out: Array = []
+	for c in n.get_children():
+		out.append(c)
+		out.append_array(_descendants(c))
+	return out
+
+
+static func _strip_non_visual(root: Node) -> void:
+	for n in _descendants(root):
+		if is_instance_valid(n) and (n is Camera3D or n is Light3D or n is CollisionObject3D or n is CollisionShape3D):
+			n.get_parent().remove_child(n)
+			n.free()
+
+
+## Fallback when fpv_drone.glb is missing.
+static func _drone_procedural() -> Node3D:
 	var root := Node3D.new()
 	root.name = "FpvDrone"
 	var carbon := _m(Color(0.06, 0.06, 0.07), 0.45)
