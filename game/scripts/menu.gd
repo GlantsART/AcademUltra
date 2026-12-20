@@ -107,7 +107,7 @@ func _unhandled_input(event:InputEvent) -> void:
 
 func _back() -> void:
 	if action:
-		action.set_process(true)
+		action.set_overlay(false)
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_ALL
@@ -171,7 +171,7 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 
 func _panel(title:String) -> VBoxContainer:
 	if not resume_mode:
-		action.set_process(false)
+		action.set_overlay(true)
 		paint.set_shader_parameter("hovered",-1)
 	for child in stage.get_children():
 		if child is Button:

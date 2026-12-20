@@ -337,6 +337,21 @@ def ak_shot():
     y = reverb(y, 0.35, 0.18, 3500, 11)
     return y
 
+def sword_slash():
+    """Fast blade pass, percussive cut and short inharmonic steel ring."""
+    r = rngs(928)
+    n = N(0.50)
+    t = T(n)
+    swing = np.exp(-((t - 0.060) / 0.038)**2)
+    air = bp(white(n, r), 260, 2100) + 0.32 * bp(white(n, r), 3400, 9800)
+    whistle = sine_f(1750 - 1420 * np.clip(t / 0.115, 0, 1))
+    x = swing * (2.1 * air + 0.11 * whistle)
+    edge = metal_hit([1167, 2051, 3217, 4943, 7671], [0.076, 0.119, 0.075, 0.049, 0.027],
+                     n, r, 0.66, (1700, 12000), 0.013, [0.3, 0.48, 0.32, 0.17, 0.08])
+    add(x, edge, 0.067, 0.82)
+    add(x, thud(n, 265, 64, 0.018, 0.034, 0.58, r, 1300), 0.068, 0.96)
+    return reverb(np.tanh(x * 1.5), 0.35, 0.055, seed=929)
+
 def shotgun_shot():
     r = rngs(102); n = N(0.95); t = T(n)
     crack = hp(white(n, r), 1200) * np.exp(-t / 0.009) * 1.6
@@ -1208,6 +1223,7 @@ LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "sl
 
 def registry():
     reg = {
+        "sword_slash": sword_slash,
         "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
