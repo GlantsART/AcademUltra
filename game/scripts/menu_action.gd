@@ -2,6 +2,7 @@ extends Node2D
 ## Отдельный трёхмерный мир в координатах постера, без зависимости от игровой камеры.
 const Shapes := preload("res://scripts/menu_shapes.gd")
 const Body := preload("res://scripts/menu_body.gd")
+const Batch := preload("res://scripts/menu_batch.gd")
 const GrannyModel := preload("res://scripts/menu_granny.gd")
 const ART := preload("res://assets/ui/menu.png")
 const VIEW := Vector2i(1200,1210)
@@ -33,7 +34,11 @@ var figures: Array[Figure] = []
 var bodies: Array[Body] = []
 var jets: Array[Jet] = []
 var drops: Array[Drop] = []
-var stains: Array[Drop] = []
+var stains := Batch.new(Color("720f25"),1024)
+var blood := Batch.new(Color("bb0819"),512)
+var trails := Batch.new(Color("bb0819"),512,false)
+var ice := Batch.new(Color("b9bee4"),256)
+var flakes := Batch.new(Color(0.83,0.9,1,0.45),110)
 var gun := _outline(Shapes.GUN)
 var flash := 0.0
 var snow: Array[Vector2] = []
@@ -41,6 +46,7 @@ var view := SubViewport.new()
 var world := Node3D.new()
 var camera := Camera3D.new()
 var foreground := Node2D.new()
+var kicked_snow := Node2D.new()
 var moving := true
 
 func _outline(coords: Array) -> PackedVector2Array:
@@ -61,6 +67,9 @@ func _ready() -> void:
 	camera.fov = rad_to_deg(2*atan(VIEW.y*0.5/GrannyModel.FOCAL))
 	world.add_child(camera)
 	var sprite := Sprite2D.new()
+	add_child(kicked_snow)
+	kicked_snow.draw.connect(_draw_kicked_snow)
+	add_child(stains)
 	sprite.texture = view.get_texture()
 	sprite.centered = false
 	sprite.position = OFFSET
@@ -72,7 +81,11 @@ func _ready() -> void:
 	world.add_child(floor_body)
 	for variant in [GrannyModel.GREEN,GrannyModel.RED,GrannyModel.BLUE]:
 		_add_granny(variant)
+	add_child(trails)
+	add_child(blood)
+	add_child(ice)
 	add_child(foreground)
+	add_child(flakes)
 	foreground.draw.connect(_foreground)
 	for i in 110:
 		snow.append(Vector2(randf_range(450,1670),randf_range(140,941)))
@@ -144,6 +157,7 @@ func _hit(f: Figure, b: Body) -> void:
 
 func _collapse(f: Figure) -> void:
 	figures.erase(f)
+	kicked_snow.queue_redraw()
 	var torso: Body = f.parts.torso
 	for b: Body in f.parts.values():
 		if b != torso:
@@ -160,6 +174,7 @@ func _collapse(f: Figure) -> void:
 func _blast(f: Figure) -> void:
 	moving = true
 	figures.erase(f)
+	kicked_snow.queue_redraw()
 	Audio.play("shotgun_shot",-5)
 	flash = 0.13
 	for i in 74:
@@ -241,14 +256,33 @@ func _particles(dt: float) -> void:
 		if d.pos.y <= 0:
 			d.pos.y = 0
 			if not d.ice:
-				stains.append(d)
+				var r := d.radius*GrannyModel.FOCAL/(-d.pos.z)*2.45
+				stains.put(_screen(d.pos),Vector2(r,r*0.36),-0.12)
 			drops.remove_at(i)
+	stains.flush()
+	blood.count = 0
+	trails.count = 0
+	ice.count = 0
+	for d in drops:
+		var p := _screen(d.pos)
+		var r := d.radius*GrannyModel.FOCAL/(-d.pos.z)
+		if d.ice:
+			ice.put(p,Vector2.ONE*r*1.5)
+		else:
+			var tail := _screen(d.pos-d.speed*0.019)-p
+			trails.put(p+tail*0.5,Vector2(tail.length()*0.5,r*0.75),tail.angle())
+			blood.put(p,Vector2.ONE*r)
+	blood.flush()
+	trails.flush()
+	ice.flush()
 
 func _physics_process(dt: float) -> void:
 	if not moving:
 		return
 	moving = false
 	for f in figures:
+		if f.flinch > 0:
+			kicked_snow.queue_redraw()
 		var leg: Body = f.parts.get("leg_l",f.parts.get("leg_r"))
 		var target := leg.lowest_point() + f.drop if f.flinch==0 else f.drop
 		f.drop = move_toward(f.drop,target,dt*2.1)
@@ -272,17 +306,22 @@ func _physics_process(dt: float) -> void:
 				for i in 10:
 					_drop(Vector3(b.position.x,0,b.position.z),Vector3(randf_range(-1.3,1.3),
 						randf_range(0.45,1.6),randf_range(-0.6,0.9)),true)
-	_particles(dt)
+	if not jets.is_empty() or not drops.is_empty():
+		_particles(dt)
 	moving = moving or not jets.is_empty() or not drops.is_empty()
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	queue_redraw()
 
 func _process(dt: float) -> void:
-	flash = maxf(0,flash-dt)
+	if flash > 0:
+		flash = maxf(0,flash-dt)
+		foreground.queue_redraw()
+	flakes.count = 0
 	for i in snow.size():
 		var p := snow[i] + Vector2(-16,38+i%5*18)*dt
 		snow[i] = Vector2(wrapf(p.x,450,1672),wrapf(p.y,140,941))
-	foreground.queue_redraw()
+		flakes.put(snow[i],Vector2.ONE*(1+i%3))
+	flakes.flush()
 
 func _screen(p: Vector3) -> Vector2:
 	var v := p - GrannyModel.CAMERA
@@ -295,6 +334,8 @@ func _draw() -> void:
 		if hull.size()>3:
 			draw_colored_polygon(hull,SHADOW)
 	draw_set_transform(Vector2.ZERO)
+
+func _draw_kicked_snow() -> void:
 	for f in figures:
 		var foot: Body = f.parts.get("leg_l",f.parts.get("leg_r"))
 		var ground := _screen(Vector3(foot.position.x,0,foot.position.z))
@@ -307,22 +348,11 @@ func _draw() -> void:
 			var r := rng.randf_range(2,10)*ratio
 			var left := p+Vector2(-1,0)*r
 			var right := p+Vector2(0.95,0.35)*r
-			draw_colored_polygon(PackedVector2Array([left,p+Vector2(-0.4,-1)*r,
+			kicked_snow.draw_colored_polygon(PackedVector2Array([left,p+Vector2(-0.4,-1)*r,
 				p+Vector2(0.54,-0.64)*r,right]),Color("abb3de"))
-			draw_colored_polygon(PackedVector2Array([left,right,p+Vector2(0,0.81)*r]),Color("7884b8"))
-	for d in stains:
-		draw_set_transform(_screen(d.pos), -0.12, Vector2(1,0.36))
-		draw_circle(Vector2.ZERO, d.radius*GrannyModel.FOCAL/(-d.pos.z)*2.45, Color("720f25"))
+			kicked_snow.draw_colored_polygon(PackedVector2Array([left,right,p+Vector2(0,0.81)*r]),Color("7884b8"))
 
 func _foreground() -> void:
-	for d in drops:
-		var p := _screen(d.pos)
-		var r := d.radius*GrannyModel.FOCAL/(-d.pos.z)
-		if d.ice:
-			foreground.draw_circle(p,r*1.5,Color("b9bee4"))
-		else:
-			foreground.draw_line(p,_screen(d.pos-d.speed*0.019),Color("bb0819"),r*1.5,true)
-			foreground.draw_circle(p,r,Color("bb0819"))
 	for coords in [Shapes.RAIL, Shapes.SHOOTER]:
 		var outline := _outline(coords)
 		var uv := PackedVector2Array()
@@ -332,5 +362,3 @@ func _foreground() -> void:
 	if flash>0:
 		for i in 4:
 			foreground.draw_circle(Vector2(867,472),(50+i*38)*flash*8,Color(1,0.69,0.22,flash))
-	for i in snow.size():
-		foreground.draw_circle(snow[i],1+i%3,Color(0.83,0.9,1,0.45))
