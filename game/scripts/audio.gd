@@ -35,10 +35,13 @@ func get_stream(sound: String, loop := false) -> AudioStream:
 	var key := sound + ("#loop" if loop else "")
 	if _cache.has(key):
 		return _cache[key]
-	var path := DIR + sound + ".wav"
+	var path := DIR + sound + (".ogg" if sound == "menu_theme" else ".wav")
 	var s: AudioStream = null
 	if ResourceLoader.exists(path):
 		s = load(path)
+		if s is AudioStreamOggVorbis:
+			s = s.duplicate()
+			(s as AudioStreamOggVorbis).loop = loop
 		if s is AudioStreamWAV:
 			var src := s as AudioStreamWAV
 			# One-shot already imported without a loop: use the shared resource as is (no duplicate, no mutation).

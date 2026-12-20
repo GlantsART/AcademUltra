@@ -71,7 +71,7 @@ func _ready() -> void:
 		stage.add_child(b)
 		if i == 0:
 			b.grab_focus()
-	Audio.play_music("music_combat_loop",true,-21)
+	Audio.play_music("menu_theme",true,-12)
 
 func _resize() -> void:
 	var view := get_viewport().get_visible_rect().size
@@ -224,17 +224,52 @@ func _home() -> void:
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")
-	var space := Control.new()
-	space.custom_minimum_size.y = 62
-	box.add_child(space)
-	var team := _label(box,"Abstergo Team",89)
+	box.add_theme_constant_override("separation",8)
+	var team := _label(box,"Abstergo Team",72)
 	team.add_theme_font_override("font",headline)
 	team.draw.connect(func(): _brush(team,Rect2(0,team.size.y,460,6),RED,4))
-	var role := _label(box,"\nРАЗРАБОТЧИКИ",29)
+	var role := _label(box,"РАЗРАБОТЧИКИ",25)
 	role.add_theme_font_override("font",headline)
 	role.modulate = RED
-	for person in ["Keker111222","Lirow_Dango"]:
-		_label(box,person,47).add_theme_font_override("font",headline)
+	for person in ["KekerDev","Lirow_Dango"]:
+		_label(box,person,40).add_theme_font_override("font",headline)
+
+	var toggle := Button.new()
+	toggle.text = "Секретные разработчики ►"
+	toggle.toggle_mode = true
+	toggle.flat = true
+	toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	toggle.add_theme_font_size_override("font_size",24)
+	toggle.add_theme_color_override("font_color",Color("97939c"))
+	toggle.add_theme_color_override("font_pressed_color",Color("b6afb9"))
+	toggle.add_theme_color_override("font_hover_color",Color.WHITE)
+	for state in ["normal","pressed","hover","hover_pressed"]:
+		toggle.add_theme_stylebox_override(state,StyleBoxEmpty.new())
+	box.add_child(toggle)
+	var list := VBoxContainer.new()
+	list.hide()
+	list.add_theme_constant_override("separation",6)
+	box.add_child(list)
+	var claude := preload("res://assets/ui/claude.svg")
+	var chatgpt := preload("res://assets/ui/openai.svg")
+	var deepseek := preload("res://assets/ui/deepseek.svg")
+	for entry in [[claude,"Claude Sonnet 5.5"],[claude,"Claude Opus 5.5"],
+			[chatgpt,"ChatGPT Sol 6.2"],[chatgpt,"ChatGPT Astra 6.3"],
+			[deepseek,"DeepSeek v4.1 Flash 1214"]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",16)
+		list.add_child(row)
+		var logo := TextureRect.new()
+		logo.texture = entry[0]
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo.custom_minimum_size = Vector2(36,36)
+		row.add_child(logo)
+		_label(row,entry[1],25)
+	toggle.toggled.connect(func(open:bool):
+		list.visible = open
+		toggle.text = "Секретные разработчики " + ("▼" if open else "►"))
 	_footer(box)
 
 func _row(box:Control,title:String) -> HBoxContainer:
