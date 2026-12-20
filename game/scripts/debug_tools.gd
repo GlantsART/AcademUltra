@@ -4,20 +4,24 @@ extends Node
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
+##   --mission=1..N|yarche|button|escape|drive  start right before that part of the story (skips the intro;
+##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 ## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
 
 var args := {}
 var frame := 0
 var _car_start := Vector3.ZERO
+var _fire_hold := 0
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = -100   # simulated input must land before the weapons read it
+	process_physics_priority = -100   # (process_priority does not affect _physics_process)
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
-		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+		args[kv[0]] = kv[1] if kv.size() > 1 else ("" if kv[0] == "mission" else "1")   # bare --mission is a mistake
 	print("DEBUG args: ", args)
 
 
@@ -47,9 +51,9 @@ func _process(_delta: float) -> void:
 	if frame == 5:
 		if args.has("novsync"):
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-		if args.has("skipintro"):
-			Audio.stop_all()
-			d._end_intro()
+		var started := args.has("mission") and _start_mission(d, p, String(args["mission"]))
+		if not started and args.has("skipintro"):
+			d.skip_intro()
 		_apply_view(args.get("view", "player"))
 		if args.has("grannies"):
 			var n := int(args["grannies"])
@@ -105,9 +109,7 @@ func _process(_delta: float) -> void:
 			p.global_position = Vector3(obj.x, 0.3, obj.z) + Vector3(-6, 0, 0)
 			print("AMBIENT teleported towards objective")
 	if args.has("shoot") and frame > 30 and frame % 20 == 0:
-		Input.action_press("fire")
-	elif args.has("shoot"):
-		Input.action_release("fire")
+		_fire_pulse()
 	if args.has("kill") and frame == 60:
 		p.kill("granny", null)
 	if args.has("restarttest") and frame == 200 and not Engine.has_meta("restarted"):
@@ -123,6 +125,25 @@ func _process(_delta: float) -> void:
 			img.save_png(String(args["shot"]))
 			print("SHOT saved ", args["shot"], " fps=", Engine.get_frames_per_second(), " grannies=", d.alive_count(), " kills=", Game.kills)
 		get_tree().quit()
+
+
+## Simulated click: "fire" is held for exactly one physics step, which is when Weapons reads it.
+func _fire_pulse() -> void:
+	Input.action_press("fire")
+	_fire_hold = 2
+
+
+func _physics_process(_delta: float) -> void:
+	# runs before Player/Weapons in the tree: release lands before the next read
+	if _fire_hold > 0:
+		_fire_hold -= 1
+		if _fire_hold == 0:
+			Input.action_release("fire")
+	# the tick after the shot still carries the impulse (Player has not moved yet)
+	var p: Player = Game.player
+	if p and args.has("_fire_y0") and not args.has("_jump") and p.weapons._cooldown > 0.0:
+		print("FLOW shotgun at feet: vel=%s y0=%.2f" % [p.velocity, float(args["_fire_y0"])])
+		args["_jump"] = args["_fire_y0"]
 
 
 ## Store finale: front-square arena -> quiet store -> crowd outside -> shotgun jump.
@@ -157,11 +178,9 @@ func _flow_test(d: Director, p: Player) -> void:
 		p.set_look(p.rotation.y, -1.45)
 		p.weapons.switch_to(0)
 	if args.has("_btn") and frame == int(args["_btn"]) + 200:
-		var y0 := p.global_position.y
+		args["_fire_y0"] = p.global_position.y
 		p.weapons._cooldown = 0.0
-		p.weapons._fire()
-		print("FLOW shotgun at feet: vel=%s y0=%.2f" % [p.velocity, y0])
-		args["_jump"] = y0
+		_fire_pulse()   # the shot happens in the next physics step; reported in _physics_process
 	if args.has("_jump") and frame == int(args["_btn"]) + 225:
 		print("FLOW after jump: height gain=%.2f" % (p.global_position.y - float(args["_jump"])))
 
@@ -226,6 +245,93 @@ func _escape_test(d: Director, p: Player) -> void:
 	if frame % 60 == 0:
 		print("ESCAPE f=%d pos=%s speed=%.1f left=%.0f m timer=%.1f in_town=%s" % [frame, c.global_position, c.linear_velocity.length(),
 			d._highway_progress(c.global_position).y, d.timer_left, Game.map.in_town(c.global_position)])
+
+
+## --mission: puts the player right before a part of the story and brings the Director there through
+## its own steps; nothing is played automatically. Returns false (normal start) for an unknown value.
+func _start_mission(d: Director, p: Player, value: String) -> bool:
+	var m: MapBuilder = Game.map
+	if m.waypoints.is_empty() or m.yarche == null:
+		push_warning("--mission: the map has no waypoints or no store")
+		return false
+	var key := value.to_lower()
+	var last := m.waypoints.size() - 1
+	var idx := -1
+	if key.is_valid_int() and int(key) >= 1 and int(key) <= last + 1:
+		idx = int(key) - 1
+	elif key == "yarche":
+		idx = last
+	elif not ["button", "escape", "drive"].has(key):
+		push_warning("--mission='%s' is unknown. Use 1..%d, yarche, button, escape or drive. Normal start." % [value, last + 1])
+		return false
+	var door := m.yarche_door
+	var out := door - m.yarche.global_position   # from the store outwards, as in Director._front_point
+	out.y = 0.0
+	out = out.normalized()
+	if idx >= 0:
+		# outside the activation radius, on the side of the previous point (the start for the first one)
+		var front := idx == last
+		var target := d._front_point() if front else MapBuilder.v3(m.waypoints[idx]["pos"])
+		var radius := Director.FRONT_RADIUS if front else float(m.waypoints[idx].get("radius", 12.0))
+		var prev := m.spawn_xf.origin if idx == 0 else MapBuilder.v3(m.waypoints[idx - 1]["pos"])
+		var back := out if front else prev - target
+		back.y = 0.0
+		back = back.normalized() if back.length() > 0.1 else out
+		if not _place(p, target + back * (radius + 6.0), back, door if front else target):
+			return false
+		d.skip_intro(idx)
+		return true
+	var button := m.red_button.global_position
+	var to_door := door - button
+	to_door.y = 0.0
+	to_door = to_door.normalized()
+	var placed := true
+	match key:
+		"button":   # inside by the entrance, facing the button
+			placed = _place(p, door - out * 6.0, -out, button, true)
+		"escape":   # at the button, facing the exit
+			placed = _place(p, button + to_door * 1.2, to_door, door, true)
+		_:   # drive: next to the car
+			p.global_position = Game.car.global_position + Game.car.global_basis.x * 2.0
+	if not placed:
+		return false
+	d._front_cleared = true   # the square is clear: past the last waypoint the button phase starts
+	d.skip_intro(m.waypoints.size())
+	if key != "button":
+		d._press_button()
+	if key == "drive":
+		d._spawn_escape_crowd()
+		d._enter_car()
+	return true
+
+
+## Puts the player on a free spot near `pos` and looks at `focus`. False (and a warning) if there is none.
+func _place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, inside := false) -> bool:
+	var spot := _free_spot(p, pos, along, inside)
+	if spot == Vector3.INF:
+		push_warning("--mission: no free spot near %s, normal start" % pos)
+		return false
+	p.global_position = spot
+	p.velocity = Vector3.ZERO
+	var to := focus - spot
+	p.set_look(atan2(-to.x, -to.z), -0.05)
+	return true
+
+
+## The wanted point or the nearest free one (further along `along`, then aside); Vector3.INF if none. The
+## player's capsule is tested 0.2 m above the ground, then 1.2 m as a fallback; any overlap counts as busy.
+func _free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
+	var m: MapBuilder = Game.map
+	var side := along.cross(Vector3.UP)
+	for y in [0.2, 1.2]:
+		for push in [0.0, 3.0, 6.0]:
+			for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
+				var c: Vector3 = pos + along * push + side * shift
+				c.y = y
+				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside \
+						and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
+					return c
+	return Vector3.INF
 
 
 func _nearest(d: Director, p: Player) -> float:

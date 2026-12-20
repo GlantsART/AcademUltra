@@ -593,6 +593,62 @@ def dash():
     env = np.minimum(1, t / 0.06) * np.exp(-np.maximum(t - 0.1, 0) / 0.16)
     return w * env * 1.5 + 0.2 * lp(white(n, r), 300) * env
 
+def slam_snow():
+    """Hard slam into snow: low body + mid thump (audible on laptop speakers) + ice crunch + powder cloud."""
+    r = rngs(314); n = N(0.6); t = T(n)
+    # body: pitch-dropping sub plus a mid "knock" that survives small speakers
+    body = sine_f(penv(95, 38, 0.05, n)) * np.exp(-t / 0.13) * 1.5
+    knock = sine_f(penv(260, 120, 0.03, n)) * np.exp(-t / 0.08) * 1.3
+    low_nz = lp(white(n, r), 650) * np.exp(-t / 0.08) * np.minimum(1, t / 0.002) * 2.6
+    body = sat(body + knock + low_nz, 1.6)
+    # impact transient
+    click = hp(white(n, r), 1800) * np.exp(-t / 0.012) * 1.1
+    # crunch: dense ice-crystal grains, strongest right after impact
+    crunch = np.zeros(n)
+    for _ in range(70):
+        tt = abs(r.normal(0.0, 0.085)) + 0.004
+        m = N(r.uniform(0.004, 0.016))
+        g = bp(white(m, r), r.uniform(1400, 3500), r.uniform(6000, 11000)) * np.hanning(m)
+        j = N(tt)
+        if j + m < n:
+            crunch[j:j + m] += g * r.uniform(0.35, 1.0) * np.exp(-tt / 0.11)
+    # powder cloud: soft fine-snow puff, blooms slightly after the hit and sinks in brightness
+    puff = sweep(white(n, r), "bp", 5500, 1400, 8, 1.8, curve=lambda u: np.minimum(1, u * 1.4) ** 0.8)
+    puff *= np.minimum(1, t / 0.02) * np.exp(-t / 0.2) * 0.9
+    y = body + click * 0.7 + crunch * 1.5 + puff * 0.85
+    return sat(y, 1.15)
+
+def slide_snow_loop():
+    """Seamless (circular) slide over snow: soft hush, ice granules, small bumps. No whistle, no steady rumble."""
+    r = rngs(315); L = N(2.4)
+    def slow(fc, depth, seed):
+        m = lp(pnoise(L, rngs(seed)), fc, 2, True)
+        m = m / (np.max(np.abs(m)) + 1e-9)
+        return 1 + depth * m
+    # hush: band-limited, no sharp resonance, amplitude wanders irregularly
+    hush = bp(pnoise(L, r), 500, 4200, 2, True)
+    hush = hush * np.clip(slow(7, 0.5, 3151) * slow(2.5, 0.25, 3152), 0.15, 2.0)
+    air = hp(pnoise(L, r), 4200, 2, True) * np.clip(slow(11, 0.6, 3153), 0.1, 2.0) * 0.14
+    soft = bp(pnoise(L, r), 220, 700, 2, True) * np.clip(slow(3, 0.4, 3154), 0.2, 2.0) * 0.35
+    # ice granules (wrap-around placement -> exact loop)
+    gr = np.zeros(L)
+    for _ in range(int(L / SR * 48)):
+        m = N(r.uniform(0.0015, 0.006))
+        g = bp(white(m, r), r.uniform(2200, 4500), r.uniform(7000, 11000)) * np.hanning(m)
+        j = r.integers(0, L)
+        idx = (j + np.arange(m)) % L
+        gr[idx] += g * r.uniform(0.25, 1.0) * 1.4
+    # unevenness: occasional dull bumps / snow lumps
+    bump = np.zeros(L)
+    for _ in range(int(L / SR * 2.6)):
+        m = N(r.uniform(0.025, 0.05)); tm = T(m)
+        b = lp(white(m, r), r.uniform(350, 650)) * np.exp(-tm / 0.012) * np.minimum(1, tm / 0.003)
+        j = r.integers(0, L)
+        bump[(j + np.arange(m)) % L] += b * r.uniform(0.4, 1.0) * 2.2
+    y = hush + air + soft + gr + bump
+    y = hp(y, 180, 2, True)
+    return sat(y / (np.std(y) * 4.0), 1.2)
+
 def player_death():
     r = rngs(313); n = N(2.4); buf = np.zeros(n)
     sw = sweep(white(N(0.3), r), "bp", 600, 6000, 10) * np.sin(np.pi * np.linspace(0, 1, N(0.3))) ** 2
@@ -1148,7 +1204,7 @@ def music_death():
     return buf * np.clip((3.4 - t) / 0.7, 0, 1)[:, None]
 
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "music_combat_loop", "music_drive_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop"}
 
 def registry():
     reg = {
@@ -1156,7 +1212,8 @@ def registry():
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
         "granny_jump": granny_jump, "granny_mutter_loop": granny_mutter_loop,
-        "jump": jump, "land": land, "dash": dash, "player_death": player_death, "heartbeat": heartbeat,
+        "jump": jump, "land": land, "dash": dash, "slam_snow": slam_snow,
+        "slide_snow_loop": slide_snow_loop, "player_death": player_death, "heartbeat": heartbeat,
         "phone_ring": phone_ring, "phone_pickup": phone_pickup, "phone_hangup": phone_hangup,
         "hint": hint, "button_press": button_press, "timer_beep": timer_beep, "siren_loop": siren_loop,
         "car_engine_loop": car_engine_loop, "car_start": car_start, "car_door": car_door,

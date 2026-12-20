@@ -35,9 +35,22 @@ var _flash: MeshInstance3D
 var _flash_light: OmniLight3D
 var _flash_t := 0.0
 var _pump_t := -1.0
+var _first_shot_seen := {}   # weapon id -> true once its first shot was logged this scene
+
+## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
+const SHOT_SOUNDS := [
+	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "ak_reload", "weapon_switch",
+	"dry_fire", "jump", "head_pop", "limb_rip",
+]
+const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2}
 
 
 func _ready() -> void:
+	for s in SHOT_SOUNDS:
+		Audio.get_stream(s)
+	for s in SHOT_SOUND_VARIANTS:
+		for i in int(SHOT_SOUND_VARIANTS[s]):
+			Audio.get_stream("%s_%d" % [s, i + 1])
 	for d in DEFS:
 		mags.append(int(d["mag"]))
 		var m := Models.instance(String(d["id"]))
@@ -135,7 +148,9 @@ func reload() -> void:
 	_emit_ammo()
 
 
-func _process(delta: float) -> void:
+## Game logic (timers, shooting, ray queries, world changes) runs in the physics step,
+## after Player (parent) has moved and updated the camera.
+func _physics_process(delta: float) -> void:
 	_cooldown -= delta
 	_switch_t = maxf(_switch_t - delta, 0.0)
 	_spread_bloom = maxf(_spread_bloom - delta * 3.0, 0.0)
@@ -150,7 +165,8 @@ func _process(delta: float) -> void:
 			_emit_ammo()
 
 	if player and player.controls_enabled and _reload_t < 0.0 and _switch_t <= 0.0:
-		var want := Input.is_action_pressed("fire") if d["auto"] else Input.is_action_just_pressed("fire")
+		var clicked: bool = Input.is_action_just_pressed("fire")
+		var want: bool = clicked or (bool(d["auto"]) and Input.is_action_pressed("fire"))
 		if want and _cooldown <= 0.0:
 			if mags[current] > 0:
 				_fire()
@@ -159,16 +175,38 @@ func _process(delta: float) -> void:
 				Audio.play("dry_fire", -6.0)
 				reload()
 
-	# flash
-	_flash_t -= delta
-	if _flash_t <= 0.0:
-		_flash.visible = false
-		_flash_light.light_energy = 0.0
+
+func _process(delta: float) -> void:
+	# flash: expiry is checked before subtracting, so a shot made in the physics step
+	# is always drawn for at least one frame, even at very low FPS
+	if _flash.visible:
+		if _flash_t <= 0.0:
+			_flash.visible = false
+			_flash_light.light_energy = 0.0
+		else:
+			_flash_t -= delta
 	_animate(delta)
+
+
+## Hang diagnostics (debug builds only, not a profiler): each weapon's first shot per scene logs
+## its stage boundaries. begin / post_emit_ammo / frame_post_draw always; pre_rays / post_rays
+## only with --verbose, because printing is noticeable when stdout is redirected.
+func _first_shot_begin(id: String) -> bool:
+	if not OS.is_debug_build() or _first_shot_seen.has(id):
+		return false
+	_first_shot_seen[id] = true
+	_first_shot_log("begin", id)
+	return true
+
+
+func _first_shot_log(stage: String, id: String, extra := "") -> void:
+	print("FIRST_SHOT %s id=%s t=%d%s" % [stage, id, Time.get_ticks_msec(), extra])
 
 
 func _fire() -> void:
 	var d := def()
+	var wid := String(d["id"])
+	var trace := _first_shot_begin(wid)
 	_cooldown = float(d["interval"])
 	mags[current] -= 1
 	_kick = float(d["kick"])
@@ -187,6 +225,8 @@ func _fire() -> void:
 	_flash_light.global_position = muzzle.global_position
 	_flash_light.light_energy = 4.0
 	_flash_t = 0.05
+	if trace and OS.is_stdout_verbose():
+		_first_shot_log("pre_rays", wid)
 
 	var cam := player.camera
 	var from := cam.global_position
@@ -226,6 +266,8 @@ func _fire() -> void:
 					Effects.sparks(res.position, res.normal)
 		if d["id"] == "ak74" or i % 3 == 0:
 			Effects.tracer(muzzle.global_position, end)
+	if trace and OS.is_stdout_verbose():
+		_first_shot_log("post_rays", wid, " hits=%d" % hits.size())
 	# apply grouped damage so a shotgun blast acts as one big hit per body part
 	var any_hit := false
 	for k in hits:
@@ -249,20 +291,43 @@ func _fire() -> void:
 	if d["id"] == "ak74":
 		_spread_bloom = minf(_spread_bloom + 0.35, 3.0)
 	_emit_ammo()
+	if trace:
+		_first_shot_log("post_emit_ammo", wid)
+		if DisplayServer.get_name() != "headless":
+			RenderingServer.frame_post_draw.connect(_first_shot_log.bind("frame_post_draw", wid), CONNECT_ONE_SHOT)
 
 
-## Shooting the ground under your feet throws you up (and away from the shot),
-## enough to jump over a granny.
+const BLAST_DEG: Array[float] = [35.0, 45.0, 60.0, 90.0]  # aim angle below the horizon
+const BLAST_UH: Array[Vector2] = [Vector2(4.0, 8.0), Vector2(6.0, 6.0), Vector2(8.0, 4.0), Vector2(10.0, 0.0)]  # (up, horizontal) m/s per anchor
+const BLAST_REACH_DROP := 3.4  # m below the camera in which a surface must lie for an airborne blast jump
+
+
+## Airborne shots need a surface within the same vertical drop at any allowed angle.
 func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
 	var aim := -cam.global_basis.z
 	if aim.y > -0.55:
 		return
-	var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position + aim * 3.4, Game.LAYER_WORLD)
-	q.exclude = [player.get_rid()]
-	if space.intersect_ray(q).is_empty() and not player.is_on_floor():
-		return
-	var steep := clampf((-aim.y - 0.55) / 0.45, 0.0, 1.0)
-	player.blast_jump(-aim, lerpf(9.0, 12.5, steep))
+	if not player.is_on_floor():
+		var to := cam.global_position + aim * (BLAST_REACH_DROP / -aim.y)
+		var q := PhysicsRayQueryParameters3D.create(cam.global_position, to, Game.LAYER_WORLD)
+		q.exclude = [player.get_rid()]
+		if space.intersect_ray(q).is_empty():
+			return
+	player.blast_jump(blast_impulse(aim))
+
+
+## Shotgun blast impulse in world space (m/s) for a shot along `aim`: piecewise-linear in degrees below the horizon
+## between the BLAST_DEG anchors (constant below the first). The horizontal part points opposite to the shot (none when
+## straight down); Player.blast_jump adds the vector as is.
+static func blast_impulse(aim: Vector3) -> Vector3:
+	var deg := clampf(rad_to_deg(asin(clampf(-aim.y, 0.0, 1.0))), BLAST_DEG[0], BLAST_DEG[-1])
+	var uh: Vector2 = BLAST_UH[-1]  # Vector2(up, horizontal)
+	for i in range(1, BLAST_DEG.size()):
+		if deg <= BLAST_DEG[i]:
+			uh = BLAST_UH[i - 1].lerp(BLAST_UH[i], inverse_lerp(BLAST_DEG[i - 1], BLAST_DEG[i], deg))
+			break
+	var away := Vector3(-aim.x, 0.0, -aim.z).normalized()
+	return Vector3(away.x * uh.y, uh.x, away.z * uh.y)
 
 
 func _reset_parts() -> void:

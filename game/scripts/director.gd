@@ -104,10 +104,7 @@ func _process_intro(delta: float) -> void:
 			_next_line()
 		return
 	if Input.is_action_just_pressed("skip"):
-		Audio.stop_all()
-		Audio.start_loop("wind_loop", -20.0)
-		_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
-		_end_intro()
+		skip_intro()
 		return
 	var line: Dictionary = _intro_lines[_intro_i]
 	if _intro_t > float(line.get("duration", 4.0)) + 0.35:
@@ -128,13 +125,21 @@ func _next_line() -> void:
 	Game.hud.show_phone_line(String(line.get("text", "")))
 
 
-func _end_intro() -> void:
+## Ends the phone call at once (skip key, debug launch); stop_all kills the ambient loops, so they restart.
+func skip_intro(start_index := 0) -> void:
+	Audio.stop_all()
+	Audio.start_loop("wind_loop", -20.0)
+	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+	_end_intro(start_index)
+
+
+func _end_intro(start_index := 0) -> void:
 	Audio.play("phone_hangup", -6.0, 0.0)
 	Game.hud.hide_phone()
 	phase = Phase.ROUTE
 	Game.set_state(Game.State.PLAY)
 	Audio.play_music("music_combat_loop", true, -11.0)
-	wp_index = 0
+	wp_index = start_index
 	_show_waypoint()
 
 
@@ -266,6 +271,11 @@ func _start_arena(center: Vector3, k: int, front: bool) -> void:
 
 func _advance() -> void:
 	wp_index += 1
+	_show_waypoint()
+
+
+## Shows the current waypoint; past the last one the button phase starts instead.
+func _show_waypoint() -> void:
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true
@@ -273,13 +283,6 @@ func _advance() -> void:
 		Game.hud.set_objective("Нажми красную кнопку в глубине магазина")
 		Game.hud.set_objective_sub("")
 		Audio.play("hint", -2.0, 0.0)
-		return
-	_show_waypoint()
-
-
-func _show_waypoint() -> void:
-	if wp_index >= map.waypoints.size():
-		_advance()
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
 	_marker.visible = true
