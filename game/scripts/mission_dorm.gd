@@ -28,10 +28,14 @@ const WIRE_SLOW := 0.45         # grannies wade through the barbed wire this muc
 const WIRE_HALF := Vector2(1.5, 0.55)     # a coil: half length (along its local X), half width
 # the bus with the first grannies (its path: the route point's "bus", from -> stop)
 const BUS_GRANNIES := 10
-const BUS_DRIVE := 8.0          # seconds from the far end of the street to the stop
+const BUS_SPEED := 24.0         # m/s down the street (~85 km/h)...
+const BUS_BRAKE := 14.0         # ... then it stands on the brakes this far from the stop (about 2 g)
+const BUS_SKID := 15.0          # degrees the skid turns it at the stop: the door side round towards the minigun
+const BUS_DIVE := 5.0           # degrees the body dives forward on its springs while braking
+const BUS_ROLL := 2.5           # degrees it leans over in the skid
 const BUS_SHADOW := 5.5         # half width (m) of the strip behind the bus, seen from the minigun, kept free of spawns
 const BUS_EXIT_GAP := 0.3       # seconds between two grannies jumping out (two doors, in turn)
-const BUS_LULL := 4.0           # after the bus is empty, this long before the crowd starts coming
+const BUS_LULL := 1.5           # after the bus is empty, this long before the crowd starts coming
 # its passenger doors in the model (right side, +X; front -Z): where a granny jumps out
 const BUS_DOORS := [Vector3(1.9, 0.0, -2.7), Vector3(1.9, 0.0, 2.8)]
 # Ildar's pistol: he shoots the crawlers (no legs left) that got this close to the minigun or to him
@@ -121,6 +125,18 @@ var _bus_stop := Vector3.ZERO
 var _bus_bodies: Array = []     # its colliders: navigation only until it stops, then solid
 var _bus_t := 0.0
 var _engine: AudioStreamPlayer3D
+var _skid_snd: AudioStreamPlayer3D
+var _bus_body: Node3D           # the PAZ's body (the wheels stay put when it dives on its springs)
+var _body_rest: Transform3D
+var _bus_yaw0 := 0.0            # heading along the street
+var _bus_len := 0.0
+var _bus_s := 0.0               # metres driven
+var _braking := false
+var _yaw := 0.0                 # skid angle (rad) and its rate: a spring that overshoots and settles
+var _yaw_v := 0.0
+var _pitch := 0.0               # body dive (rad) and its rate
+var _pitch_v := 0.0
+var _spray: Array[CPUParticles3D] = []
 
 
 static func _at(u: float, v: float, y := 0.0) -> Vector3:
@@ -202,7 +218,8 @@ static func _build_bus(parent: Node3D, path: Array, kit: Dictionary) -> void:
 	var b := Models.instance("car_paz_a")
 	b.name = "RaidBus"
 	parent.add_child(b)
-	b.transform = Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.z)), stop)   # model front (-Z) along the street
+	# model front (-Z) along the street, turned by the skid it ends in
+	b.transform = Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.z) + deg_to_rad(BUS_SKID)), stop)
 	Models.ensure_box_collision(b, Game.LAYER_NAV)
 	var bodies := b.find_children("*", "CollisionObject3D", true, false)
 	for c: CollisionObject3D in bodies:
@@ -327,6 +344,7 @@ func _dist_ildar() -> float:
 
 func tick(delta: float) -> void:
 	_breathe(delta)
+	_bus_motion(delta)
 	_pistol_pose(delta)
 	var d := _dist_ildar()
 	match state:
@@ -416,35 +434,144 @@ func _spawn_one(base: float) -> bool:
 	return false
 
 
-## The bus comes down the street from the far end and pulls up at its stop, slowing down.
+## The bus comes tearing down the street, stands on the brakes short of the dormitory and skids to a halt,
+## turning its door side to the minigun, the body diving on its springs and snow spraying from the wheels.
 func _bus_drive() -> void:
 	bus_state = Bus.DRIVE
 	bus.visible = true
-	bus.global_position = _bus_from
-	_engine = AudioStreamPlayer3D.new()
-	_engine.stream = Audio.get_stream("car_engine_loop", true)
-	_engine.unit_size = 10.0
-	_engine.max_distance = 150.0
-	_engine.volume_db = 2.0
-	_engine.pitch_scale = 0.75   # a heavy old diesel
-	bus.add_child(_engine)
+	var dir := (_bus_stop - _bus_from) * Vector3(1, 0, 1)
+	_bus_len = dir.length()
+	_bus_yaw0 = atan2(-dir.x, -dir.z)
+	_bus_s = 0.0
+	_bus_body = Models.find_prefix(bus, "Body")
+	if _bus_body:
+		_body_rest = _bus_body.transform
+	_engine = _bus_sound("car_engine_loop", 4.0, 1.15)   # flat out
 	_engine.position = Vector3(0, 1.0, -2.5)
-	_engine.play()
-	var tw := bus.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(bus, "global_position", _bus_stop, BUS_DRIVE)
-	tw.parallel().tween_property(_engine, "pitch_scale", 0.55, BUS_DRIVE)
-	tw.tween_callback(_bus_arrived)
+	_skid_snd = _bus_sound("slide_snow_loop", 8.0, 0.7)
+	_skid_snd.stop()
+	for z in [-2.2, 2.2]:   # front and rear axle
+		_spray.append(_make_spray(z))
+	_place_bus()
+
+
+func _bus_sound(sound: String, db: float, pitch: float) -> AudioStreamPlayer3D:
+	var a := AudioStreamPlayer3D.new()
+	a.stream = Audio.get_stream(sound, true)
+	a.unit_size = 12.0
+	a.max_distance = 160.0
+	a.volume_db = db
+	a.pitch_scale = pitch
+	bus.add_child(a)
+	a.play()
+	return a
+
+
+## Snow thrown up by the locked wheels of one axle; the flakes stay in the world as the bus slides on.
+func _make_spray(z: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = 280
+	p.lifetime = 1.6
+	p.local_coords = false
+	p.emitting = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(1.5, 0.1, 0.5)
+	p.direction = Vector3(0, 1, 0.6)
+	p.spread = 55.0
+	p.initial_velocity_min = 3.0
+	p.initial_velocity_max = 9.0
+	p.gravity = Vector3(0, -7.0, 0)
+	p.damping_min = 1.5
+	p.damping_max = 3.0
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 2.2
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0.4))
+	curve.add_point(Vector2(0.25, 1.0))
+	curve.add_point(Vector2(1, 0.0))
+	p.scale_amount_curve = curve
+	var m := SphereMesh.new()
+	m.radius = 0.3
+	m.height = 0.6
+	m.radial_segments = 6
+	m.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.95, 0.97, 1.0)
+	mat.roughness = 1.0
+	m.material = mat
+	p.mesh = m
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bus.add_child(p)
+	p.position = Vector3(0, 0.15, z)
+	return p
+
+
+## Every frame while it drives and until its springs settle after the stop.
+func _bus_motion(delta: float) -> void:
+	if bus == null or bus_state == Bus.NONE:
+		return
+	var settled := not _braking and absf(_pitch) < 0.0005 and absf(_pitch_v) < 0.002 \
+		and absf(_yaw - deg_to_rad(BUS_SKID)) < 0.0005 and absf(_yaw_v) < 0.002
+	if bus_state != Bus.DRIVE and settled:
+		return
+	if bus_state == Bus.DRIVE:
+		var left := _bus_len - _bus_s
+		# full speed, then a constant hard deceleration that ends exactly at the stop: v = V * sqrt(left / brake)
+		var v := BUS_SPEED * sqrt(clampf(left / BUS_BRAKE, 0.0, 1.0))
+		if left <= BUS_BRAKE and not _braking:
+			_start_braking()
+		_bus_s = minf(_bus_len, _bus_s + maxf(v, 1.5) * delta)
+		_engine.pitch_scale = lerpf(0.6, 1.15, v / BUS_SPEED)
+		if _braking:
+			_skid_snd.volume_db = lerpf(-8.0, 8.0, v / BUS_SPEED)
+		if _bus_len - _bus_s < 0.02:
+			_bus_arrived()
+	# the skid and the springs: driven while braking, they overshoot and settle when it stops
+	var skid_to := deg_to_rad(BUS_SKID) if _braking or bus_state != Bus.DRIVE else 0.0
+	_yaw_v += (45.0 * (skid_to - _yaw) - 7.0 * _yaw_v) * delta
+	_yaw += _yaw_v * delta
+	var dive_to := -deg_to_rad(BUS_DIVE) if _braking else 0.0
+	_pitch_v += (140.0 * (dive_to - _pitch) - 6.0 * _pitch_v) * delta
+	_pitch += _pitch_v * delta
+	_place_bus()
+
+
+func _start_braking() -> void:
+	_braking = true
+	_skid_snd.play()
+	_skid_snd.volume_db = 8.0
+	for p in _spray:
+		p.emitting = true
+	Audio.play_at("slam_snow", bus.global_position, 6.0, 0.0)
+
+
+func _place_bus() -> void:
+	var dir := (_bus_stop - _bus_from).normalized()
+	bus.global_transform = Transform3D(Basis(Vector3.UP, _bus_yaw0 + _yaw), _bus_from + dir * _bus_s)
+	if _bus_body:
+		var r := Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _pitch * BUS_ROLL / BUS_DIVE)   # leans with the dive
+		var pivot := Vector3(0, 0.6, 0)   # about the axles: the nose dips, the tail lifts
+		_bus_body.transform = _body_rest * Transform3D(r, pivot - r * pivot)
 
 
 func _bus_arrived() -> void:
+	_braking = false
+	for p in _spray:
+		p.emitting = false
+	if _skid_snd:
+		var tw := _skid_snd.create_tween()
+		tw.tween_property(_skid_snd, "volume_db", -40.0, 0.35)
+		tw.tween_callback(_skid_snd.stop)
 	if state != St.RAID:
+		bus_state = Bus.EMPTY
 		return
+	director.player.add_trauma(0.15)
 	for c: CollisionObject3D in _bus_bodies:
 		c.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
 	Audio.play_at("car_door", bus.global_position + Vector3.UP, 4.0, 0.0)
 	Audio.play_at(Audio.pick("granny_cackle", 2), bus.global_position + Vector3.UP, 4.0)
 	bus_state = Bus.UNLOAD
-	_bus_t = 0.4
+	_bus_t = 0.3
 
 
 ## The grannies jump out of the doors one after another; when the bus is empty the crowd starts coming.

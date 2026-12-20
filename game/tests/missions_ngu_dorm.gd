@@ -258,6 +258,8 @@ func _run() -> void:
 			from_bus += 1
 	_check(from_bus == MissionDorm.BUS_GRANNIES and _alive().size() <= MissionDorm.BUS_GRANNIES,
 		"the first grannies run out of the bus, nobody else yet", "from the bus %d, alive %d" % [from_bus, _alive().size()])
+	var skid := rad_to_deg(absf(wrapf(bus.global_rotation.y - md._bus_yaw0, -PI, PI)))
+	_check(absf(skid - MissionDorm.BUS_SKID) < 4.0, "it skids to a halt, turned to the minigun", "%.1f°" % skid)
 	var solid := false
 	for c: CollisionObject3D in md._bus_bodies:
 		solid = solid or (c.collision_layer & Game.LAYER_WORLD) != 0
