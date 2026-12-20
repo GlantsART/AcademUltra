@@ -2,6 +2,7 @@ extends MeshInstance3D
 ## Child of Player (yaw only). Trace and draw the same parabola after movement, before Weapons.
 
 const ZIP_TIME := 0.35
+const ZIP_DB := 4.0  # zipper recordings are quiet next to the stream
 const GRAVITY := 9.8
 const NOZZLE_RATIO := 0.60
 # A level launch travels 3 m in the time it takes to fall from standing height.
@@ -104,7 +105,7 @@ func _notification(what: int) -> void:
 func advance(delta: float, eye_height: float, camera: Camera3D) -> void:
 	if _held == 0.0:
 		weapons.set_holstered(true)
-		Audio.play("zipper_down")
+		Audio.play("zipper_down", ZIP_DB)
 	_held += delta
 	if _held < ZIP_TIME:
 		return
@@ -255,5 +256,5 @@ func stop() -> void:
 	_splash.emitting = false
 	visible = false
 	_loop.stop()
-	Audio.play("zipper_up")
+	Audio.play("zipper_up", ZIP_DB)
 	weapons.set_holstered(false)
