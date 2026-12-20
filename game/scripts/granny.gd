@@ -30,6 +30,8 @@ var wake_delay := -1.0        # >0: a wandering granny starts the chase after th
 var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
+var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
+var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 var speed := 5.6
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
@@ -331,7 +333,7 @@ func _physics_process(delta: float) -> void:
 			if _burst_t <= 0.0:
 				_burst_t = randf_range(0.6, 2.2)
 				_burst = randf_range(0.8, 1.3)
-			var sp := speed * _burst * (1.0 - _flinch * 0.8)
+			var sp := speed * _burst * (1.0 - _flinch * 0.8) * slow
 			velocity.x = lerpf(velocity.x, dir.x * sp, delta * 6.0)
 			velocity.z = lerpf(velocity.z, dir.z * sp, delta * 6.0)
 			if dir.length() > 0.1:
@@ -339,7 +341,8 @@ func _physics_process(delta: float) -> void:
 			hspeed = Vector2(velocity.x, velocity.z).length()
 			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable() and not _wall_between():
 				target.kill("granny", self)
-			elif dist < LEAP_RANGE and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead:
+			elif dist < LEAP_RANGE and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
+					and goal_override == Vector3.INF:
 				state = S.WINDUP
 				_state_t = 0.0
 				Audio.play_at("granny_jump", global_position, 2.0, 0.1)
@@ -400,6 +403,8 @@ func _face(dir: Vector3, w: float) -> void:
 
 ## What she runs at: the player on foot, the getaway car once he is driving.
 func _goal_pos() -> Vector3:
+	if goal_override != Vector3.INF:
+		return goal_override
 	if Game.director and Game.director.has_method("chase_target"):
 		return Game.director.chase_target()
 	return target.global_position

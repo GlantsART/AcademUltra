@@ -75,6 +75,9 @@ var controls_enabled := false:
 			_blast_carry = false
 			_stop_move_fx()
 var is_dead := false
+## A mounted gun (Minigun) while he stands behind it: it holds his body at its seat, turns his view and
+## takes the fire button; his own guns are put away.
+var mount: Node3D = null
 var dash_charges := float(DASH_CHARGES)
 var invulnerable_until := 0.0
 
@@ -260,7 +263,9 @@ func set_look(yaw: float, pitch := 0.0) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_dead:
 		return
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled and mount:
+		mount.aim_input((event as InputEventMouseMotion).relative)
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled:
 		var m := event as InputEventMouseMotion
 		_yaw -= m.relative.x * Game.mouse_sensitivity
 		_pitch = clampf(_pitch - m.relative.y * Game.mouse_sensitivity, -PI * 0.5, 1.5)
@@ -271,22 +276,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not controls_enabled:
 		return
-	if event.is_action_pressed("weapon_1"):
-		weapons.switch_to(0)
-	elif event.is_action_pressed("weapon_2"):
-		weapons.switch_to(1)
-	elif event is InputEventMouseButton and event.pressed:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			weapons.switch_to(1 - weapons.current)
-	if event.is_action_pressed("reload"):
-		weapons.reload()
+	if mount == null:
+		if event.is_action_pressed("weapon_1"):
+			weapons.switch_to(0)
+		elif event.is_action_pressed("weapon_2"):
+			weapons.switch_to(1)
+		elif event is InputEventMouseButton and event.pressed:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				weapons.switch_to(1 - weapons.current)
+		if event.is_action_pressed("reload"):
+			weapons.reload()
 	if event.is_action_pressed("interact") and Game.director:
 		Game.director.on_interact()
 
 
 func _physics_process(delta: float) -> void:
 	if is_dead:
+		return
+	if mount:
+		_mounted_step(delta)
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	_clock += delta
@@ -653,6 +662,56 @@ func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
 	camera.v_offset = randf_range(-1, 1) * 0.08 * s
 	weapons.sway(_look_delta, hspeed / WALK, _bob_t, delta)
 	_look_delta = Vector2.ZERO
+
+
+## Takes (m) or leaves (null) a mounted gun. While mounted he does not move and his own guns are away.
+func set_mount(m: Node3D) -> void:
+	mount = m
+	weapons.visible = m == null
+	velocity = Vector3.ZERO
+	_sliding = false
+	_slam = false
+	_slide_queued = false
+	_stop_move_fx()
+	if _crouched:
+		_set_crouched(false)
+	if m == null:
+		set_look(_yaw, _pitch)
+
+
+## Behind a mounted gun: the body stays at its seat, the view follows the gun (which turns slower than the mouse).
+func _mounted_step(delta: float) -> void:
+	velocity = Vector3.ZERO
+	global_position = mount.seat_position()
+	_yaw = mount.view_yaw()
+	_pitch = mount.view_pitch()
+	_update_camera(delta, 0.0, Vector2.ZERO)
+
+
+## A story failure that counts as death without killing him (the exam ticket is lost): controls go, the view
+## turns to `focus`, the caption comes up and a click restarts the game.
+func fail(caption: String, focus := Vector3.INF) -> void:
+	if is_dead:
+		return
+	is_dead = true
+	controls_enabled = false
+	if mount:
+		set_mount(null)
+	weapons.visible = false
+	velocity = Vector3.ZERO
+	died.emit("fail")
+	Audio.stop_music()
+	Audio.play("player_death", -4.0, 0.0)
+	Game.set_state(Game.State.DEAD)
+	if Game.hud:
+		Game.hud.show_death(caption, 1.6)
+	if focus != Vector3.INF:
+		var to := focus - head.global_position
+		var yaw := atan2(-to.x, -to.z)
+		var pitch := atan2(to.y, Vector2(to.x, to.z).length())
+		var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(self, "rotation:y", rotation.y + wrapf(yaw - rotation.y, -PI, PI), 0.9)
+		tw.parallel().tween_property(head, "rotation:x", pitch, 0.9)
 
 
 func add_trauma(amount: float) -> void:

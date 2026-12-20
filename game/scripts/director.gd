@@ -32,6 +32,12 @@ var arena_kills := 0
 var arena_target := 0
 var arena_center := Vector3.ZERO
 var arena_budget := 0           # arena grannies still to spawn
+# a story stage may tune its arena (start_arena): 0 / empty = the usual
+var arena_cap := 0              # alive at once
+var arena_pack := Vector2i(2, 4)
+var arena_wave := Vector2(1.8, 3.2)
+var arena_spawner := Callable() # (angle: float) -> bool: puts one granny of the arena on that side
+var mission: Node = null        # MissionAltar / MissionDorm while the route point is a story stage
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
 var _front_cleared := false
@@ -173,9 +179,11 @@ func _process(delta: float) -> void:
 
 	match phase:
 		Phase.ROUTE:
+			if mission:
+				mission.tick(delta)
 			if arena_active:
 				_arena_spawn(delta)
-			else:
+			elif mission == null or mission.wants_ambient():
 				_ambient_spawn(delta)
 				_despawn_strays(delta)
 			_route_logic()
@@ -208,8 +216,11 @@ func _route_logic() -> void:
 		# no granny counter: the point is clear when every one of them is dead
 		if arena_budget <= 0 and alive_count() == 0:
 			arena_active = false
+			_reset_arena_tuning()
 			Audio.play("hint", -2.0, 0.0)
-			if _front_stage:
+			if mission:
+				mission.arena_cleared()
+			elif _front_stage:
 				_front_stage = false
 				_front_cleared = true
 				Game.hud.flash_message("Площадка чиста! Заходи в «Ярче!»")
@@ -218,6 +229,8 @@ func _route_logic() -> void:
 				Game.hud.flash_message("Точка зачищена!")
 				_advance()
 		return
+	if mission:
+		return   # the story stage runs the point itself
 	var wp: Dictionary = map.waypoints[wp_index]
 	var pos := MapBuilder.v3(wp["pos"])
 	var radius := float(wp.get("radius", 12.0))
@@ -357,6 +370,33 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	_arena_wave_t = 2.0
 
 
+## An arena for a story stage. opts: "cap", "pack" (Vector2i), "wave" (Vector2, seconds between packs),
+## "spawner" (Callable(angle) -> bool that puts one granny on that side).
+func start_arena(center: Vector3, k: int, opts := {}) -> void:
+	arena_cap = int(opts.get("cap", 0))
+	arena_pack = opts.get("pack", Vector2i(2, 4))
+	arena_wave = opts.get("wave", Vector2(1.8, 3.2))
+	arena_spawner = opts.get("spawner", Callable())
+	_start_arena(center, k, false)
+
+
+func _reset_arena_tuning() -> void:
+	arena_cap = 0
+	arena_pack = Vector2i(2, 4)
+	arena_wave = Vector2(1.8, 3.2)
+	arena_spawner = Callable()
+
+
+## The story stage of the current route point is over: on to the next one.
+func finish_mission() -> void:
+	if mission:
+		mission.queue_free()
+		mission = null
+	Game.hud.set_prompt("")
+	if phase == Phase.ROUTE and not player.is_dead:
+		_advance()
+
+
 func _advance() -> void:
 	wp_index += 1
 	_show_waypoint()
@@ -374,6 +414,7 @@ func _show_waypoint() -> void:
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
 	_marker.visible = true
+	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
 		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
@@ -381,6 +422,25 @@ func _show_waypoint() -> void:
 		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
 		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
 	Audio.play("hint", -4.0, 0.0)
+
+
+## A route point with "mission" is a story stage: its node (with the set the map built for it) runs the point.
+func _start_mission(wp: Dictionary) -> void:
+	if mission:
+		mission.queue_free()
+		mission = null
+	var kind := String(wp.get("mission", ""))
+	if kind == "" or not map.mission_props.has(kind):
+		return
+	match kind:
+		"altar":
+			mission = MissionAltar.new()
+		"dorm":
+			mission = MissionDorm.new()
+		_:
+			return
+	mission.setup(self, wp, map.mission_props[kind])
+	add_child(mission)
 
 
 func objective_position() -> Vector3:
@@ -513,12 +573,12 @@ func _arena_spawn(delta: float) -> void:
 	_arena_wave_t -= delta
 	if _arena_wave_t > 0.0:
 		return
-	var cap := clampi(6 + arena_target / 4, 8, 16)
+	var cap := arena_cap if arena_cap > 0 else clampi(6 + arena_target / 4, 8, 16)
 	if alive >= cap:
 		_arena_wave_t = 0.5
 		return
-	_arena_wave_t = randf_range(1.8, 3.2)
-	_spawn_arena_pack(mini(randi_range(2, 4), cap - alive))
+	_arena_wave_t = randf_range(arena_wave.x, arena_wave.y)
+	_spawn_arena_pack(mini(randi_range(arena_pack.x, arena_pack.y), cap - alive))
 
 
 ## A pack runs in from one side; the next pack picks another side.
@@ -528,6 +588,13 @@ func _spawn_arena_pack(n: int) -> void:
 		# never from inside or behind the store
 		var out := map.yarche_door - map.yarche.global_position
 		base = atan2(out.z, out.x) + randf_range(-1.3, 1.3)
+	if arena_spawner.is_valid():
+		for i in n:
+			if arena_budget <= 0:
+				return
+			arena_spawner.call(base)
+			arena_budget -= 1   # placed or not: the arena must be able to end
+		return
 	for i in n:
 		if arena_budget <= 0:
 			return
@@ -766,6 +833,8 @@ func _forest_ambush() -> void:
 # ------------------------------------------------------------------ button / escape
 
 func on_interact() -> void:
+	if phase == Phase.ROUTE and mission and mission.interact():
+		return
 	if phase == Phase.BUTTON and player.global_position.distance_to(map.red_button.global_position) < 2.8:
 		_press_button()
 	elif phase == Phase.ESCAPE_FOOT and player.global_position.distance_to(car.global_position) < 4.2:

@@ -36,6 +36,8 @@ func build() -> void:
 	spawn_xf = world.spawn_xf
 	var s: Array = g.get("spots", [])
 	for i in range(0, s.size() - 3, 4):
+		if world.cleared(float(s[i]), float(s[i + 1])):
+			continue   # the bench (or the yard) is gone under a story set
 		spots.append([Vector3(float(s[i]), 0.0, float(s[i + 1])), deg_to_rad(float(s[i + 2])), int(s[i + 3])])
 	_place_store(g.get("yarche", {}))
 	if not waypoints.is_empty():
@@ -44,6 +46,7 @@ func build() -> void:
 	getaway_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(car.get("yaw_deg", 0.0)))), v3(car.get("p", [0, 0])))
 	buildings = world.destructibles()
 	buildings.append(yarche)
+	_place_missions()   # before the bake: the barricades are walls for the grannies' paths
 	_bake_nav()
 
 
@@ -67,6 +70,21 @@ func _place_store(y: Dictionary) -> void:
 	_finish_yarche()
 	for c in yarche.find_children("*", "CollisionObject3D", true, false):
 		(c as CollisionObject3D).collision_layer |= Game.LAYER_NAV
+
+
+# ------------------------------------------------------------ story sets (route points with "mission")
+
+func _place_missions() -> void:
+	for wp: Dictionary in waypoints:
+		match String(wp.get("mission", "")):
+			"altar":
+				mission_props["altar"] = MissionAltar.build_set(world, wp)
+			"dorm":
+				mission_props["dorm"] = MissionDorm.build_set(world, wp)
+	for kit: Dictionary in mission_props.values():
+		for c in (kit["root"] as Node).find_children("*", "CollisionObject3D", true, false):
+			if (c as CollisionObject3D).collision_layer & Game.LAYER_WORLD:
+				(c as CollisionObject3D).collision_layer |= Game.LAYER_NAV
 
 
 # ------------------------------------------------------------ navigation: baked in the background

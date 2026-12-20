@@ -164,7 +164,7 @@ func _physics_process(delta: float) -> void:
 			_reset_parts()
 			_emit_ammo()
 
-	if player and player.controls_enabled and _reload_t < 0.0 and _switch_t <= 0.0:
+	if player and player.controls_enabled and player.mount == null and _reload_t < 0.0 and _switch_t <= 0.0:
 		var clicked: bool = Input.is_action_just_pressed("fire")
 		var want: bool = clicked or (bool(d["auto"]) and Input.is_action_pressed("fire"))
 		if want and _cooldown <= 0.0:

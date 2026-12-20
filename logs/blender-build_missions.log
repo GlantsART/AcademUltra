@@ -1,0 +1,99 @@
+﻿00:00.703  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a35600'
+00:00.703  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+13:32:26 | INFO: Starting glTF 2.0 export
+13:32:26 | INFO: Extracting primitive: altarMesh
+13:32:26 | INFO: Primitives created: 8
+13:32:26 | INFO: Extracting primitive: Cube.015
+13:32:26 | INFO: Primitives created: 1
+13:32:26 | INFO: Finished glTF 2.0 export in 0.08045005798339844 s
+00:13.500  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\altar.png'
+
+ASSET_OK altar tris=620
+13:32:32 | INFO: Starting glTF 2.0 export
+13:32:32 | INFO: Extracting primitive: exam_ticketMesh
+13:32:32 | INFO: Primitives created: 5
+13:32:32 | INFO: Finished glTF 2.0 export in 0.021652698516845703 s
+00:13.719  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\exam_ticket.png'
+
+ASSET_OK exam_ticket tris=860
+13:32:32 | INFO: Starting glTF 2.0 export
+13:32:32 | INFO: Extracting primitive: TripodMesh
+13:32:32 | INFO: Primitives created: 3
+13:32:32 | INFO: Extracting primitive: YawMesh
+13:32:32 | INFO: Primitives created: 1
+13:32:32 | INFO: Extracting primitive: GunMesh
+13:32:32 | INFO: Primitives created: 6
+13:32:32 | INFO: Extracting primitive: BarrelsMesh
+13:32:32 | INFO: Primitives created: 2
+13:32:32 | INFO: Finished glTF 2.0 export in 0.0651249885559082 s
+00:14.140  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\minigun.png'
+
+ASSET_OK minigun tris=1176
+13:32:33 | INFO: Starting glTF 2.0 export
+13:32:33 | INFO: Extracting primitive: fort_sofaMesh
+13:32:33 | INFO: Primitives created: 4
+13:32:33 | INFO: Extracting primitive: Cube.009
+13:32:33 | INFO: Primitives created: 1
+13:32:33 | INFO: Finished glTF 2.0 export in 0.01551198959350586 s
+00:14.344  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_sofa.png'
+
+ASSET_OK fort_sofa tris=208
+13:32:33 | INFO: Starting glTF 2.0 export
+13:32:33 | INFO: Extracting primitive: Cube.005
+13:32:33 | INFO: Primitives created: 1
+13:32:33 | INFO: Extracting primitive: fort_chairMesh
+13:32:33 | INFO: Primitives created: 3
+13:32:33 | INFO: Finished glTF 2.0 export in 0.014122486114501953 s
+00:14.515  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_chair.png'
+
+ASSET_OK fort_chair tris=200
+13:32:33 | INFO: Starting glTF 2.0 export
+13:32:33 | INFO: Extracting primitive: fort_tableMesh
+13:32:33 | INFO: Primitives created: 4
+13:32:33 | INFO: Extracting primitive: Cube.009
+13:32:33 | INFO: Primitives created: 1
+13:32:33 | INFO: Finished glTF 2.0 export in 0.014893054962158203 s
+00:14.719  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_table.png'
+
+ASSET_OK fort_table tris=128
+13:32:33 | INFO: Starting glTF 2.0 export
+13:32:33 | INFO: Extracting primitive: fort_stoveMesh
+13:32:33 | INFO: Primitives created: 6
+13:32:33 | INFO: Extracting primitive: Cube.008
+13:32:33 | INFO: Primitives created: 1
+13:32:33 | INFO: Finished glTF 2.0 export in 0.020539522171020508 s
+00:14.922  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_stove.png'
+
+ASSET_OK fort_stove tris=404
+13:32:33 | INFO: Starting glTF 2.0 export
+13:32:33 | INFO: Extracting primitive: fort_wardrobeMesh
+13:32:33 | INFO: Primitives created: 5
+13:32:33 | INFO: Extracting primitive: Cube.008
+13:32:33 | INFO: Primitives created: 1
+13:32:33 | INFO: Finished glTF 2.0 export in 0.019276857376098633 s
+00:15.109  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_wardrobe.png'
+
+ASSET_OK fort_wardrobe tris=136
+13:32:34 | INFO: Starting glTF 2.0 export
+13:32:34 | INFO: Extracting primitive: fort_mattressMesh
+13:32:34 | INFO: Primitives created: 5
+13:32:34 | INFO: Extracting primitive: Cube.023
+13:32:34 | INFO: Primitives created: 1
+13:32:34 | INFO: Finished glTF 2.0 export in 0.01818251609802246 s
+00:15.359  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_mattress.png'
+
+ASSET_OK fort_mattress tris=416
+13:32:34 | INFO: Starting glTF 2.0 export
+13:32:34 | INFO: Extracting primitive: fort_wireMesh
+13:32:34 | INFO: Primitives created: 3
+13:32:34 | INFO: Finished glTF 2.0 export in 0.014435768127441406 s
+00:15.625  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\fort_wire.png'
+
+ASSET_OK fort_wire tris=1496
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

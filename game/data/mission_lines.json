@@ -1,0 +1,86 @@
+{
+  "anton_ngu_1": {
+    "speaker": "anton",
+    "text": "Это что… билет? «Автомат по ОРГ»!",
+    "file": "res://assets/audio/voice/anton_ngu_1.wav",
+    "duration": 3.711
+  },
+  "anton_ngu_2": {
+    "speaker": "anton",
+    "text": "Настоящий автомат! Я за ним весь семестр охотился. Бабкам его не отдам!",
+    "file": "res://assets/audio/voice/anton_ngu_2.wav",
+    "duration": 6.399
+  },
+  "anton_ngu_3": {
+    "speaker": "anton",
+    "text": "Всё, стою здесь. Защищаю автомат до последнего.",
+    "file": "res://assets/audio/voice/anton_ngu_3.wav",
+    "duration": 4.632
+  },
+  "anton_ngu_4": {
+    "speaker": "anton",
+    "text": "Автомат по ОРГ — мой. Теперь в общагу.",
+    "file": "res://assets/audio/voice/anton_ngu_4.wav",
+    "duration": 4.001
+  },
+  "anton_dorm_1": {
+    "speaker": "anton",
+    "text": "Ильдар?! Ильдар, держись, я здесь!",
+    "file": "res://assets/audio/voice/anton_dorm_1.wav",
+    "duration": 3.831
+  },
+  "ildar_1": {
+    "speaker": "ildar",
+    "text": "Антон… ты пришёл…",
+    "file": "res://assets/audio/voice/ildar_1.wav",
+    "duration": 3.106
+  },
+  "ildar_2": {
+    "speaker": "ildar",
+    "text": "Бабки недавно совсем озверели… кидаются на всех подряд.",
+    "file": "res://assets/audio/voice/ildar_2.wav",
+    "duration": 6.482
+  },
+  "ildar_3": {
+    "speaker": "ildar",
+    "text": "Мы держали общагу, сколько могли. Я прикрывал, пока все не ушли.",
+    "file": "res://assets/audio/voice/ildar_3.wav",
+    "duration": 8.526
+  },
+  "ildar_4": {
+    "speaker": "ildar",
+    "text": "Меня зацепили… Мне недолго осталось.",
+    "file": "res://assets/audio/voice/ildar_4.wav",
+    "duration": 5.439
+  },
+  "ildar_5": {
+    "speaker": "ildar",
+    "text": "Слышишь? Они идут… У входа миниган. Задай им, брат.",
+    "file": "res://assets/audio/voice/ildar_5.wav",
+    "duration": 9.201
+  },
+  "anton_dorm_2": {
+    "speaker": "anton",
+    "text": "Ильдар, всё! Мы их отбили!",
+    "file": "res://assets/audio/voice/anton_dorm_2.wav",
+    "duration": 3.234
+  },
+  "ildar_6": {
+    "speaker": "ildar",
+    "text": "Я видел… Спасибо, брат.",
+    "file": "res://assets/audio/voice/ildar_6.wav",
+    "duration": 4.953
+  },
+  "ildar_7": {
+    "speaker": "ildar",
+    "text": "Прощай, Антон… Спаси Академ…",
+    "file": "res://assets/audio/voice/ildar_7.wav",
+    "duration": 5.385
+  },
+  "anton_dorm_3": {
+    "speaker": "anton",
+    "text": "Ильдар… Прощай, друг.",
+    "file": "res://assets/audio/voice/anton_dorm_3.wav",
+    "duration": 3.139
+  }
+}

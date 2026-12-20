@@ -1088,13 +1088,32 @@ def main():
           f"  ground={W}x{H} squeeze={dict(ks)} keys={[k['id'] for k in keypoints]} t={time.time() - t0:.1f}s")
 
 
+# Story sets, measured by hand on the map (metres, map space; they follow the OSM geometry of 2026-12).
+NGU_YARD = (-421.0, -239.0)        # middle of the new NSU building's inner courtyard (open to the east)
+DORM4_DOOR = (-308.2, -518.2)      # middle of the glazed front of dormitory No.4's annex (the entrance)
+DORM4_OUT = (-0.558, 0.829)        # out of that front; block A's long wall runs along its left side
+
+
+def dorm4_at(u, v):
+    """Point u metres out of the dormitory's entrance and v metres to the right (seen from the door)."""
+    f = DORM4_OUT
+    r = (-f[1], f[0])   # right of "out" seen from above in Godot's x/z (looking along f, y up)
+    return (round(DORM4_DOOR[0] + f[0] * u + r[0] * v, 2), round(DORM4_DOOR[1] + f[1] * u + r[1] * v, 2))
+
+
 # The story route (IDEAS.md, "СЮЖЕТ"): granny clearing at each point, then the store. Extras go into the
-# route point as they are: "meeting": N grannies stand in a circle at the point (the director's meeting).
+# route point as they are: "meeting": N grannies stand in a circle at the point (the director's meeting);
+# "mission": a story set the director hands the point to (game/scripts/mission_*.gd), with "face" (where its
+# front looks), "door" and "clear" ([x, z, r] circles kept free of trees and props). "at" replaces the point's
+# position. arena_kills of a mission point: how many grannies its fight has.
 ROUTE = [
     ('tsvetnoy_stop', 'Беги к остановке «Цветной проезд»', 16, {}),
     ('tsvetnoy', 'Иди во дворы Цветного проезда', 18, {'meeting': 12}),
-    ('ngu_new', 'Иди к новому корпусу НГУ — его надо отстоять', 25, {}),
-    ('dorm4', 'Пробейся к общаге №4', 30, {}),
+    ('ngu_new', 'Иди во внутренний двор нового корпуса НГУ', 34,
+     {'mission': 'altar', 'at': NGU_YARD, 'face': (1.0, 0.0), 'clear': [(*NGU_YARD, 12.0)]}),
+    ('dorm4', 'Пробейся к общаге №4', 115,
+     {'mission': 'dorm', 'at': dorm4_at(3.0, -1.0), 'door': DORM4_DOOR, 'face': DORM4_OUT,
+      'clear': [(*dorm4_at(14.0, 1.0), 17.0), (*dorm4_at(30.0, 0.0), 10.0)]}),
     ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40, {}),
 ]
 
@@ -1133,8 +1152,10 @@ def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sbound
         if key not in kp:
             print(f'WARNING: route point {key} missing')
             continue
+        extra = dict(extra)
+        at = extra.pop('at', None)
         p = kp[key]['p'] if key != 'tsvetnoy' else (centre_of('tsvetnoy') or kp[key]['p'])
-        q = open_point(p, 2.5)
+        q = at if at else open_point(p, 2.5)
         route.append({'id': key, 'pos': r2(q), 'radius': 14, 'hint': hint, 'arena_kills': kills, **extra})
 
     # the store: the game's "Ярче!" model replaces the OSM box; its front goes on the OSM front wall

@@ -28,6 +28,9 @@ var _overlay: ColorRect
 var _big: Label
 var _small: Label
 var _blood: ColorRect
+var _sub_panel: PanelContainer
+var _sub_name: Label
+var _sub_text: Label
 var _end_wait := -1.0
 var _msg_t := 0.0
 
@@ -205,6 +208,34 @@ func _ready() -> void:
 	_phone.visible = false
 	root.add_child(_phone)
 
+	# --- story subtitles (bottom centre): who speaks and what
+	_sub_panel = PanelContainer.new()
+	_sub_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_sub_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_sub_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_sub_panel.offset_left = -380
+	_sub_panel.offset_right = 380
+	_sub_panel.offset_bottom = -150
+	_sub_panel.offset_top = -150
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0.03, 0.04, 0.07, 0.72)
+	ssb.set_corner_radius_all(6)
+	ssb.content_margin_left = 18
+	ssb.content_margin_right = 18
+	ssb.content_margin_top = 10
+	ssb.content_margin_bottom = 12
+	_sub_panel.add_theme_stylebox_override("panel", ssb)
+	var sv := VBoxContainer.new()
+	_sub_panel.add_child(sv)
+	_sub_name = _label("", 18, Color(1.0, 0.82, 0.1), _font_title)
+	sv.add_child(_sub_name)
+	_sub_text = _label("", 24, Color.WHITE, _font_text)
+	_sub_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sub_text.custom_minimum_size = Vector2(724, 0)
+	sv.add_child(_sub_text)
+	_sub_panel.visible = false
+	root.add_child(_sub_panel)
+
 	# --- blood splash (car)
 	_blood = ColorRect.new()
 	_blood.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -361,8 +392,25 @@ func hide_phone() -> void:
 	_phone.visible = false
 
 
+## A story line said aloud: the speaker's name in his colour above the words.
+func show_subtitle(speaker: String, text: String, color := Color(1.0, 0.82, 0.1)) -> void:
+	_sub_name.text = speaker
+	_sub_name.add_theme_color_override("font_color", color)
+	_sub_text.text = text
+	_sub_panel.visible = true
+
+
+func hide_subtitle() -> void:
+	_sub_panel.visible = false
+
+
+func subtitle_text() -> String:
+	return _sub_text.text if _sub_panel.visible else ""
+
+
 func hide_gameplay() -> void:
 	_obj_panel.visible = false
+	_sub_panel.visible = false
 	set_arrow(false, 0, 0)
 	_prompt.text = ""
 	_msg.text = ""

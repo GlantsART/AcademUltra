@@ -61,6 +61,7 @@ var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of 
 var _store := {}                        # game mode: door, out, half width, depth of the store model
 var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
 var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
+var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free of trees and props (story sets)
 
 const FOREST_BAND := 60.0   # game mode: forest strip between the town outline and the outer wall
 const WALL_HEIGHT := 40.0
@@ -84,6 +85,9 @@ func build() -> void:
 		if y.has("door"):
 			_store = {"door": Vector2(y["door"][0], y["door"][1]), "out": Vector2(y["out"][0], y["out"][1]).normalized(),
 				"hw": 11.2, "depth": 17.7}
+		for wp: Dictionary in data.get("game", {}).get("route", []):
+			for c in wp.get("clear", []):
+				_clear.append(Vector3(float(c[0]), float(c[1]), float(c[2])))
 
 	_body = StaticBody3D.new()
 	_body.name = "Collision"
@@ -155,6 +159,14 @@ static func _area(poly: PackedVector2Array) -> float:
 	for i in poly.size():
 		s += poly[i].cross(poly[(i + 1) % poly.size()])
 	return s * 0.5
+
+
+## Game mode: is (x, z) in a circle kept free for a story set (the altar, the dormitory barricade)?
+func cleared(x: float, z: float) -> bool:
+	for c in _clear:
+		if Vector2(x - c.x, z - c.y).length() < c.z:
+			return true
+	return false
 
 
 func in_play(p: Vector3) -> bool:
@@ -898,7 +910,7 @@ func _build_props() -> void:
 		var xfs: Array = []
 		var thin := model.contains("lamp") or model.contains("sign") or model == "laundry_pole"
 		for i in range(0, arr.size() - 4, 5):
-			if in_store(float(arr[i]), float(arr[i + 1]), 1.5):
+			if in_store(float(arr[i]), float(arr[i + 1]), 1.5) or cleared(float(arr[i]), float(arr[i + 1])):
 				continue
 			var s := float(arr[i + 3])
 			var basis := Basis(Vector3.UP, deg_to_rad(float(arr[i + 2])))
@@ -1094,7 +1106,7 @@ func _build_trees() -> void:
 	for i in range(0, trees.size() - 4, 5):
 		var x := float(trees[i])
 		var z := float(trees[i + 1])
-		if in_store(x, z, 2.0):
+		if in_store(x, z, 2.0) or cleared(x, z):
 			continue
 		var kind := clampi(int(trees[i + 2]), 0, 4)
 		var s := float(trees[i + 3])

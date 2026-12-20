@@ -4,6 +4,8 @@ extends Node
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
+##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
+##   --fight  with --mission=3 / --mission=4: straight into the altar ambush / the dormitory raid at the minigun
 ##   --mission=1..N|yarche|button|escape|drive  start right before that part of the story (skips the intro;
 ##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
@@ -55,6 +57,15 @@ func _process(_delta: float) -> void:
 		if not started and args.has("skipintro"):
 			d.skip_intro()
 		_apply_view(args.get("view", "player"))
+		if args.has("cam"):   # a free camera for screenshots: --cam=x,y,z --look=x,y,z
+			var a := String(args["cam"]).split_floats(",")
+			var l := String(args.get("look", "0,0,0")).split_floats(",")
+			var cam := Camera3D.new()
+			cam.fov = 70.0
+			get_tree().current_scene.add_child(cam)
+			cam.global_position = Vector3(a[0], a[1], a[2])
+			cam.look_at(Vector3(l[0], l[1], l[2]), Vector3.UP)
+			cam.make_current()
 		if args.has("grannies"):
 			var n := int(args["grannies"])
 			var fwd := p.forward()
@@ -108,6 +119,8 @@ func _process(_delta: float) -> void:
 			var obj := d.objective_position()
 			p.global_position = Vector3(obj.x, 0.3, obj.z) + Vector3(-6, 0, 0)
 			print("AMBIENT teleported towards objective")
+	if args.has("fight") and frame == 12:
+		_start_fight(d, p)
 	if args.has("shoot") and frame > 30 and frame % 20 == 0:
 		_fire_pulse()
 	if args.has("kill") and frame == 60:
@@ -245,6 +258,24 @@ func _escape_test(d: Director, p: Player) -> void:
 	if frame % 60 == 0:
 		print("ESCAPE f=%d pos=%s speed=%.1f left=%.0f m timer=%.1f in_town=%s" % [frame, c.global_position, c.linear_velocity.length(),
 			d._highway_progress(c.global_position).y, d.timer_left, Game.map.in_town(c.global_position)])
+
+
+## --fight (with --mission=3 or 4): straight into the stage's fight, past the talk — the ambush at the altar
+## (he stands by it), the raid at the dormitory (he stands at the minigun). For tuning the balance.
+func _start_fight(d: Director, p: Player) -> void:
+	if d.mission is MissionAltar:
+		var m := d.mission as MissionAltar
+		p.global_position = m.center + Vector3(3.0, 0.1, 0.0)
+		p.set_look(PI * 0.5, -0.05)   # facing the altar from the east
+		m._start_ambush()
+	elif d.mission is MissionDorm:
+		var m := d.mission as MissionDorm
+		m._start_raid()
+		p.global_position = m.minigun.seat_position()
+		m.minigun.mount(p)
+		m._show_gun_objective()
+	else:
+		push_warning("--fight: the current route point is not a story stage (use --mission=3 or --mission=4)")
 
 
 ## --mission: puts the player right before a part of the story and brings the Director there through

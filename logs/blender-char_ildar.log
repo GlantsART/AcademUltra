@@ -1,0 +1,26 @@
+﻿00:00.172  system.path      | WARNING Could not generate a temp file name for 'C:\Users\12C2~1\AppData\Local\Temp\blender_a24136'
+00:00.172  system.path      | WARNING Could not generate a temp session subdirectory, falling back to 'C:\Users\12C2~1\AppData\Local\Temp\'
+REDIRECT: active -> C:\Users\Артём\AppData\LocalLow\UltraAcadem
+INFO Draco is available, use library at D:\Blender\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at D:\Blender\blender.shared\bf_intern_meshopt_bridge.dll
+13:33:17 | INFO: Starting glTF 2.0 export
+13:33:17 | INFO: Extracting primitive: Arm_LGeometry
+13:33:17 | INFO: Primitives created: 4
+13:33:17 | INFO: Extracting primitive: Arm_RGeometry
+13:33:17 | INFO: Primitives created: 4
+13:33:17 | INFO: Extracting primitive: HeadGeometry
+13:33:17 | INFO: Primitives created: 8
+13:33:17 | INFO: Extracting primitive: Leg_LGeometry
+13:33:17 | INFO: Primitives created: 3
+13:33:17 | INFO: Extracting primitive: Leg_RGeometry
+13:33:17 | INFO: Primitives created: 3
+13:33:17 | INFO: Extracting primitive: TorsoGeometry
+13:33:17 | INFO: Primitives created: 6
+13:33:17 | INFO: Finished glTF 2.0 export in 0.06725525856018066 s
+00:06.594  render           | Saved: 'C:\Users\Артём\AppData\LocalLow\UltraAcadem\blender\previews\ildar.png'
+
+ASSET_OK ildar tris=2404
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Unable to delete file
+
+Blender quit

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/missions_ngu_dorm.gd" id="1_mnd"]
+
+[node name="MissionsNguDorm" type="Node"]
+script = ExtResource("1_mnd")

@@ -22,6 +22,7 @@ var spawn_xf := Transform3D.IDENTITY
 var bounds := Rect2()
 var nav_region: NavigationRegion3D
 var is_nav_ready := false
+var mission_props := {}           # story sets by route "mission" (AkademMap): "altar", "dorm" -> Dictionary
 ## Where grannies appear: [position: Vector3, yaw: float (rad), kind: int] — kind 0 a house door
 ## (yaw = outwards), kind 1 a bench (yaw = the bench's own, she sits facing its front). Empty: random points.
 var spots: Array = []
