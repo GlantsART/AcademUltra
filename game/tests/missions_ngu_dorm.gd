@@ -239,8 +239,19 @@ func _run() -> void:
 		bus_t += 5
 	var to_bus: Vector3 = (bus.global_position - gun.global_position) * Vector3(1, 0, 1)
 	var bus_ang := rad_to_deg(face.signed_angle_to(to_bus, Vector3.UP))
-	_check(bus.global_position.distance_to(md._bus_stop) < 0.3 and bus_ang < MissionDorm.SPAWN_ANG.x - 20.0 and to_bus.length() > 20.0,
-		"the bus stops down the street, off the line of fire", "%.0f m, %.0f° (crowd from %.0f°)" % [to_bus.length(), bus_ang, MissionDorm.SPAWN_ANG.x])
+	# the minigun sees both doors: nothing solid between it and a granny jumping out
+	var bus_space := _map.get_world_3d().direct_space_state
+	var skip: Array[RID] = []
+	for c: CollisionObject3D in md._bus_bodies:
+		skip.append(c.get_rid())
+	var doors_seen := 0
+	for dp: Vector3 in MissionDorm.BUS_DOORS:
+		var q := PhysicsRayQueryParameters3D.create(gun.global_position + Vector3.UP * 1.3, bus.global_transform * dp + Vector3.UP * 1.0, Game.LAYER_WORLD, skip)
+		if bus_space.intersect_ray(q).is_empty():
+			doors_seen += 1
+	_check(bus.global_position.distance_to(md._bus_stop) < 0.3 and to_bus.length() > 35.0 and to_bus.length() < 65.0
+		and bus_ang > MissionDorm.SPAWN_ANG.x and bus_ang < MissionDorm.SPAWN_ANG.y and doors_seen == MissionDorm.BUS_DOORS.size(),
+		"the bus stops in front, in sight of the minigun", "%.0f m, %.0f°, doors seen %d" % [to_bus.length(), bus_ang, doors_seen])
 	var from_bus := 0
 	for g: Granny in md.bus_grannies:
 		if is_instance_valid(g) and g.home.distance_to(bus.global_position) < 4.5:
@@ -259,7 +270,8 @@ func _run() -> void:
 		var to: Vector3 = (g.global_position - gun.global_position) * Vector3(1, 0, 1)
 		var ang := rad_to_deg(face.signed_angle_to(to, Vector3.UP))
 		worst = maxf(worst, absf(ang - (MissionDorm.SPAWN_ANG.x + MissionDorm.SPAWN_ANG.y) * 0.5))
-		sector = sector and to.length() > 35.0 and ang > MissionDorm.SPAWN_ANG.x - 15.0 and ang < MissionDorm.SPAWN_ANG.y + 15.0
+		sector = sector and to.length() > 35.0 and ang > MissionDorm.SPAWN_ANG.x - 15.0 and ang < MissionDorm.SPAWN_ANG.y + 15.0 \
+			and not md.behind_bus(g.home)
 	_check(sector, "the raid runs in from the front (and a little from the right)", "alive=%d worst=%.0f°" % [_alive().size(), worst])
 	# a granny in the wire is slowed down
 	var wg: Granny = _alive()[0] if _alive().size() > 0 else null

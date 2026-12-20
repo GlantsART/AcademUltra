@@ -3,8 +3,8 @@ extends Node3D
 ## Stage 4, dormitory No.4. The students barricaded the entrance with what they could drag out (sofas,
 ## wardrobes, tables, stoves, chairs, mattresses, barbed wire) and left; Ildar stayed to cover them and sits
 ## by the door, bleeding. When Anton comes, Ildar tells him what happened, then the raid starts. First a PAZ bus
-## drives up the street and stops off to the right, out of the way of the fire, and the first grannies run out
-## of its doors; then a big crowd runs at the entrance from the front and a little from the side (the barricade
+## drives down the street in front and stops short of the dormitory, in full view of the minigun, and the first
+## grannies run out of its doors (no crowd granny appears behind it, where it would hide her); then a big crowd runs at the entrance from the front and a little from the side (the barricade
 ## is on the right), and Anton
 ## mows them down with the minigun on its tripod (Minigun). A legless granny crawling low through the blood and
 ## the bodies is hard to see and below the minigun's lowest aim: once she is close, Ildar raises his pistol and
@@ -19,7 +19,7 @@ const TALK_R := 7.0             # Ildar starts talking when he is this close
 const FAREWELL_R := 2.6
 const NEAR_R := 90.0            # closer than this no stray grannies spawn
 # the raid (how many: the route point's arena_kills)
-const RAID_CAP := 30            # alive at once
+const RAID_CAP := 33            # alive at once
 const RAID_PACK := Vector2i(3, 6)
 const RAID_WAVE := Vector2(0.9, 1.4)      # seconds between packs
 const SPAWN_ANG := Vector2(-55.0, 20.0)   # degrees from the dormitory's front, + = left (the barricade is right)
@@ -28,7 +28,8 @@ const WIRE_SLOW := 0.45         # grannies wade through the barbed wire this muc
 const WIRE_HALF := Vector2(1.5, 0.55)     # a coil: half length (along its local X), half width
 # the bus with the first grannies (its path: the route point's "bus", from -> stop)
 const BUS_GRANNIES := 10
-const BUS_DRIVE := 7.0          # seconds from the far end of the street to the stop
+const BUS_DRIVE := 8.0          # seconds from the far end of the street to the stop
+const BUS_SHADOW := 5.5         # half width (m) of the strip behind the bus, seen from the minigun, kept free of spawns
 const BUS_EXIT_GAP := 0.3       # seconds between two grannies jumping out (two doors, in turn)
 const BUS_LULL := 4.0           # after the bus is empty, this long before the crowd starts coming
 # its passenger doors in the model (right side, +X; front -Z): where a granny jumps out
@@ -404,7 +405,7 @@ func _spawn_one(base: float) -> bool:
 			t = randf()
 			continue
 		var s := director._snap_nav(p)
-		if s == Vector3.INF:
+		if s == Vector3.INF or behind_bus(s):
 			t = randf()
 			continue
 		var g := director.spawn_granny(s)
@@ -468,6 +469,17 @@ func _bus_unload(delta: float) -> void:
 			var tw := _engine.create_tween()
 			tw.tween_property(_engine, "volume_db", -30.0, 2.0)
 			tw.tween_callback(_engine.stop)
+
+
+## Seen from the minigun, the point is hidden by the bus at its stop.
+func behind_bus(p: Vector3) -> bool:
+	if bus == null:
+		return false
+	var to_bus := (_bus_stop - _spawn_from) * Vector3(1, 0, 1)
+	var to_p := (p - _spawn_from) * Vector3(1, 0, 1)
+	if to_p.length() < to_bus.length() - 3.0:
+		return false
+	return absf(to_bus.signed_angle_to(to_p, Vector3.UP)) < atan2(BUS_SHADOW, to_bus.length())
 
 
 func _wire_slow() -> void:
