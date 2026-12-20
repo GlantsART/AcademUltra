@@ -124,5 +124,14 @@ func _build_environment() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_IN and Game.state != Game.State.DEAD:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and Game.state != Game.State.DEAD and not get_tree().paused:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and not get_tree().paused:
+		get_viewport().set_input_as_handled()
+		get_tree().paused = true
+		var menu = preload("res://scenes/menu.tscn").instantiate()
+		menu.resume_mode = true
+		add_child(menu)
+		menu._settings()

@@ -395,7 +395,7 @@ func _update_camera(delta: float) -> void:
 	_cam_clip = _clip_orbit(focus, offset, delta)
 	cam.global_position = focus + offset * _cam_clip
 	cam.look_at(focus - back * 4.0, Vector3.UP)
-	cam.fov = lerpf(cam.fov, 74.0 + speed01 * 18.0, delta * 3.0)
+	cam.fov = lerpf(cam.fov, float(Prefs.values.fov) - 6.0 + speed01 * 18.0, delta * 3.0)
 
 
 ## Доля орбиты до стены: укорачивание мгновенное, удлинение сглаженное.

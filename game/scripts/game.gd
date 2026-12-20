@@ -44,7 +44,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if state == State.PLAY or state == State.DRIVE:
+	if not get_tree().paused and state in [State.PLAY,State.DRIVE]:
 		play_time += delta
 
 
@@ -64,7 +64,23 @@ func is_playing() -> bool:
 	return state == State.PLAY
 
 
-func restart() -> void:
+var continuing := false
+const SAVE := "user://route.json"
+
+
+func checkpoint() -> Dictionary:
+	if FileAccess.file_exists(SAVE):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+		if data is Dictionary and data.get("version") == 1 and data.has_all(["wp","x","y","z","yaw","front","kills","time"]):
+			for key in ["wp","x","y","z","yaw","kills","time"]:
+				if typeof(data[key]) not in [TYPE_FLOAT,TYPE_INT]:
+					return {}
+			if data.wp >= 0 and data.front is bool:
+				return data
+	return {}
+
+
+func reset_run() -> void:
 	Engine.time_scale = 1.0
 	kills = 0
 	intervention = ""
@@ -78,4 +94,8 @@ func restart() -> void:
 	map = null
 	car = null
 	Audio.stop_all()
+
+
+func restart() -> void:
+	reset_run()
 	get_tree().call_deferred("reload_current_scene")

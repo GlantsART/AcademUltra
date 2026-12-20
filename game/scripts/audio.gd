@@ -13,7 +13,7 @@ var _loops := {}  # name -> player
 
 
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	process_mode = Node.PROCESS_MODE_PAUSABLE
 	for i in POOL_2D:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
@@ -26,6 +26,7 @@ func _ready() -> void:
 		add_child(p3)
 		_pool3d.append(p3)
 	_music = AudioStreamPlayer.new()
+	_music.bus = "Music"
 	_music.volume_db = -6.0
 	add_child(_music)
 
@@ -34,10 +35,13 @@ func get_stream(sound: String, loop := false) -> AudioStream:
 	var key := sound + ("#loop" if loop else "")
 	if _cache.has(key):
 		return _cache[key]
-	var path := DIR + sound + ".wav"
+	var path := DIR + sound + (".ogg" if sound == "menu_theme" else ".wav")
 	var s: AudioStream = null
 	if ResourceLoader.exists(path):
 		s = load(path)
+		if s is AudioStreamOggVorbis:
+			s = s.duplicate()
+			(s as AudioStreamOggVorbis).loop = loop
 		if s is AudioStreamWAV:
 			var src := s as AudioStreamWAV
 			# One-shot already imported without a loop: use the shared resource as is (no duplicate, no mutation).
@@ -60,11 +64,20 @@ func pick(sound: String, count: int) -> String:
 	return "%s_%d" % [sound, randi_range(1, count)]
 
 
+func sound_bus(sound: String) -> String:
+	if sound.begins_with("granny_") or sound in ["gore_splat_1","gore_splat_2","gore_splat_3","head_pop","limb_rip"]:
+		return "Grannies"
+	if sound.begins_with("voice/") or sound == "player_death":
+		return "Voices"
+	return "Effects"
+
+
 func play(sound: String, volume_db := 0.0, pitch_var := 0.06) -> void:
 	var s := get_stream(sound)
 	if s == null:
 		return
 	var p := _free_2d()
+	p.bus = sound_bus(sound)
 	p.stream = s
 	p.volume_db = volume_db
 	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
@@ -76,6 +89,7 @@ func play_at(sound: String, pos: Vector3, volume_db := 0.0, pitch_var := 0.08) -
 	if s == null:
 		return
 	var p := _free_3d()
+	p.bus = sound_bus(sound)
 	p.stream = s
 	p.global_position = pos
 	p.volume_db = volume_db
@@ -93,6 +107,7 @@ func start_loop(sound: String, volume_db := 0.0) -> AudioStreamPlayer:
 	var s := get_stream(sound, true)
 	var p := AudioStreamPlayer.new()
 	add_child(p)
+	p.bus = sound_bus(sound)
 	p.stream = s
 	p.volume_db = volume_db
 	if s:

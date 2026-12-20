@@ -71,7 +71,19 @@ func _ready() -> void:
 	Audio.start_loop("wind_loop", -20.0)
 	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
 	_load_intro()
-	_start_intro()
+	var saved := Game.checkpoint() if Game.continuing else {}
+	Game.continuing = false
+	if saved.is_empty() or saved.wp > map.waypoints.size():
+		_start_intro()
+	else:
+		player.global_position = Vector3(saved.x,saved.y,saved.z)
+		player.set_look(saved.yaw)
+		player.controls_enabled = true
+		Game.kills = int(saved.kills)
+		Game.kills_changed.emit(Game.kills)
+		Game.play_time = saved.time
+		_front_cleared = saved.front
+		_end_intro(int(saved.wp))
 
 
 # ------------------------------------------------------------------ intro phone call
@@ -275,7 +287,23 @@ func _advance() -> void:
 
 
 ## Shows the current waypoint; past the last one the button phase starts instead.
+func _save_route() -> void:
+	if not OS.get_cmdline_user_args().is_empty() or Game.main == null:
+		return
+	var pos := player.global_position
+	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
+	if file == null:
+		push_warning("Не удалось сохранить маршрут")
+		return
+	file.store_string(JSON.stringify({"version":1,"wp":wp_index,"front":_front_cleared,
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}))
+	file.close()
+	if DirAccess.rename_absolute(Game.SAVE + ".tmp",Game.SAVE) != OK:
+		push_warning("Не удалось обновить сохранение")
+
+
 func _show_waypoint() -> void:
+	_save_route()
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true
