@@ -58,10 +58,13 @@ const SLAM_DIP := 0.34
 const SLIDE_FX_AHEAD := 1.2  # slide spray distance in front of the player (fixed, not speed-dependent)
 const SLIDE_FX_SIDE := 0.65  # slide spray offset to each side
 const MoveFx := preload("res://scripts/movement_effects.gd")
+const Piss := preload("res://scripts/piss.gd")
 
 var head: Node3D
 var camera: Camera3D
 var weapons: Weapons
+var piss: Piss
+var _weapon_commands: Array[Callable] = []
 var controls_enabled := false:
 	set(value):
 		controls_enabled = value
@@ -73,7 +76,10 @@ var controls_enabled := false:
 			_post_dash = false
 			_super_slide = false
 			_blast_carry = false
+			_weapon_commands.clear()
 			_stop_move_fx()
+			if piss:
+				piss.stop()
 var is_dead := false
 var dash_charges := float(DASH_CHARGES)
 var invulnerable_until := 0.0
@@ -147,6 +153,10 @@ func _ready() -> void:
 	weapons.name = "Weapons"
 	weapons.player = self
 	camera.add_child(weapons)
+	piss = Piss.new()
+	piss.name = "Piss"
+	piss.weapons = weapons
+	add_child(piss)
 	_make_snowfall()
 	_make_move_fx()
 
@@ -271,18 +281,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not controls_enabled:
 		return
+	if event.is_action_pressed("interact") and Game.director:
+		Game.director.on_interact()
+	# Resolve the whole batch on the physics tick: F may arrive after these events.
 	if event.is_action_pressed("weapon_1"):
-		weapons.switch_to(0)
+		_weapon_commands.append(weapons.switch_to.bind(0))
 	elif event.is_action_pressed("weapon_2"):
-		weapons.switch_to(1)
+		_weapon_commands.append(weapons.switch_to.bind(1))
 	elif event is InputEventMouseButton and event.pressed:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			weapons.switch_to(1 - weapons.current)
+			_weapon_commands.append(weapons.switch_to.bind(1 - weapons.current))
 	if event.is_action_pressed("reload"):
-		weapons.reload()
-	if event.is_action_pressed("interact") and Game.director:
-		Game.director.on_interact()
+		_weapon_commands.append(weapons.reload)
 
 
 func _physics_process(delta: float) -> void:
@@ -336,6 +347,13 @@ func _physics_process(delta: float) -> void:
 			_step_acc = 0.0
 			Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
+	if controls_enabled and Game.is_playing() and Input.is_action_pressed("piss"):
+		piss.advance(delta, _eye_y, camera)
+	else:
+		piss.stop()
+		for command in _weapon_commands:
+			command.call()
+	_weapon_commands.clear()
 
 
 ## Shift fires at once for 1 charge. Space within INPUT_WINDOW before Shift (checked here) or

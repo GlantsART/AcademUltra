@@ -8,6 +8,7 @@ const MAX_DECALS := 260
 static var root: Node3D
 static var _decals: Array[Decal] = []
 static var _splat_textures: Array[Texture2D] = []
+static var _piss_texture: Texture2D
 static var _blood_mesh: BoxMesh
 # Small fixed pools for impacts and blood (reuse impact nodes and meshes across shots).
 const POOL_PUFF := 12
@@ -82,6 +83,7 @@ static func reset(new_root: Node3D) -> void:
 	if _splat_textures.is_empty():
 		for i in 5:
 			_splat_textures.append(_make_splat(i))
+		_piss_texture = _make_splat(5, Color(1.0, 0.78, 0.04))
 	var blood_mat := StandardMaterial3D.new()
 	blood_mat.albedo_color = Color(0.6, 0.02, 0.02)
 	blood_mat.roughness = 0.3
@@ -191,7 +193,7 @@ static func _fire_pooled(p: CPUParticles3D, pos: Vector3, dir: Vector3, amount :
 
 
 ## Procedural splat texture: a blob with droplets around it.
-static func _make_splat(seed_i: int) -> Texture2D:
+static func _make_splat(seed_i: int, tint := Color(0.55, 0.02, 0.03)) -> Texture2D:
 	var size := 128
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
@@ -213,7 +215,7 @@ static func _make_splat(seed_i: int) -> Texture2D:
 				v = maxf(v, clampf((r - dd) / 3.0 + 0.5, 0.0, 1.0))
 			if v > 0.0:
 				var shade := 0.75 + 0.25 * rng.randf()
-				img.set_pixel(x, y, Color(0.55 * shade, 0.02, 0.03, v * 0.95))
+				img.set_pixel(x, y, Color(tint.r * shade, tint.g, tint.b, v * 0.95))
 	return ImageTexture.create_from_image(img)
 
 
@@ -270,6 +272,16 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 		at = hit.position
 	else:
 		at.y = 0.0
+	_place_splat(at, size, 1.2, _splat_textures.pick_random())
+
+
+## The stream already hit the floor; use a shallow projection so it doesn't stain nearby legs.
+static func piss_splat(at: Vector3) -> void:
+	if is_instance_valid(root) and _piss_texture:
+		_place_splat(at, 0.68, 0.16, _piss_texture)
+
+
+static func _place_splat(at: Vector3, size: float, depth: float, texture: Texture2D) -> void:
 	var d: Decal
 	if _decals.size() >= MAX_DECALS:
 		d = _decals.pop_front()
@@ -279,11 +291,11 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 	else:
 		d = Decal.new()
 		root.add_child(d)
-	d.texture_albedo = _splat_textures[randi() % _splat_textures.size()]
-	d.size = Vector3(size, 1.2, size)
+	d.texture_albedo = texture
+	d.size = Vector3(size, depth, size)
 	d.modulate = Color(1, 1, 1, 1)
 	d.cull_mask = 1
-	d.global_position = at + Vector3(0, 0.3, 0)
+	d.global_position = at + Vector3.UP * (depth * 0.25)
 	d.rotation = Vector3(0, randf() * TAU, 0)
 	d.upper_fade = 0.2
 	d.lower_fade = 0.3

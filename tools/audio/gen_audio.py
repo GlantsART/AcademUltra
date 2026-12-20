@@ -555,6 +555,143 @@ def granny_mutter_loop():
     mix = reverb(mix, 1.2, 0.5, 2500, 33)
     return loop_xfade(mix, L, xf)
 
+def _cough(r, d=0.14, f0=190, g=1.0):
+    """Short wet cough / throat clear: voiced rasp thump + noisy burst."""
+    n = N(d); t = T(n)
+    env = np.exp(-t / (d * 0.4)) * np.minimum(1, t / 0.004)
+    v = glottal_voice(d, [(0, f0 * 1.3), (d, f0)], [(0, "a"), (d, "o")], r, 0.1, (0, 0), 1.3, 3.0, env, 0.9, 0)
+    nz = bp(white(n, r), 500, 3500) * env * 0.6
+    return (v * 0.8 + nz) * g
+
+def _spit(r, d=0.07, g=1.0):
+    """Spluttering 'ptfu' - lip burst + fricative puff."""
+    n = N(d); t = T(n)
+    y = bp(white(n, r), 1200, 7000) * np.exp(-t / 0.022) * np.minimum(1, t / 0.003)
+    y += 0.5 * lp(white(n, r), 700) * np.exp(-t / 0.01) * np.minimum(1, t / 0.002) * 2
+    return y * g
+
+def granny_blind(i):
+    """Granny hit in the eyes by a spray: disgusted 'fuu', whiny 'ai-ai-ai', sobbing wail, coughing/spitting."""
+    r = rngs(260 + i)
+    d = (1.35, 1.5, 1.6)[i - 1]
+    n = N(d); t = T(n)
+    buf = np.zeros(n)
+    if i == 1:
+        # "фу-у-у": fricative, then a falling, nasal-ish disgusted groan, then cough + spit
+        add(buf, bp(white(N(0.14), r), 1500, 7000) * np.hanning(N(0.14)) * 0.25, 0.0)
+        dv = 0.62; nv = N(dv); tv = T(nv)
+        amp = np.minimum(1, tv / 0.05) * np.minimum(1, (dv - tv) / 0.1) * (1 + 0.25 * np.sin(2 * np.pi * 6.5 * tv))
+        y = glottal_voice(dv, [(0, 330), (0.12, 440), (dv * 0.6, 390), (dv, 250)],
+                          [(0, "u"), (0.25, "o"), (dv, "u")], r, 0.05, (5.5, 0.06), 0.5, 3.5,
+                          np.clip(amp, 0, 1.3), 1.1, 0)
+        add(buf, y, 0.1, 0.9)
+        add(buf, _cough(r, 0.15, 200, 0.8), 0.82)
+        add(buf, _spit(r, 0.07, 0.35), 0.99)
+        add(buf, _cough(r, 0.13, 230, 0.6), 1.08)
+    elif i == 2:
+        # "ай-ай-ай": three pained yelps, each shorter and higher, then a sniffle-sob
+        starts = (0.0, 0.36, 0.68)
+        lens = (0.34, 0.3, 0.3)
+        peaks = (540, 600, 660)
+        for k in range(3):
+            dk = lens[k]; nk = N(dk); tk = T(nk)
+            amp = np.minimum(1, tk / 0.015) * np.minimum(1, (dk - tk) / 0.07) * (1 + 0.3 * np.sin(2 * np.pi * 9 * tk))
+            y = glottal_voice(dk, [(0, peaks[k] * 0.8), (dk * 0.3, peaks[k]), (dk, peaks[k] * 0.62)],
+                              [(0, "a"), (dk * 0.55, "e"), (dk, "i")], rngs(2620 + k), 0.05, (6.5, 0.06), 0.45, 4.0,
+                              np.clip(amp, 0, 1.3), 1.12, 0)
+            add(buf, y, starts[k] + 0.02, 0.9 + 0.08 * k)
+        # sob/whimper
+        ds = 0.34; ns = N(ds); ts = T(ns)
+        amp = np.minimum(1, ts / 0.03) * np.minimum(1, (ds - ts) / 0.1) * (0.6 + 0.4 * np.sin(2 * np.pi * 12 * ts))
+        y = glottal_voice(ds, [(0, 480), (ds * 0.5, 520), (ds, 360)], [(0, "i"), (ds, "u")], r, 0.07, (11, 0.08),
+                          0.6, 3.0, np.clip(amp, 0, 1.2), 1.1, 1)
+        add(buf, y, 1.05, 0.6)
+        add(buf, bp(white(N(0.1), r), 900, 4500) * np.hanning(N(0.1)) * 0.15, 1.0)   # sniff
+    else:
+        # plaintive rising wail "и-и-и-а-а" with heavy vibrato and a choking cough at the end
+        dw = 1.15; nw = N(dw); tw = T(nw)
+        amp = np.minimum(1, tw / 0.06) * np.minimum(1, (dw - tw) / 0.12)
+        amp = amp * (1 + 0.35 * np.sin(2 * np.pi * 7.5 * tw)) * (0.85 + 0.15 * lp(white(nw, r), 20) * 8)
+        y = glottal_voice(dw, [(0, 360), (0.3, 520), (0.7, 600), (dw, 400)],
+                          [(0, "e"), (0.35, "i"), (0.8, "a"), (dw, "u")], r, 0.05, (6.0, 0.09), 0.5, 3.5,
+                          np.clip(amp, 0, 1.4), 1.14, 1)
+        y2 = glottal_voice(dw, [(0, 540), (0.3, 780), (0.7, 900), (dw, 600)],
+                           [(0, "e"), (0.35, "i"), (0.8, "a"), (dw, "u")], rngs(2630), 0.07, (6.5, 0.1), 0.4, 3.5,
+                           np.clip(amp * 0.7, 0, 1.4), 1.2, 0)
+        add(buf, y + 0.25 * y2, 0.0, 0.85)
+        add(buf, _cough(r, 0.16, 210, 0.85), 1.2)
+        add(buf, _spit(r, 0.07, 0.35), 1.38)
+    buf = reverb(buf, 0.4, 0.1, 5000, 270 + i)
+    return buf
+
+# ------------------------------------------------------------------- zipper / stream
+def _zip_tooth(r, f, g=1.0):
+    m = N(0.004); tm = T(m)
+    y = (np.sin(2 * np.pi * f * tm + r.uniform(0, 6)) * np.exp(-tm / 0.0012)
+         + 0.7 * bp(white(m, r), 2200, 9000) * np.exp(-tm / 0.0008))
+    return y * g
+
+def _zipper(seed, d, rate0, rate1, f_lo, f_hi, gain_up=False):
+    r = rngs(seed); n = N(d); t = T(n)
+    buf = np.zeros(n)
+    # tooth times: rate (teeth/s) glides rate0 -> rate1
+    tt = 0.012; k = 0
+    while tt < d - 0.02:
+        u = tt / d
+        rate = rate0 + (rate1 - rate0) * u ** 1.3
+        g = (0.55 + 0.45 * r.random()) * (0.7 + 0.3 * (k % 2))
+        add(buf, _zip_tooth(r, r.uniform(f_lo, f_hi), g), tt)
+        tt += (1.0 / rate) * r.uniform(0.82, 1.18)
+        k += 1
+    # slider buzz + cloth rustle
+    env = np.minimum(1, t / 0.02) * np.minimum(1, (d - t) / 0.04)
+    rate_env = rate0 + (rate1 - rate0) * (t / d) ** 1.3
+    buzz = bp(white(n, r), f_lo * 0.8, f_hi * 1.4) * (0.5 + 0.5 * np.sin(2 * np.pi * np.cumsum(rate_env) / SR)) * env * 0.18
+    rustle = bp(white(n, r), 600, 3500) * env * (0.5 + 0.5 * lp(white(n, r), 25) * 4) * 0.08
+    y = buf * 0.5 + buzz + rustle
+    # metal slider/tab clink at the start (down) or at the end (up)
+    clink = metal_hit((3300, 4700, 6200), (0.012, 0.008, 0.005), N(0.05), r, 0.3, (3000, 9000), 0.003) * 0.35
+    add(y, clink, 0.0 if not gain_up else d - 0.07)
+    return y
+
+def zipper_down():
+    # unzipping: starts slow (the pull), accelerates
+    return _zipper(500, 0.52, 55, 190, 2500, 4200)
+
+def zipper_up():
+    # zipping up: a bit shorter, higher-pitched, quick then a final tug-click
+    y = _zipper(501, 0.4, 150, 105, 3000, 5200, gain_up=True)
+    return y
+
+def piss_stream_loop():
+    """Seamless (circular) stream pouring onto snow/ground: hiss, low gurgle, drops and bubbles."""
+    r = rngs(520); L = N(2.6)
+    def slow(fc, depth, seed):
+        m = lp(pnoise(L, rngs(seed)), fc, 2, True)
+        m = m / (np.max(np.abs(m)) + 1e-9)
+        return 1 + depth * m
+    hiss = bp(pnoise(L, r), 2200, 9500, 2, True) * np.clip(slow(9, 0.35, 5201) * slow(3, 0.2, 5202), 0.2, 2.0)
+    body = bp(pnoise(L, r), 350, 1800, 2, True) * np.clip(slow(6, 0.5, 5203) * slow(2, 0.3, 5204), 0.2, 2.0) * 0.9
+    low = lp(pnoise(L, r), 300, 2, True) * np.clip(slow(4, 0.4, 5205), 0.2, 2.0) * 0.35
+    # gurgle: bubble chirps (wrap-around placement -> exact loop)
+    bub = np.zeros(L)
+    for _ in range(int(L / SR * 55)):
+        dur = r.uniform(0.012, 0.03); m = N(dur); tm = T(m)
+        f0 = r.uniform(300, 1300)
+        ch = np.sin(2 * np.pi * np.cumsum(f0 * (1 + 1.6 * tm / dur)) / SR) * np.exp(-tm / (dur * 0.4))
+        j = r.integers(0, L)
+        bub[(j + np.arange(m)) % L] += ch * r.uniform(0.25, 1.0) * 0.55
+    # splashes / droplets hitting the ground
+    spl = np.zeros(L)
+    for _ in range(int(L / SR * 26)):
+        m = N(r.uniform(0.006, 0.02)); tm = T(m)
+        s = bp(white(m, r), r.uniform(1500, 3500), r.uniform(6000, 11000)) * np.exp(-tm / (m / SR * 0.35)) * np.minimum(1, tm / 0.001)
+        j = r.integers(0, L)
+        spl[(j + np.arange(m)) % L] += s * r.uniform(0.3, 1.0) * 1.2
+    y = hiss * 0.9 + body + low + bub + spl
+    y = hp(y, 150, 2, True)
+    return sat(y / (np.std(y) * 4.0), 1.2)
+
 # ------------------------------------------------------------------- player
 def footstep_snow(i):
     r = rngs(300 + i); n = N(0.28); t = T(n)
@@ -1204,7 +1341,7 @@ def music_death():
     return buf * np.clip((3.4 - t) / 0.7, 0, 1)[:, None]
 
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "piss_stream_loop", "music_combat_loop", "music_drive_loop"}
 
 def registry():
     reg = {
@@ -1213,7 +1350,8 @@ def registry():
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
         "granny_jump": granny_jump, "granny_mutter_loop": granny_mutter_loop,
         "jump": jump, "land": land, "dash": dash, "slam_snow": slam_snow,
-        "slide_snow_loop": slide_snow_loop, "player_death": player_death, "heartbeat": heartbeat,
+        "slide_snow_loop": slide_snow_loop, "zipper_down": zipper_down, "zipper_up": zipper_up,
+        "piss_stream_loop": piss_stream_loop, "player_death": player_death, "heartbeat": heartbeat,
         "phone_ring": phone_ring, "phone_pickup": phone_pickup, "phone_hangup": phone_hangup,
         "hint": hint, "button_press": button_press, "timer_beep": timer_beep, "siren_loop": siren_loop,
         "car_engine_loop": car_engine_loop, "car_start": car_start, "car_door": car_door,
@@ -1228,6 +1366,8 @@ def registry():
     for i in (1, 2, 3, 4):
         reg[f"granny_scream_{i}"] = (lambda i=i: granny_scream(i))
         reg[f"footstep_snow_{i}"] = (lambda i=i: footstep_snow(i))
+    for i in (1, 2, 3):
+        reg[f"granny_blind_{i}"] = (lambda i=i: granny_blind(i))
     for i in (1, 2):
         reg[f"granny_death_{i}"] = (lambda i=i: granny_death(i))
         reg[f"granny_cackle_{i}"] = (lambda i=i: granny_cackle(i))
