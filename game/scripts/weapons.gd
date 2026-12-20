@@ -297,6 +297,10 @@ func _fire() -> void:
 			RenderingServer.frame_post_draw.connect(_first_shot_log.bind("frame_post_draw", wid), CONNECT_ONE_SHOT)
 
 
+const BLAST_DEG: Array[float] = [35.0, 45.0, 60.0, 90.0]  # aim angle below the horizon
+const BLAST_UH: Array[Vector2] = [Vector2(6.0, 10.0), Vector2(8.0, 8.0), Vector2(10.0, 6.0), Vector2(13.0, 0.0)]  # (up, horizontal) m/s per anchor
+
+
 ## Shooting the ground under your feet throws you up (and away from the shot),
 ## enough to jump over a granny.
 func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
@@ -307,8 +311,20 @@ func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
 	q.exclude = [player.get_rid()]
 	if space.intersect_ray(q).is_empty() and not player.is_on_floor():
 		return
-	var steep := clampf((-aim.y - 0.55) / 0.45, 0.0, 1.0)
-	player.blast_jump(-aim, lerpf(9.0, 12.5, steep))
+	player.blast_jump(blast_impulse(aim))
+
+
+## Shotgun blast impulse in world space (m/s) for a shot along `aim`: piecewise-linear in degrees below the horizon
+## between the BLAST_DEG anchors (constant below the first), horizontal part opposite to the shot, none when straight down.
+static func blast_impulse(aim: Vector3) -> Vector3:
+	var deg := clampf(rad_to_deg(asin(clampf(-aim.y, 0.0, 1.0))), BLAST_DEG[0], BLAST_DEG[-1])
+	var uh: Vector2 = BLAST_UH[-1]  # Vector2(up, horizontal)
+	for i in range(1, BLAST_DEG.size()):
+		if deg <= BLAST_DEG[i]:
+			uh = BLAST_UH[i - 1].lerp(BLAST_UH[i], inverse_lerp(BLAST_DEG[i - 1], BLAST_DEG[i], deg))
+			break
+	var away := Vector3(-aim.x, 0.0, -aim.z).normalized()
+	return Vector3(away.x * uh.y, uh.x, away.z * uh.y)
 
 
 func _reset_parts() -> void:

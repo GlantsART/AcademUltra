@@ -111,6 +111,7 @@ var _slide_fade := 0.0
 var _wall_ready := true
 var _air_carry := false
 var _dash_super := false
+var _dash_blast := false  # a shotgun blast hit mid-dash: _dash_step keeps the real velocity instead of overwriting it
 var _dash_press_at := -100.0
 var _jump_press_at := -100.0
 var _dash_paid_from := 0.0  # charges owned when the current dash was bought
@@ -260,7 +261,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled:
 		var m := event as InputEventMouseMotion
 		_yaw -= m.relative.x * Game.mouse_sensitivity
-		_pitch = clampf(_pitch - m.relative.y * Game.mouse_sensitivity, -1.5, 1.5)
+		_pitch = clampf(_pitch - m.relative.y * Game.mouse_sensitivity, -PI * 0.5, 1.5)
 		_look_delta += m.relative
 	if event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and controls_enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -360,18 +361,23 @@ func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y:
 
 func _dash_step(delta: float, slide_held: bool) -> void:
 	_dash_t -= delta
-	var spd := SUPER_SPEED if _dash_super else DASH_SPEED
-	velocity.x = _dash_dir.x * spd
-	velocity.z = _dash_dir.z * spd
-	if _dash_super:
-		velocity.y -= GRAVITY * SUPER_GRAVITY * delta
+	if _dash_blast:
+		# after a blast the real velocity (collisions included) goes on, under gravity
+		velocity.y -= GRAVITY * (SUPER_GRAVITY if _dash_super else 1.0) * delta
 	else:
-		velocity.y = 0.0
+		var spd := SUPER_SPEED if _dash_super else DASH_SPEED
+		velocity.x = _dash_dir.x * spd
+		velocity.z = _dash_dir.z * spd
+		if _dash_super:
+			velocity.y -= GRAVITY * SUPER_GRAVITY * delta
+		else:
+			velocity.y = 0.0
 	if _dash_t > 0.0:
 		return
 	# The dash speed is not cut: ground friction / the air braking in _locomotion take it down.
 	_super_slide = _dash_super
 	_dash_super = false
+	_dash_blast = false
 	_post_dash = true
 	# Ctrl handed over after the dash: in the air -> fast fall at once; on the ground the held
 	# Ctrl turns into a slide in _after_move, at the real speed left by this tick's move_and_slide.
@@ -386,6 +392,7 @@ func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void
 	_slide_queued = false
 	_air_carry = false
 	_dash_super = false
+	_dash_blast = false
 	_post_dash = false
 	_dash_press_at = _clock
 	_dash_t = DASH_TIME
@@ -401,7 +408,12 @@ func _make_super(now: float) -> void:
 	_dash_super = true
 	_dash_t = SUPER_TIME
 	invulnerable_until = maxf(invulnerable_until, now + SUPER_TIME + 0.15)
-	velocity.y = SUPER_LIFT
+	if _dash_blast:
+		# upgraded after a blast: add the speed difference and the lift on top, the blast stays
+		velocity += _dash_dir * (SUPER_SPEED - DASH_SPEED)
+		velocity.y += SUPER_LIFT
+	else:
+		velocity.y = SUPER_LIFT
 	camera.fov = _fov_base + 22.0
 	add_trauma(0.3)
 	Audio.play("dash", 0.0, 0.03)
@@ -619,7 +631,7 @@ func _can_stand() -> bool:
 func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
 	rotation.y = _yaw
 	_recoil = lerpf(_recoil, 0.0, delta * 10.0)
-	head.rotation.x = clampf(_pitch + _recoil, -1.55, 1.55)
+	head.rotation.x = clampf(_pitch + _recoil, -PI * 0.5, 1.55)
 	_land_dip = lerpf(_land_dip, 0.0, delta * 8.0)
 	var bob := sin(_bob_t * 2.0) * 0.045 * clampf(hspeed / WALK, 0.0, 1.0)
 	_eye_y = lerpf(_eye_y, EYE_CROUCH if _crouched else EYE_HEIGHT, minf(delta * 14.0, 1.0))
@@ -640,21 +652,23 @@ func add_trauma(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
 
 
-## Shotgun blast at your own feet: launch upwards (plus a bit away from the shot).
-func blast_jump(dir: Vector3, power: float) -> void:
+## Shotgun blast at your own feet. impulse: world velocity to add, m/s (y up, xz away from the shot).
+## A running dash is not interrupted: the impulse is added once on top of the real velocity.
+func blast_jump(impulse: Vector3) -> void:
 	if is_dead:
 		return
-	_dash_t = 0.0
-	_dash_super = false
-	_slam = false
-	_sliding = false
-	_slide_queued = false
-	_air_carry = false
-	_post_dash = false
-	var up := maxf(dir.y, 0.0) * power
-	velocity.y = maxf(velocity.y, 0.0) * 0.5 + maxf(up, power * 0.75)
-	velocity.x += dir.x * power * 0.9
-	velocity.z += dir.z * power * 0.9
+	if _dash_t > 0.0:
+		velocity += impulse
+		_dash_blast = true
+	else:
+		_slam = false
+		_sliding = false
+		_slide_queued = false
+		_air_carry = false
+		_post_dash = false
+		velocity.y = maxf(velocity.y, 0.0) * 0.5 + impulse.y
+		velocity.x += impulse.x
+		velocity.z += impulse.z
 	_land_dip = -0.08
 	add_trauma(0.25)
 	Audio.play("jump", -4.0)
@@ -662,7 +676,7 @@ func blast_jump(dir: Vector3, power: float) -> void:
 
 func add_recoil(pitch: float) -> void:
 	_recoil += pitch
-	_pitch = clampf(_pitch + pitch * 0.35, -1.5, 1.5)
+	_pitch = clampf(_pitch + pitch * 0.35, -PI * 0.5, 1.5)
 
 
 func is_invulnerable() -> bool:
@@ -674,7 +688,7 @@ func eye_position() -> Vector3:
 
 
 func forward() -> Vector3:
-	return -camera.global_basis.z
+	return -global_basis.z  # horizontal facing of the body (yaw only), stays valid up to 90° down
 
 
 ## cause: "granny" | "forest" | "explosion"
