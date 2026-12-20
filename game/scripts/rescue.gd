@@ -3,21 +3,29 @@ extends Node3D
 ## Scripted pickup and flight. Only the player's movement tick is suspended;
 ## the first-person camera stays attached and follows the arc.
 
-const ARRIVAL := 1.0
-const DEPARTURE := 0.65
+const ARRIVAL := 1.4
+const WAVE := 0.72
+const DEPARTURE := 0.95
+const PICKUP_DISTANCE := 2.0
+const CARRY_DISTANCE := 1.85
 const MAX_EXTENSION := 3.0
 const REDIRECT_SPEED := 60.0
 
 var _player: Player
 var _hero: Node3D
+var _caption: Label
 var _watch: StuckWatch
 var _from: Vector3
 var _to := Vector3.INF
 var _relaxed := false
 var _arrival_yaw: float
+var _arrival_pitch: float
+var _flight_yaw: float
+var _landing := 0.0
+var _lift := 0.0
+var _farewell: Vector3
+var _away: Vector3
 var _recheck := 0.0
-var _approach: Vector3
-var _grip: Vector3
 var _layer: int
 var _mask: int
 var _elapsed := 0.0
@@ -39,19 +47,100 @@ func start(player: Player, watch: StuckWatch) -> void:
 	player.died.connect(_on_death)
 	_plan(true)
 	var distance := _from.distance_to(_to) if _to != Vector3.INF else 0.0
-	_duration = ARRIVAL + clampf(1.5 + distance / 50.0, 1.5, 3.35)
-	Game.hud.flash_message("Аркадий Паровозов спешит на помощь!")
+	_duration = ARRIVAL + clampf(1.85 + distance / 50.0, 1.85, 3.35)
+	# The ordinary message line crosses the hero's eyes during pickup.
+	_caption = Game.hud._msg.duplicate() as Label
+	_caption.text = "Аркадий Паровозов спешит на помощь!"
+	Game.hud._center(_caption, 0.73)
+	Game.hud.root.add_child(_caption)
 	Audio.play("hero_whoosh", -2.0, 0.0)
 	_hero = JudgmentModels.hero()
 	add_child(_hero)
-	# Sweep in from the upper right, pass overhead, then lift from behind.
-	var side := (player.forward() + player.global_basis.x * 0.8).normalized()
-	_grip = -player.forward() * 1.10 + Vector3.UP * 1.12
-	_approach = _from + side * 36.0 + Vector3.UP * (20.0 + maxf(0, -_from.y))
-	_hero.global_position = _approach
-	_arrival_yaw = atan2(side.x, side.z)
-	_hero.rotation.y = _arrival_yaw
-	JudgmentModels.hero_pose_fly(_hero, 0.0)
+	_arrival_yaw = player.rotation.y
+	_arrival_pitch = player.head.rotation.x
+	_flight_yaw = _arrival_yaw
+	_lift = _pickup_lift()
+	_approach(0.0)
+
+
+## Clear the slab or closed roof before the close-up. Keep the original pickup
+## point for planning and blend this early part of the lift into the same arc.
+func _pickup_lift() -> float:
+	var space := _player.get_world_3d().direct_space_state
+	var lift := maxf(0.0, -_from.y + 0.2) if _from.y < 0.0 else 0.0
+	for distance in [0.0, 1.3, 2.6, 4.0]:
+		var p := _from + _player.forward() * float(distance) - _player.global_basis.x * minf(0.65, distance * 0.25)
+		var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 80, p + Vector3.UP * 0.2, StuckWatch.OBSTACLES)
+		var hit := space.intersect_ray(ray)
+		if not hit.is_empty():
+			lift = maxf(lift, hit.position.y - _from.y + 0.25)
+	return lift
+
+
+func _approach(t: float) -> void:
+	var level := smoothstep(0.0, 0.32, t)
+	_player.set_look(_arrival_yaw, lerpf(_arrival_pitch, -0.16, level))
+	var rise := maxf(0.32, _lift / 39.0)
+	_player.global_position.y = _from.y + _lift * smoothstep(0.0, rise, t * ARRIVAL)
+	var far := (1.0 - minf(t / 0.82, 1.0)) ** 2
+	var chest := _player.eye_position() + _player.forward() * (PICKUP_DISTANCE + 8.0 * far)
+	chest -= _player.global_basis.x * (0.46 + 0.9 * far)
+	chest.y += 2.2 * far - 0.12 + 0.04 * sin(TAU * t)
+	var fly := 1.0 - smoothstep(0.18, 0.76, t)
+	_pose(chest, -PI + 0.22, fly, smoothstep(0.68, 0.98, t))
+
+
+func _pose(chest: Vector3, turn: float, fly: float, grip: float) -> void:
+	JudgmentModels.hero_pose_carry(_hero, _elapsed, chest, _player.rotation.y + turn, fly, grip)
+
+
+func _in_flight(u: float, delta: float) -> void:
+	# Follow changes of course without snapping to a new target at touchdown.
+	if _to != Vector3.INF:
+		var dir := _to - _player.global_position
+		if Vector2(dir.x, dir.z).length() > 0.5:
+			var yaw := atan2(-dir.x, -dir.z)
+			var rate := minf(4.0, absf(angle_difference(_flight_yaw, yaw)) * 8.0)
+			_flight_yaw = rotate_toward(_flight_yaw, yaw, delta * rate * smoothstep(0.0, 0.15, u))
+	# Late detours can extend the flight past u = 1. Turn to wave only on descent.
+	var landing := smoothstep(0.76, 1.0, u)
+	if _to == Vector3.INF:
+		landing = 0.0
+	else:
+		landing = minf(landing, 1.0 - smoothstep(0.0, 16.0, _player.global_position.distance_to(_to)))
+	_landing = move_toward(_landing, landing, delta * 5.0)
+	if _player.global_position == _to and u >= 1.0:
+		_landing = 1.0
+	var fly := smoothstep(0.0, 0.21, u) * (1.0 - _landing)
+	var pitch := lerpf(-0.16, -0.205, smoothstep(0.0, 0.22, u))
+	_player.set_look(_flight_yaw, lerpf(pitch, -0.21, _landing))
+	var ahead := lerpf(PICKUP_DISTANCE, CARRY_DISTANCE, fly)
+	# Allow a little extra room for the boots as the hero turns sideways.
+	ahead += 0.16 * sin(PI * fly)
+	var chest := _player.eye_position() + _player.forward() * lerpf(ahead, 2.55, _landing)
+	chest -= _player.global_basis.x * lerpf(0.46, 0.6, _landing)
+	chest.y += lerpf(-0.12, 0.48 + 0.015 * sin(_elapsed * 6.0), fly)
+	chest.y = lerpf(chest.y, _player.global_position.y + 0.82, _landing)
+	_pose(chest, lerpf(-PI + 0.22, -0.22, fly), fly, 1.0 - smoothstep(0.0, 0.9, _landing))
+
+
+func _depart(t: float) -> void:
+	# Controls are already live. Give way if the player runs into the wave.
+	var gap := (_farewell - _player.eye_position()).dot(_away)
+	if gap < 1.8:
+		_farewell += _away * (1.8 - gap)
+	if t < WAVE:
+		_hero.global_position = _farewell
+		JudgmentModels.hero_wave(_hero, t / WAVE)
+		return
+	var exit := clampf((t - WAVE) / DEPARTURE, 0.0, 1.0)
+	var turn := smoothstep(0.0, 0.32, exit)
+	_hero.rotation.y = atan2(-_away.x, -_away.z) + lerpf(-PI + 0.22, 0.0, turn)
+	_hero.global_position = _farewell + Vector3.UP * (1.9 * exit + 10.0 * exit * exit) + _away * (26.0 * exit * exit)
+	JudgmentModels.hero_pose_fly(_hero, _elapsed)
+	_hero.rotation.x *= turn
+	if exit >= 1.0:
+		queue_free()
 
 
 func _physics_process(delta: float) -> void:
@@ -60,34 +149,19 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 	_elapsed += delta
+	if is_instance_valid(_caption) and _elapsed >= 2.5:
+		_caption.queue_free()
 	if _released:
-		var exit := clampf((_elapsed - _departure_at) / DEPARTURE, 0, 1)
-		_hero.global_position = _to + _grip + Vector3.UP * 22.0 * exit + (_approach - _from) * exit * exit
-		if exit < 0.08:
-			JudgmentModels.hero_pose_carry(_hero, _elapsed)
-		else:
-			JudgmentModels.hero_pose_fly(_hero, _elapsed)
-		if exit >= 1.0:
-			queue_free()
+		_depart(_elapsed - _departure_at)
 		return
 	_player._update_camera(delta, 0.0, Vector2.ZERO)
 	if _elapsed < ARRIVAL:
-		var t := _elapsed / ARRIVAL
-		var overhead := smoothstep(0.72, 1.0, t)
-		var reach := _from + _grip + Vector3.UP * 2.0 * (1.0 - overhead)
-		_hero.global_position = _approach.lerp(reach, 1.0 - (1.0 - t) ** 2)
-		_hero.rotation.y = lerp_angle(_arrival_yaw, _player.rotation.y, smoothstep(0.65, 0.9, t))
-		if t < 0.84:
-			JudgmentModels.hero_pose_fly(_hero, _elapsed)
-		else:
-			JudgmentModels.hero_pose_carry(_hero, _elapsed)
-		_player.head.rotation.x = lerpf(_player.head.rotation.x, 0.25, smoothstep(0.0, 0.7, t))
+		_approach(_elapsed / ARRIVAL)
 		return
 	if _elapsed - delta < ARRIVAL:
 		_player.collision_layer = 0
 		_player.collision_mask = 0
 		_player.move_and_slide()  # clear the previous floor contact while suspended
-		_hero.rotation.y = _player.rotation.y
 	var u := clampf((_elapsed - ARRIVAL) / (_duration - ARRIVAL), 0.0, 1.0)
 	# A missing destination means hover and retry. Never interpolate towards INF.
 	_recheck -= delta
@@ -99,12 +173,7 @@ func _physics_process(delta: float) -> void:
 		_player.global_position.y = move_toward(_player.global_position.y, 30.0, 24.0 * delta)
 	else:
 		_carry(u, delta)
-	var pitch := lerpf(0.25, -0.48, smoothstep(0.0, 0.55, u))
-	_player.head.rotation.x = lerpf(pitch, _player.head.rotation.x, smoothstep(0.7, 1.0, u))
-	_hero.global_position = _player.global_position + _grip
-	JudgmentModels.hero_pose_carry(_hero, _elapsed)
-	for arm: Node3D in [_hero.get_node("Arm_L"), _hero.get_node("Arm_R")]:
-		arm.rotation.x -= 1.1  # reach down towards Anton's shoulders
+	_in_flight(u, delta)
 	if u >= 1.0 and _player.global_position == _to:
 		# Recompute the farthest fallback with live enemy positions. A changed
 		# destination needs another leg, even on the very last physics tick.
@@ -114,6 +183,8 @@ func _physics_process(delta: float) -> void:
 		if _player.global_position != _to or not _watch.is_safe_spot(_player.global_position, _relaxed):
 			return
 		_departure_at = _elapsed
+		_farewell = _hero.global_position
+		_away = _player.forward()
 		_player.velocity = Vector3.ZERO
 		_player.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 2.0
 		_release()
@@ -141,6 +212,7 @@ func _carry(u: float, delta: float) -> void:
 			_to = below
 			_relaxed = false
 	var pos := _from.lerp(_to, smoothstep(0.1, 0.9, u))
+	pos.y += _lift * (1.0 - smoothstep(0.0, 0.5, u))
 	pos.y += (30.0 + absf(_from.y) * 0.5) * sin(PI * u) ** 2
 	if u > 0.65:
 		var offset := _to - _player.global_position
@@ -157,6 +229,8 @@ func _on_death(_cause: String) -> void:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_caption):
+		_caption.queue_free()
 	_release()
 
 

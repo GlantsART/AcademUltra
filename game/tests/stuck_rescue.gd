@@ -12,6 +12,94 @@ var _d: Director
 var _watch: StuckWatch
 var _checks := 0
 var _failed := PackedStringArray()
+var _tracked: Rescue
+var _parts: Array[Node]
+var _meshes: Array[Node]
+var _samples := Vector3i.ZERO
+var _visible := Vector3i.ZERO
+var _min_height := INF
+var _max_height := 0.0
+var _max_scale := 0.0
+var _edge_margin := INF
+var _grip_in_view := true
+var _clearance := INF
+var _center_clear := true
+
+
+## Sample all phases, including late reroutes, fallback hover and departure.
+func _physics_process(_delta: float) -> void:
+	if not is_instance_valid(_watch):
+		return
+	var flight := _watch.get_node_or_null("Rescue") as Rescue
+	if not flight:
+		return
+	var hero := flight._hero
+	if _tracked != flight:
+		_tracked = flight
+		_parts = hero.find_children("*", "Node3D", true, false)
+		_meshes = hero.find_children("*", "MeshInstance3D", true, false)
+		_samples = Vector3i.ZERO
+		_visible = Vector3i.ZERO
+		_min_height = INF
+		_max_height = 0.0
+		_max_scale = 0.0
+		_edge_margin = INF
+		_grip_in_view = true
+		_clearance = INF
+		_center_clear = true
+	var camera := _p.camera
+	var eye := camera.global_position
+	# Include shoulder and hip pivots as well as each sleeve, cuff and glove.
+	for part: Node3D in _parts:
+		var size := part.scale.abs()
+		_max_scale = maxf(_max_scale, maxf(size.x, maxf(size.y, size.z)))
+	for mesh: MeshInstance3D in _meshes:
+		var box := mesh.global_transform * mesh.get_aabb()
+		_clearance = minf(_clearance, eye.distance_to(eye.clamp(box.position, box.end)))
+	if flight._elapsed < 0.3:
+		return
+	var phase := 2 if flight._released else (0 if flight._elapsed < Rescue.ARRIVAL else 1)
+	_samples[phase] += 1
+	if camera.is_position_in_frustum(hero.get_node("Body").global_position):
+		_visible[phase] += 1
+	if phase != 1:
+		return
+	# Project every mesh corner so the cape, crest and boots must all fit.
+	var viewport := camera.get_viewport().get_visible_rect().size
+	var travel := (flight._elapsed - Rescue.ARRIVAL) / (flight._duration - Rescue.ARRIVAL)
+	if travel >= 0.3 and travel <= 0.7:
+		var glove := camera.unproject_position(hero.get_node("Arm_R/Glove").global_position) / viewport
+		_grip_in_view = _grip_in_view and glove.x > 0.35 and glove.x < 0.65 and glove.y > 0.1 and glove.y < 0.4
+	var top := INF
+	var bottom := -INF
+	for mesh: MeshInstance3D in _meshes:
+		var bounds := mesh.get_aabb()
+		for corner in 8:
+			var pixel := camera.unproject_position(mesh.to_global(bounds.get_endpoint(corner)))
+			_edge_margin = minf(_edge_margin, minf(pixel.x, viewport.x - pixel.x))
+			top = minf(top, pixel.y)
+			bottom = maxf(bottom, pixel.y)
+		var local := mesh.global_transform.affine_inverse()
+		if bounds.intersects_segment(local * eye, local * (eye - camera.global_basis.z * 5)) != null:
+			_center_clear = false
+	_edge_margin = minf(_edge_margin, minf(top, viewport.y - bottom))
+	var height := (bottom - top) / viewport.y
+	_min_height = minf(_min_height, height)
+	_max_height = maxf(_max_height, height)
+
+
+func _check_view(interrupted := false) -> void:
+	_check(_samples.x > 0 and _visible.x >= 0.7 * _samples.x, "approach visibility", "%d/%d" % [_visible.x, _samples.x])
+	_check(_samples.y > 0 and _visible.y >= 0.9 * _samples.y, "carry visibility", "%d/%d" % [_visible.y, _samples.y])
+	if not interrupted:
+		_check(_samples.z > 0 and _visible.z >= 0.7 * _samples.z, "departure visibility", "%d/%d" % [_visible.z, _samples.z])
+	_check(_min_height >= 0.15 and _max_height <= 0.45, "projected height during carry", "%.3f to %.3f" % [_min_height, _max_height])
+	_check(_edge_margin >= 0.0, "entire hero inside viewport during carry", "%.1f px margin" % _edge_margin)
+	_check(_max_scale > 0.0 and _max_scale <= 1.1, "natural limb scale throughout rescue", "%.3f" % _max_scale)
+	if not interrupted:
+		_check(_grip_in_view, "reaching glove in upper middle during flight")
+	_check(_clearance > 0.25 and is_finite(_clearance), "minimum mesh AABB clearance", "%.3f m" % _clearance)
+	_check(_center_clear, "crosshair clear during carry")
 
 
 func _ready() -> void:
@@ -65,6 +153,7 @@ func _run() -> void:
 		TestExit.quit(get_tree(), 1, _p)
 		return
 	for pos in [spawn, house]:
+		_p.set_look(_p.rotation.y, -1.5 if pos == spawn else 1.5)
 		for i in 3:
 			_d.spawn_granny(pos + Vector3(5 + i * 2, 0.1, 4), i + 1, Granny.S.AMBUSH)
 		_place(pos + Vector3.DOWN * 5 if pos == spawn else pos)
@@ -140,7 +229,6 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	var parked := car.global_transform
 	var changed := false
 	var max_step := 0.0
-	var clear_view := true
 	var limit := 300 if obstruction.is_empty() else 450
 	var peak := -INF
 	var carry := false
@@ -151,8 +239,6 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		if _p.collision_mask == 0 and _p.collision_layer == 0:
 			carry = true
 			peak = maxf(peak, _p.global_position.y)
-			var torso := flight._hero.get_node("Body") as Node3D
-			clear_view = clear_view and (torso.global_position - _p.eye_position()).dot(_p.forward()) < -0.35
 		if not obstruction.is_empty() and not changed and flight._elapsed >= flight._duration - 0.05:
 			changed = true
 			if obstruction == "car":
@@ -165,7 +251,6 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		max_step = maxf(max_step, before.distance_to(_p.global_position))
 		duration += 1
 	_check(carry and peak > 28.0 and protected, "protected flight with collisions off", "peak=%.2f" % peak)
-	_check(clear_view, "hero's torso stays behind the camera")
 	_check(max_step < 1.1, "continuous carry, max displacement per tick", str(max_step))
 	_check(duration >= 150 and duration <= limit and Game.intervention == "", "flight completed within budget", str(duration))
 	if not obstruction.is_empty():
@@ -181,7 +266,19 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	if obstruction == "car":
 		car.global_transform = parked
 		car.freeze = false
-	await _step(45)
+	var final_look := _p.camera.global_basis
+	await _step(1)
+	_check(_p.camera.global_basis.z.distance_to(final_look.z) < 0.01, "camera handoff without a snap")
+	if obstruction == "car":
+		var start_walk := _p.global_position
+		Input.action_press("move_forward")
+		await _step(30)
+		Input.action_release("move_forward")
+		_check(start_walk.distance_to(_p.global_position) > 2.5, "walking through the original wave position")
+		await _step(75)
+	else:
+		await _step(105)
+	_check_view()
 	_check(_p.is_on_floor() and _watch.get_child_count() == 0, "landed and hero departed")
 
 
@@ -301,7 +398,8 @@ func _fallback_release(spawn: Vector3) -> void:
 	car.global_transform = parked
 	car.freeze = false
 	_map.town_poly = boundary
-	await _step(45)
+	await _step(106)
+	_check_view()
 	_check(_watch.get_child_count() == 0 and _p.is_on_floor(), "fallback: player landed and hero departed")
 
 
@@ -440,6 +538,7 @@ func _interrupt(mode: String) -> void:
 	if flight == null:
 		_finish()
 		return
+	_check_view(true)
 	var ids := [flight.get_instance_id(), flight._hero.get_instance_id()]
 	if mode == "death":
 		_p.kill("granny")

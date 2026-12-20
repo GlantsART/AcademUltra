@@ -247,28 +247,31 @@ static func hero_pose_fly(hero: Node3D, t: float) -> void:
 	_flutter_cape(cape, t, 1.0)
 
 
-## Carrying pose: leaned less, arms reaching forward to hold someone, legs trailing,
-## cape fluttering (same lean convention as hero_pose_fly: rotates `hero.rotation.x`).
-static func hero_pose_carry(hero: Node3D, t: float) -> void:
-	var lean := -0.75
-	hero.rotation.x = lean + 0.03 * sin(t * 2.0)
-	var arm_l := hero.get_node_or_null("Arm_L") as Node3D
-	var arm_r := hero.get_node_or_null("Arm_R") as Node3D
-	var leg_l := hero.get_node_or_null("Leg_L") as Node3D
-	var leg_r := hero.get_node_or_null("Leg_R") as Node3D
-	var head := hero.get_node_or_null("Head") as Node3D
-	var cape := hero.get_node_or_null("Cape") as Node3D
-	if arm_l:
-		arm_l.rotation = Vector3(PI / 2.0 - lean + 0.35, 0, 0.18)
-	if arm_r:
-		arm_r.rotation = Vector3(PI / 2.0 - lean + 0.35, 0, -0.18)
-	if leg_l:
-		leg_l.rotation = Vector3(0.3 + 0.08 * sin(t * 5.0), 0, 0.03)
-	if leg_r:
-		leg_r.rotation = Vector3(0.1 + 0.08 * sin(t * 5.0 + 2.0), 0, -0.03)
-	if head:
-		head.rotation = Vector3(-lean * 0.8, 0, 0)
-	_flutter_cape(cape, t, 0.8)
+## Blend from standing to a forward reach. Pivot the flight pose around the
+## chest so that turning around never swings the torso into the camera.
+static func hero_pose_carry(hero: Node3D, t: float, chest: Vector3, yaw: float, flying: float, grip: float) -> void:
+	var lean := (-1.04 + 0.025 * sin(t * 5.0)) * flying
+	hero.rotation = Vector3(lean, yaw, 0)
+	hero.global_position = chest - hero.global_basis.y * 0.82
+	hero.get_node("Head").rotation.x = 0.12 - lean * 0.8
+	hero.get_node("Leg_L").rotation.x = (0.15 + 0.08 * sin(t * 5.0)) * flying
+	hero.get_node("Leg_R").rotation.x = (0.04 - 0.08 * sin(t * 5.0)) * flying
+	# Reach forward for pickup, then sweep both hands down and back as the
+	# torso turns. Only rotate the shoulder pivots; the gloves stay on the cuffs.
+	var reach := lerpf(1.22, -0.72, flying)
+	var swing := lerpf(PI * 0.5 * flying, reach, grip) - lean
+	var spread := 0.12 + 0.24 * grip * flying
+	hero.get_node("Arm_L").rotation = Vector3(swing, 0, -spread)
+	hero.get_node("Arm_R").rotation = Vector3(swing, 0, spread)
+	_flutter_cape(hero.get_node("Cape"), t, 0.4 + 0.6 * flying)
+
+
+## A quick wave once the player is safely on the ground.
+static func hero_wave(hero: Node3D, t: float) -> void:
+	var raised := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.78, 1.0, t))
+	hero.get_node("Arm_R").rotation.z = 0.12 + raised * (2.42 + 0.42 * sin(TAU * 2.5 * t))
+	hero.get_node("Head").rotation.z = -0.12 * raised
+	_flutter_cape(hero.get_node("Cape"), t, 0.4)
 
 
 static func _flutter_cape(cape: Node3D, t: float, strength: float) -> void:
