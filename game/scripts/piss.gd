@@ -2,12 +2,26 @@ extends MeshInstance3D
 ## Child of Player (yaw only). Trace and draw the same parabola after movement, before Weapons.
 
 const ZIP_TIME := 0.35
-const SEGMENTS := 24
 const GRAVITY := 9.8
-const MAX_REACH := 2.0
-const MAX_DROP := 3.0
-const SOLID := Game.LAYER_WORLD | Game.LAYER_VEHICLE
-const MASK := SOLID | Game.LAYER_HITBOX
+const NOZZLE_RATIO := 0.60
+# A level launch travels 3 m in the time it takes to fall from standing height.
+const SPEED := 3.0 * sqrt(GRAVITY / (2.0 * Player.EYE_HEIGHT * NOZZLE_RATIO))
+# Only a guard against endless flight over a void: the jet is traced until it hits something,
+# or falls this far below the nozzle (about 4 s of flight, well below any rooftop).
+const MAX_DROP := 50.0
+# Rays per tick: at most MAX_RAYS coarse chords, REFINE finer ones in the chord that hit,
+# plus one drip ray under a vehicle hit = 32.
+const MAX_RAYS := 27
+const REFINE := 4
+const DRIP_REACH := 3.0
+# A chord may leave the arc by NEAR_TOLERANCE at the nozzle, growing to FAR_TOLERANCE by TOLERANCE_RAMP seconds.
+# The error is measured across the chord, so a steep fall (chord nearly along gravity) takes long chords.
+const NEAR_TOLERANCE := 0.004
+const FAR_TOLERANCE := 0.015
+const TOLERANCE_RAMP := 0.6
+const MAX_STEP := 0.35
+const RIBBON_LENGTH := 6.0  # path length over which the ribbon thins out
+const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_HITBOX
 
 var weapons: Weapons
 var _held := 0.0
@@ -15,10 +29,14 @@ var _ribbon := ImmediateMesh.new()
 var _splash := CPUParticles3D.new()
 var _loop := AudioStreamPlayer.new()
 var _ray := PhysicsRayQueryParameters3D.new()
+var _times := PackedFloat64Array()  # chord boundaries along the flight, seconds
+var _rays := 0  # rays cast by the last tick (for tests)
 var _last_splat := Vector3.INF
 var _splat_cd := 0.0
 var _start := Vector3.ZERO  # local endpoints of the current trace, including misses
 var _tip := Vector3.ZERO
+var _prev := Vector3.ZERO  # last ribbon point and path length up to it
+var _path := 0.0
 
 
 func _ready() -> void:
@@ -95,76 +113,102 @@ func advance(delta: float, eye_height: float, camera: Camera3D) -> void:
 			_loop.play()
 		visible = true
 	_splat_cd -= delta
-	var space := get_world_3d().direct_space_state
-	var view := camera.get_camera_transform()
-	var eye := to_local(view.origin)
-	var aim := -view.basis.z
+	# World view direction in the player's yaw-only frame. Nothing in the scene steers the jet.
+	var aim := -camera.get_camera_transform().basis.z * global_basis
 	# Keep the base near the body as the player looks down.
-	_start = Vector3(0.12, eye_height * 0.60, -0.30 + clampf(-aim.y * 0.26, 0.0, 0.17))
-	# A steep shot at the feet can be longer than two metres along the view ray.
-	_ray.from = view.origin
-	_ray.to = _ray.from + aim * 3.8
-	var sight := space.intersect_ray(_ray)
-	var offset := Vector3.ZERO
-	var time := 0.0
-	var free_weight := 1.0
-	if sight:
-		# Aim just inside the surface for reliable endpoint intersections, then clip to the
-		# horizontal cylinder around the nozzle. There is no extra flight beyond that limit.
-		offset = to_local(sight.position - sight.normal * 0.002) - _start
-		var distance := Vector2(offset.x, offset.z).length()
-		if distance > MAX_REACH:
-			offset.x *= MAX_REACH / distance
-			offset.z *= MAX_REACH / distance
-		offset.y = clampf(offset.y, -MAX_DROP, MAX_DROP)
-		time = maxf(0.15, maxf(minf(distance, MAX_REACH) / 3.6, absf(offset.y) / 4.0))
-		# Ease from the clamped target into the free arc as the sight moves further away.
-		free_weight = smoothstep(MAX_REACH, MAX_REACH + 1.0, distance)
-	if free_weight > 0.0:
-		# Probe the actual terrain; let the jet fall MAX_DROP if there is no floor.
-		var reach := 1.8 + clampf(aim.y * 0.4, -0.26, 0.2)
-		var up := 2.8 + aim.y * 3.0
-		var end := Vector3(0, _start.y - MAX_DROP, -reach)
-		_ray.collision_mask = SOLID
-		_ray.from = to_global(Vector3(0, _start.y, -reach))
-		_ray.to = to_global(end)
-		var floor_hit := space.intersect_ray(_ray)
-		_ray.collision_mask = MASK
-		if floor_hit:
-			end.y = maxf(end.y, to_local(floor_hit.position).y - 0.04)
-		var flight := (up + sqrt(up * up + 2.0 * GRAVITY * (_start.y - end.y))) / GRAVITY
-		offset = offset.lerp(end - _start, free_weight)
-		time = lerpf(time, flight, free_weight)
-	_trace(space, eye, offset, time)
+	_start = Vector3(0.10, eye_height * NOZZLE_RATIO, -0.30 + clampf(-aim.y * 0.26, 0.0, 0.17))
+	var velocity := aim * SPEED
+	# The jet flies until it hits something; MAX_DROP only bounds a flight over a void.
+	var duration := (velocity.y + sqrt(velocity.y * velocity.y + 2.0 * GRAVITY * MAX_DROP)) / GRAVITY
+	var eye := to_local(get_viewport().get_camera_3d().get_camera_transform().origin)
+	_trace(get_world_3d().direct_space_state, eye, velocity, duration)
+
+
+## Chord boundaries (seconds). Each chord stays within the tolerance of the parabola, the apex is a
+## boundary, and the total never exceeds MAX_RAYS chords: if it would, the tolerance is loosened.
+func _plan(velocity: Vector3, duration: float) -> void:
+	var horizontal := Vector2(velocity.x, velocity.z).length()
+	var apex := velocity.y / GRAVITY
+	var loosen := 1.0
+	while true:
+		_times.clear()
+		_times.append(0.0)
+		var t := 0.0
+		while t < duration - 1.0e-4 and _times.size() <= MAX_RAYS:
+			var tolerance := loosen * lerpf(NEAR_TOLERANCE, FAR_TOLERANCE, minf(t / TOLERANCE_RAMP, 1.0))
+			var step := MAX_STEP
+			for k in 60:
+				# Vertical sagitta g*h^2/8, seen across the chord: times cos of its tilt, horizontal / speed.
+				var vy := velocity.y - GRAVITY * (t + 0.5 * step)
+				var speed := sqrt(horizontal * horizontal + vy * vy)
+				if speed < 1.0e-4 or 0.125 * GRAVITY * step * step * horizontal / speed <= tolerance:
+					break
+				step *= 0.9
+			if apex > t + 1.0e-3 and apex < t + step - 1.0e-3:
+				step = apex - t
+			t = minf(t + step, duration)
+			_times.append(t)
+		if t >= duration - 1.0e-4 and _times.size() <= MAX_RAYS + 1:
+			return
+		loosen *= 1.3
+
+
+func _arc(velocity: Vector3, t: float) -> Vector3:
+	return _start + velocity * t + Vector3.DOWN * (0.5 * GRAVITY * t * t)
+
+
+func _probe(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	_ray.from = to_global(from)
+	_ray.to = to_global(to)
+	_rays += 1
+	return space.intersect_ray(_ray)
 
 
 ## Only actual intersections along the drawn arc cause splashes or blindness.
-func _trace(space: PhysicsDirectSpaceState3D, eye: Vector3, offset: Vector3, duration: float) -> void:
-	var velocity := offset / duration + Vector3.UP * (0.5 * GRAVITY * duration)
-	_ray.from = to_global(_start)
+func _trace(space: PhysicsDirectSpaceState3D, eye: Vector3, velocity: Vector3, duration: float) -> void:
+	_plan(velocity, duration)
+	_rays = 0
+	_prev = _start
+	_path = 0.0
 	_ribbon.clear_surfaces()
 	_ribbon.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	_edge(_start, eye, velocity, 0.0)
+	_edge(_start, eye, velocity)
 	var hit := {}
-	for i in range(1, SEGMENTS + 1):
-		var fraction := float(i) / SEGMENTS
-		var t := duration * fraction
-		_tip = _start + offset * fraction + Vector3.UP * (0.5 * GRAVITY * t * (duration - t))
-		_ray.to = to_global(_tip)
-		hit = space.intersect_ray(_ray)
+	var from := _start
+	_tip = _start
+	for i in range(1, _times.size()):
+		var t := _times[i]
+		_tip = _arc(velocity, t)
+		hit = _probe(space, from, _tip)
 		if hit:
+			# The chord lies under the arc: locate the hit on the arc itself with finer chords.
+			# If none of them touches (a grazing pass), keep the coarse hit.
+			var t0 := _times[i - 1]
+			for k in range(1, REFINE + 1):
+				var a_t := lerpf(t0, t, float(k - 1) / REFINE)
+				var b_t := lerpf(t0, t, float(k) / REFINE)
+				var fine := _probe(space, _arc(velocity, a_t), _arc(velocity, b_t))
+				if fine:
+					hit = fine
+					break
+				if k < REFINE:
+					_edge(_arc(velocity, b_t), eye, velocity + Vector3.DOWN * (GRAVITY * b_t))
 			_tip = to_local(hit.position)
-		_edge(_tip, eye, velocity + Vector3.DOWN * (GRAVITY * t), fraction)
+		_edge(_tip, eye, velocity + Vector3.DOWN * (GRAVITY * t))
 		if hit:
 			break
-		_ray.from = _ray.to
+		from = _tip
 	_ribbon.surface_end()
 	_splash.emitting = not hit.is_empty()
 	if hit:
 		_impact(hit.collider, hit.position, hit.normal)
 
 
-func _edge(point: Vector3, eye: Vector3, tangent: Vector3, t: float) -> void:
+## Width, fade and ripple follow the path length from the nozzle.
+func _edge(point: Vector3, eye: Vector3, tangent: Vector3) -> void:
+	_path += _prev.distance_to(point)
+	_prev = point
+	var t := minf(_path / RIBBON_LENGTH, 1.0)
 	var side := tangent.cross(eye - point).normalized()
 	var ripple := sin(t * 37.0 - _held * 26.0)
 	var half_width := side * (lerpf(0.023, 0.011, t) + 0.003 * ripple)
@@ -190,7 +234,8 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 		# Drips land on the ground on the struck side, not on a decal left floating as the car moves.
 		_ray.collision_mask = Game.LAYER_WORLD
 		_ray.from = at + normal * 0.12
-		_ray.to = _ray.from + Vector3.DOWN * MAX_DROP
+		_ray.to = _ray.from + Vector3.DOWN * DRIP_REACH
+		_rays += 1
 		var floor_hit := get_world_3d().direct_space_state.intersect_ray(_ray)
 		_ray.collision_mask = MASK
 		if floor_hit:
