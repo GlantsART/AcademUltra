@@ -299,23 +299,26 @@ func _fire() -> void:
 
 const BLAST_DEG: Array[float] = [35.0, 45.0, 60.0, 90.0]  # aim angle below the horizon
 const BLAST_UH: Array[Vector2] = [Vector2(6.0, 10.0), Vector2(8.0, 8.0), Vector2(10.0, 6.0), Vector2(13.0, 0.0)]  # (up, horizontal) m/s per anchor
+const BLAST_REACH_DROP := 3.4  # m below the camera in which a surface must lie for an airborne blast jump
 
 
-## Shooting the ground under your feet throws you up (and away from the shot),
-## enough to jump over a granny.
+## Airborne shots need a surface within the same vertical drop at any allowed angle.
 func _shotgun_jump(cam: Camera3D, space: PhysicsDirectSpaceState3D) -> void:
 	var aim := -cam.global_basis.z
 	if aim.y > -0.55:
 		return
-	var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position + aim * 3.4, Game.LAYER_WORLD)
-	q.exclude = [player.get_rid()]
-	if space.intersect_ray(q).is_empty() and not player.is_on_floor():
-		return
+	if not player.is_on_floor():
+		var to := cam.global_position + aim * (BLAST_REACH_DROP / -aim.y)
+		var q := PhysicsRayQueryParameters3D.create(cam.global_position, to, Game.LAYER_WORLD)
+		q.exclude = [player.get_rid()]
+		if space.intersect_ray(q).is_empty():
+			return
 	player.blast_jump(blast_impulse(aim))
 
 
 ## Shotgun blast impulse in world space (m/s) for a shot along `aim`: piecewise-linear in degrees below the horizon
-## between the BLAST_DEG anchors (constant below the first), horizontal part opposite to the shot, none when straight down.
+## between the BLAST_DEG anchors (constant below the first). The horizontal part points opposite to the shot (none when
+## straight down); Player.blast_jump may redirect it along the current movement.
 static func blast_impulse(aim: Vector3) -> Vector3:
 	var deg := clampf(rad_to_deg(asin(clampf(-aim.y, 0.0, 1.0))), BLAST_DEG[0], BLAST_DEG[-1])
 	var uh: Vector2 = BLAST_UH[-1]  # Vector2(up, horizontal)

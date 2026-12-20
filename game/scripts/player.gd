@@ -72,6 +72,7 @@ var controls_enabled := false:
 			_slide_queued = false
 			_post_dash = false
 			_super_slide = false
+			_blast_carry = false
 			_stop_move_fx()
 var is_dead := false
 var dash_charges := float(DASH_CHARGES)
@@ -112,6 +113,7 @@ var _wall_ready := true
 var _air_carry := false
 var _dash_super := false
 var _dash_blast := false  # a shotgun blast hit mid-dash: _dash_step keeps the real velocity instead of overwriting it
+var _blast_carry := false  # an angled blast is in the air: its horizontal speed is kept until landing / a wall
 var _dash_press_at := -100.0
 var _jump_press_at := -100.0
 var _dash_paid_from := 0.0  # charges owned when the current dash was bought
@@ -393,6 +395,7 @@ func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void
 	_air_carry = false
 	_dash_super = false
 	_dash_blast = false
+	_blast_carry = false
 	_post_dash = false
 	_dash_press_at = _clock
 	_dash_t = DASH_TIME
@@ -421,7 +424,7 @@ func _make_super(now: float) -> void:
 
 ## Walking, air control, jumps, wall bounce, fast fall and slide (everything except dashing).
 func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed: bool, slide_held: bool) -> void:
-	var on_floor := is_on_floor()
+	var on_floor := is_on_floor() and not (_blast_carry and velocity.y > 0.0)  # just blasted off: airborne
 	if on_floor and velocity.y < 0.0:
 		velocity.y = 0.0
 	if slide_pressed:
@@ -440,10 +443,10 @@ func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed:
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var top := CROUCH_SPEED if _crouched and on_floor else WALK
 	var target := wish * top
-	if not on_floor and _super_slide and _slam and slide_held and hv.length() > WALK and hv.dot(wish) > 0.0:
-		target = wish.normalized() * hv.length()  # super dash into a slam keeps its real speed, WASD still steers
+	if not on_floor and hv.length() > WALK and hv.dot(wish) > 0.0 and (_blast_carry or (_super_slide and _slam and slide_held)):
+		target = wish.normalized() * hv.length()  # a super-dash slam / blast keeps its real speed, WASD still steers
 	var accel := ACCEL_GROUND if on_floor else ACCEL_AIR
-	if not on_floor and _air_carry and hv.length() > WALK:
+	if not on_floor and ((_air_carry and hv.length() > WALK) or (_blast_carry and wish.length() < 0.05)):
 		accel *= AIR_CARRY_DECEL
 	if _post_dash:
 		# brake only the real overspeed, fast, in the air and not in a slam (the flag waits for the
@@ -451,7 +454,7 @@ func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed:
 		# an ordinary dash keeps the mark while faster than WALK, a super dash down to DASH_EXIT_SPEED
 		if _air_carry or hv.length() <= (DASH_EXIT_SPEED if _super_slide else WALK):
 			_post_dash = false
-		elif not on_floor and not _slam and hv.length() > DASH_EXIT_SPEED:
+		elif not on_floor and not _slam and not _blast_carry and hv.length() > DASH_EXIT_SPEED:
 			hv = hv.move_toward(hv.normalized() * DASH_EXIT_SPEED, ACCEL_GROUND * delta)
 	if on_floor and wish.length() < 0.05:
 		hv = hv.move_toward(Vector3.ZERO, FRICTION * WALK * delta)
@@ -498,6 +501,7 @@ func _slide_step(delta: float, wish: Vector3, jump_pressed: bool) -> void:
 
 func _begin_slam() -> void:
 	_slam = true
+	_blast_carry = false
 	velocity.y = minf(velocity.y, -SLAM_START)
 	Audio.play("dash", -10.0)
 
@@ -512,6 +516,8 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 		# only a real touch of the floor (also during dashes) restores the wall bounce
 		_wall_ready = true
 		_air_carry = false
+	if on_floor_now or is_on_wall():
+		_blast_carry = false  # landed (a slide may follow) or hit a wall: nothing is carried on
 	if hl <= SLIDE_RESTART_SPEED:
 		_post_dash = false  # stopped dead (e.g. against a wall): no inertia left to carry
 	if _sliding:
@@ -597,6 +603,7 @@ func _find_wall() -> Vector3:
 
 func _wall_bounce(n: Vector3) -> void:
 	_wall_ready = false
+	_blast_carry = false
 	_slam = false
 	_air_carry = true
 	var hv := Vector3(velocity.x, 0, velocity.z)
@@ -654,11 +661,17 @@ func add_trauma(amount: float) -> void:
 
 ## Shotgun blast at your own feet. impulse: world velocity to add, m/s (y up, xz away from the shot).
 ## A running dash is not interrupted: the impulse is added once on top of the real velocity.
+## An angled blast pushes along the real horizontal motion (never against it) and is carried to landing.
 func blast_jump(impulse: Vector3) -> void:
 	if is_dead:
 		return
+	var push := Vector2(impulse.x, impulse.z)
+	var moving := Vector2(velocity.x, velocity.z)
+	if push.length() > 0.001:
+		_blast_carry = true
+		if moving.length() > 0.1:
+			push = moving.normalized() * push.length()  # from a standstill the shot's own direction stays
 	if _dash_t > 0.0:
-		velocity += impulse
 		_dash_blast = true
 	else:
 		_slam = false
@@ -666,9 +679,8 @@ func blast_jump(impulse: Vector3) -> void:
 		_slide_queued = false
 		_air_carry = false
 		_post_dash = false
-		velocity.y = maxf(velocity.y, 0.0) * 0.5 + impulse.y
-		velocity.x += impulse.x
-		velocity.z += impulse.z
+		velocity.y = maxf(velocity.y, 0.0) * 0.5
+	velocity += Vector3(push.x, impulse.y, push.y)
 	_land_dip = -0.08
 	add_trauma(0.25)
 	Audio.play("jump", -4.0)
