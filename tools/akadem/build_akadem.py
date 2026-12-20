@@ -1104,16 +1104,18 @@ def dorm4_at(u, v):
 # The story route (IDEAS.md, "СЮЖЕТ"): granny clearing at each point, then the store. Extras go into the
 # route point as they are: "meeting": N grannies stand in a circle at the point (the director's meeting);
 # "mission": a story set the director hands the point to (game/scripts/mission_*.gd), with "face" (where its
-# front looks), "door" and "clear" ([x, z, r] circles kept free of trees and props). "at" replaces the point's
+# front looks), "door", "clear" ([x, z, r] circles kept free of trees and props) and "bus" (dormitory: the bus
+# with the first grannies drives along the street from the first point and stops at the second). "at" replaces the point's
 # position. arena_kills of a mission point: how many grannies its fight has.
 ROUTE = [
     ('tsvetnoy_stop', 'Беги к остановке «Цветной проезд»', 16, {}),
     ('tsvetnoy', 'Иди во дворы Цветного проезда', 18, {'meeting': 12}),
     ('ngu_new', 'Иди во внутренний двор нового корпуса НГУ', 34,
      {'mission': 'altar', 'at': NGU_YARD, 'face': (1.0, 0.0), 'clear': [(*NGU_YARD, 12.0)]}),
-    ('dorm4', 'Пробейся к общаге №4', 115,
+    ('dorm4', 'Пробейся к общаге №4', 90,
      {'mission': 'dorm', 'at': dorm4_at(3.0, -1.0), 'door': DORM4_DOOR, 'face': DORM4_OUT,
-      'clear': [(*dorm4_at(14.0, 1.0), 17.0), (*dorm4_at(30.0, 0.0), 10.0)]}),
+      'bus': [dorm4_at(63.0, -7.0), dorm4_at(6.2, 30.4)],
+      'clear': [(*dorm4_at(14.0, 1.0), 17.0), (*dorm4_at(30.0, 0.0), 10.0), (*dorm4_at(6.2, 30.4), 7.0)]}),
     ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40, {}),
 ]
 

@@ -2,8 +2,10 @@ class_name MissionDorm
 extends Node3D
 ## Stage 4, dormitory No.4. The students barricaded the entrance with what they could drag out (sofas,
 ## wardrobes, tables, stoves, chairs, mattresses, barbed wire) and left; Ildar stayed to cover them and sits
-## by the door, bleeding. When Anton comes, Ildar tells him what happened, then the raid starts: a big crowd
-## runs at the entrance from the front and a little from the side (the barricade is on the right), and Anton
+## by the door, bleeding. When Anton comes, Ildar tells him what happened, then the raid starts. First a PAZ bus
+## drives up the street and stops off to the right, out of the way of the fire, and the first grannies run out
+## of its doors; then a big crowd runs at the entrance from the front and a little from the side (the barricade
+## is on the right), and Anton
 ## mows them down with the minigun on its tripod (Minigun). A legless granny crawling low through the blood and
 ## the bodies is hard to see and below the minigun's lowest aim: once she is close, Ildar raises his pistol and
 ## finishes her off from where he lies. After the raid Anton says goodbye to Ildar, who dies.
@@ -17,13 +19,20 @@ const TALK_R := 7.0             # Ildar starts talking when he is this close
 const FAREWELL_R := 2.6
 const NEAR_R := 90.0            # closer than this no stray grannies spawn
 # the raid (how many: the route point's arena_kills)
-const RAID_CAP := 36            # alive at once
+const RAID_CAP := 30            # alive at once
 const RAID_PACK := Vector2i(3, 6)
 const RAID_WAVE := Vector2(0.9, 1.4)      # seconds between packs
 const SPAWN_ANG := Vector2(-55.0, 20.0)   # degrees from the dormitory's front, + = left (the barricade is right)
 const SPAWN_DIST := Vector2(48.0, 75.0)   # from the minigun
 const WIRE_SLOW := 0.45         # grannies wade through the barbed wire this much slower
 const WIRE_HALF := Vector2(1.5, 0.55)     # a coil: half length (along its local X), half width
+# the bus with the first grannies (its path: the route point's "bus", from -> stop)
+const BUS_GRANNIES := 10
+const BUS_DRIVE := 7.0          # seconds from the far end of the street to the stop
+const BUS_EXIT_GAP := 0.3       # seconds between two grannies jumping out (two doors, in turn)
+const BUS_LULL := 4.0           # after the bus is empty, this long before the crowd starts coming
+# its passenger doors in the model (right side, +X; front -Z): where a granny jumps out
+const BUS_DOORS := [Vector3(1.9, 0.0, -2.7), Vector3(1.9, 0.0, 2.8)]
 # Ildar's pistol: he shoots the crawlers (no legs left) that got this close to the minigun or to him
 const CRAWL_R := 11.0
 const PISTOL_AIM := 0.35        # seconds from raising the arm to the shot
@@ -77,6 +86,7 @@ const NAV_WALLS := [[-0.4, 8.3, 1.0, 9.6], [1.0, 9.8, 17.1, 10.5], [9.9, 9.6, 10
 const WIRE_ROWS := [[21.0, -6.4, 7, 0.0, 2.8, 0.0], [29.0, -1.2, 5, 0.0, 2.8, 0.0], [1.6, 11.7, 6, 2.9, 0.0, 90.0]]
 
 enum St { APPROACH, TALK, RAID, FAREWELL_WALK, FAREWELL, DONE }
+enum Bus { NONE, DRIVE, UNLOAD, EMPTY }
 
 var director: Director
 var state := St.APPROACH
@@ -102,6 +112,14 @@ var _shot_cd := 0.0
 var _idle_t := 0.0
 var _raise := 0.0               # 0 = arm on the snow, 1 = aimed
 var _aim_dir := Vector3.ZERO    # where the arm points when raised
+var bus: Node3D                 # the PAZ (null if the route point has no "bus")
+var bus_state := Bus.NONE
+var bus_grannies: Array = []    # the ones that came in it
+var _bus_from := Vector3.ZERO
+var _bus_stop := Vector3.ZERO
+var _bus_bodies: Array = []     # its colliders: navigation only until it stops, then solid
+var _bus_t := 0.0
+var _engine: AudioStreamPlayer3D
 
 
 static func _at(u: float, v: float, y := 0.0) -> Vector3:
@@ -168,7 +186,32 @@ static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
 	cs.position = Vector3(0, 0.5, -0.2)
 	body.add_child(cs)
 	man.add_child(body)
-	return {"root": root, "minigun": gun, "ildar": man, "wire": wire_list, "door": door, "face": f}
+	var kit := {"root": root, "minigun": gun, "ildar": man, "wire": wire_list, "door": door, "face": f}
+	if wp.has("bus"):
+		_build_bus(parent, wp["bus"], kit)
+	return kit
+
+
+## The bus stands hidden at its stop while the navigation is baked, so the grannies' paths go round it; its
+## colliders are on the navigation layer only (nothing hits them) until it has driven up and stopped there.
+static func _build_bus(parent: Node3D, path: Array, kit: Dictionary) -> void:
+	var from := MapBuilder.v3(path[0])
+	var stop := MapBuilder.v3(path[1])
+	var dir := (stop - from).normalized()
+	var b := Models.instance("car_paz_a")
+	b.name = "RaidBus"
+	parent.add_child(b)
+	b.transform = Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.z)), stop)   # model front (-Z) along the street
+	Models.ensure_box_collision(b, Game.LAYER_NAV)
+	var bodies := b.find_children("*", "CollisionObject3D", true, false)
+	for c: CollisionObject3D in bodies:
+		c.collision_layer = Game.LAYER_NAV
+		c.collision_mask = 0
+	b.visible = false
+	kit["bus"] = b
+	kit["bus_from"] = from
+	kit["bus_stop"] = stop
+	kit["bus_bodies"] = bodies
 
 
 ## A glossy dark pool under him (a mesh of its own: pooled decals get reused elsewhere).
@@ -218,6 +261,11 @@ func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
 	total = int(wp.get("arena_kills", total))
 	_spawn_from = minigun.global_position
 	_front = kit["face"]
+	if kit.has("bus"):
+		bus = kit["bus"]
+		_bus_from = kit["bus_from"]
+		_bus_stop = kit["bus_stop"]
+		_bus_bodies = kit["bus_bodies"]
 	_arm = Models.find_prefix(ildar, "Arm_L")
 	if _arm:
 		_arm_rest = _arm.global_basis
@@ -293,6 +341,7 @@ func tick(delta: float) -> void:
 				Game.hud.set_prompt("[E] Встать за миниган" if minigun.can_use(p) else "")
 			_wire_slow()
 			_pistol(delta)
+			_bus_unload(delta)
 		St.FAREWELL_WALK:
 			Game.hud.set_objective_sub("%d м" % int(d))
 			if d < FAREWELL_R:
@@ -309,7 +358,13 @@ func _start_talk() -> void:
 
 func _start_raid() -> void:
 	state = St.RAID
-	director.start_arena(_spawn_from, total, {"cap": RAID_CAP, "pack": RAID_PACK, "wave": RAID_WAVE, "spawner": _spawn_one})
+	var opts := {"cap": RAID_CAP, "pack": RAID_PACK, "wave": RAID_WAVE, "spawner": _spawn_one}
+	if bus:
+		opts["first"] = 0
+		opts["hold"] = INF   # the crowd waits for the bus to be empty
+	director.start_arena(_spawn_from, total, opts)
+	if bus:
+		_bus_drive()
 	Game.hud.flash_message("РЕЙД БАБОК!", 3.0)
 	_show_gun_objective()
 
@@ -358,6 +413,61 @@ func _spawn_one(base: float) -> bool:
 		g.rotation.y = atan2(to.x, to.z) + PI
 		return true
 	return false
+
+
+## The bus comes down the street from the far end and pulls up at its stop, slowing down.
+func _bus_drive() -> void:
+	bus_state = Bus.DRIVE
+	bus.visible = true
+	bus.global_position = _bus_from
+	_engine = AudioStreamPlayer3D.new()
+	_engine.stream = Audio.get_stream("car_engine_loop", true)
+	_engine.unit_size = 10.0
+	_engine.max_distance = 150.0
+	_engine.volume_db = 2.0
+	_engine.pitch_scale = 0.75   # a heavy old diesel
+	bus.add_child(_engine)
+	_engine.position = Vector3(0, 1.0, -2.5)
+	_engine.play()
+	var tw := bus.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(bus, "global_position", _bus_stop, BUS_DRIVE)
+	tw.parallel().tween_property(_engine, "pitch_scale", 0.55, BUS_DRIVE)
+	tw.tween_callback(_bus_arrived)
+
+
+func _bus_arrived() -> void:
+	if state != St.RAID:
+		return
+	for c: CollisionObject3D in _bus_bodies:
+		c.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
+	Audio.play_at("car_door", bus.global_position + Vector3.UP, 4.0, 0.0)
+	Audio.play_at(Audio.pick("granny_cackle", 2), bus.global_position + Vector3.UP, 4.0)
+	bus_state = Bus.UNLOAD
+	_bus_t = 0.4
+
+
+## The grannies jump out of the doors one after another; when the bus is empty the crowd starts coming.
+func _bus_unload(delta: float) -> void:
+	if bus_state != Bus.UNLOAD:
+		return
+	_bus_t -= delta
+	if _bus_t > 0.0:
+		return
+	_bus_t = BUS_EXIT_GAP
+	if bus_grannies.size() < BUS_GRANNIES and director.arena_budget > 0:
+		var p: Vector3 = bus.global_transform * (BUS_DOORS[bus_grannies.size() % BUS_DOORS.size()] as Vector3)
+		var s := director._snap_nav(p)
+		var g := director.spawn_arena_granny(s if s != Vector3.INF and s.distance_to(p) < 3.0 else p)
+		var out := bus.global_basis.x
+		g.rotation.y = atan2(out.x, out.z) + PI
+		bus_grannies.append(g)
+	if bus_grannies.size() >= BUS_GRANNIES or director.arena_budget <= 0:
+		bus_state = Bus.EMPTY
+		director.arena_hold = BUS_LULL
+		if _engine:
+			var tw := _engine.create_tween()
+			tw.tween_property(_engine, "volume_db", -30.0, 2.0)
+			tw.tween_callback(_engine.stop)
 
 
 func _wire_slow() -> void:

@@ -226,6 +226,33 @@ func _run() -> void:
 	await _step(2)
 	_check(md.state == MissionDorm.St.RAID and _d.arena_active and _d.arena_target == int(dorm["arena_kills"]) and Game.hud._obj_text.text == "Встань за миниган",
 		"then the raid", "target=%d obj='%s'" % [_d.arena_target, Game.hud._obj_text.text])
+	# first the bus: it drives up, stops off to the side and the first grannies run out of it
+	var bus := md.bus
+	_check(bus != null and bus.visible and md.bus_state == MissionDorm.Bus.DRIVE and _alive().is_empty(),
+		"a bus drives up the street, the crowd waits", "bus=%s state=%d alive=%d" % [bus, md.bus_state, _alive().size()])
+	if bus == null:
+		_finish()
+		return
+	var bus_t := 0
+	while md.bus_state != MissionDorm.Bus.EMPTY and bus_t < 60 * 15:
+		await _step(5)
+		bus_t += 5
+	var to_bus: Vector3 = (bus.global_position - gun.global_position) * Vector3(1, 0, 1)
+	var bus_ang := rad_to_deg(face.signed_angle_to(to_bus, Vector3.UP))
+	_check(bus.global_position.distance_to(md._bus_stop) < 0.3 and bus_ang < MissionDorm.SPAWN_ANG.x - 20.0 and to_bus.length() > 20.0,
+		"the bus stops down the street, off the line of fire", "%.0f m, %.0f° (crowd from %.0f°)" % [to_bus.length(), bus_ang, MissionDorm.SPAWN_ANG.x])
+	var from_bus := 0
+	for g: Granny in md.bus_grannies:
+		if is_instance_valid(g) and g.home.distance_to(bus.global_position) < 4.5:
+			from_bus += 1
+	_check(from_bus == MissionDorm.BUS_GRANNIES and _alive().size() <= MissionDorm.BUS_GRANNIES,
+		"the first grannies run out of the bus, nobody else yet", "from the bus %d, alive %d" % [from_bus, _alive().size()])
+	var solid := false
+	for c: CollisionObject3D in md._bus_bodies:
+		solid = solid or (c.collision_layer & Game.LAYER_WORLD) != 0
+	_check(solid, "the stopped bus is solid")
+	_kill_all()
+	await _step(int(60 * (MissionDorm.BUS_LULL + 1.5)))
 	var sector := _alive().size() > 0
 	var worst := 0.0
 	for g in _alive():

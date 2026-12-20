@@ -38,6 +38,7 @@ var arena_pack := Vector2i(2, 4)
 var arena_wave := Vector2(1.8, 3.2)
 var arena_first := 5            # the pack that comes at once when the arena starts
 var arena_hurry := 2            # this few alive or fewer: the next pack comes soon
+var arena_hold := 0.0           # seconds before the packs start coming (INF: until the stage says so)
 var arena_spawner := Callable() # (angle: float) -> bool: puts one granny of the arena on that side
 var mission: Node = null        # MissionAltar / MissionDorm while the route point is a story stage
 var _arena_wave_t := 0.0
@@ -380,6 +381,7 @@ func start_arena(center: Vector3, k: int, opts := {}) -> void:
 	arena_wave = opts.get("wave", Vector2(1.8, 3.2))
 	arena_first = int(opts.get("first", 5))
 	arena_hurry = int(opts.get("hurry", 2))
+	arena_hold = float(opts.get("hold", 0.0))
 	arena_spawner = opts.get("spawner", Callable())
 	_start_arena(center, k, false)
 
@@ -390,6 +392,7 @@ func _reset_arena_tuning() -> void:
 	arena_wave = Vector2(1.8, 3.2)
 	arena_first = 5
 	arena_hurry = 2
+	arena_hold = 0.0
 	arena_spawner = Callable()
 
 
@@ -572,6 +575,9 @@ func _is_behind(p: Vector3) -> bool:
 
 func _arena_spawn(delta: float) -> void:
 	if arena_budget <= 0:
+		return
+	if arena_hold > 0.0:
+		arena_hold -= delta
 		return
 	var alive := alive_count()
 	if alive <= arena_hurry:
@@ -788,6 +794,14 @@ func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> 
 	g.global_position = pos
 	g.rotation.y = randf() * TAU
 	grannies.append(g)
+	return g
+
+
+## One granny of the running arena put where the stage wants her (out of the bus at the dormitory).
+func spawn_arena_granny(pos: Vector3) -> Granny:
+	var g := spawn_granny(pos)
+	g.arena = true
+	arena_budget -= 1
 	return g
 
 
