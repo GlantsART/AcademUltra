@@ -135,6 +135,8 @@ func _tile_baked(region: NavigationRegion3D, nm: NavigationMesh) -> void:
 	var probe := spawn_xf.origin
 	while is_inside_tree():
 		await get_tree().physics_frame
+		if NavigationServer3D.map_get_iteration_id(map_rid) == 0:
+			continue
 		var q := NavigationServer3D.map_get_closest_point(map_rid, probe)
 		if NavigationServer3D.map_get_regions(map_rid).size() > 1 and Vector2(q.x - probe.x, q.z - probe.z).length() < 4.0:
 			break

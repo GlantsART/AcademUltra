@@ -10,20 +10,21 @@ var page:Control
 var focus:Button
 var resume_mode := false
 var particles:Array[Vector2] = []
-var marker := ColorRect.new()
-var shine := ColorRect.new()
+var paint := ShaderMaterial.new()
+var headline := FontVariation.new()
 
 func _ready() -> void:
 	if not resume_mode and not OS.get_cmdline_user_args().is_empty():
 		stage.free()
-		marker.free()
-		shine.free()
 		get_tree().change_scene_to_file.call_deferred("res://scenes/main.tscn")
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var face := SystemFont.new()
+	face.font_names = PackedStringArray(["Arial Black","Arial","DejaVu Sans"])
+	face.font_weight = 900
+	headline.base_font = face
+	headline.variation_transform = Transform2D(Vector2(0.82,0.20),Vector2(0,1),Vector2.ZERO)
 	if resume_mode:
-		marker.free()
-		shine.free()
 		add_child(stage)
 		stage.size = SIZE
 		get_viewport().size_changed.connect(_resize)
@@ -41,35 +42,15 @@ func _ready() -> void:
 	art.texture = ART
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.size = SIZE
-	# The approved artwork contains the disabled label. Restore its contrast
-	# only inside the second brush stroke when a checkpoint is available.
 	var can_continue := not Game.checkpoint().is_empty()
-	if can_continue:
-		var shader := Shader.new()
-		shader.code = """
-shader_type canvas_item;
-void fragment() {
-	vec2 p = UV * vec2(1672.0,941.0);
-	vec4 c = texture(TEXTURE, UV);
-	if (p.x > 66.0 && p.x < 402.0 && p.y > 475.0 && p.y < 526.0) {
-		float coverage = smoothstep(0.22,0.46,c.r);
-		c.rgb = mix(c.rgb,vec3(0.98),coverage);
-	}
-	COLOR = c;
-}
-"""
-		var mat := ShaderMaterial.new()
-		mat.shader = shader
-		art.material = mat
+	paint.shader = preload("res://scripts/menu.gdshader")
+	paint.set_shader_parameter("hovered",-1)
+	paint.set_shader_parameter("saved",can_continue)
+	art.material = paint
 	stage.add_child(art)
 	for i in 110:
 		particles.append(Vector2(randf_range(450,1670),randf()*940))
 	art.draw.connect(_snow.bind(art))
-	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stage.add_child(shine)
-	marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	marker.color = RED
-	stage.add_child(marker)
 	var actions := [_start.bind(false),_start.bind(true),_settings,_credits,get_tree().quit]
 	for i in TITLES.size():
 		var b := Button.new()
@@ -83,8 +64,9 @@ void fragment() {
 		b.disabled = i == 1 and not can_continue
 		b.mouse_default_cursor_shape = Control.CURSOR_ARROW if b.disabled else Control.CURSOR_POINTING_HAND
 		if not b.disabled:
-			b.mouse_entered.connect(b.grab_focus)
-		b.focus_entered.connect(_highlight.bind(b))
+			b.mouse_entered.connect(_hover.bind(i,b))
+			b.mouse_exited.connect(_clear.bind(i))
+		b.focus_entered.connect(func(): focus = b)
 		b.pressed.connect(actions[i])
 		stage.add_child(b)
 		if i == 0:
@@ -96,16 +78,14 @@ func _resize() -> void:
 	stage.scale = Vector2.ONE * minf(view.x/SIZE.x,view.y/SIZE.y)
 	stage.position = (view-SIZE*stage.scale)/2
 
-func _highlight(b:Button) -> void:
-	if b.disabled:
-		return
-	focus = b
-	marker.position = b.position + Vector2(-14,14)
-	marker.size = Vector2(7,60)
-	shine.position = b.position + Vector2(16,77)
-	shine.size = Vector2(b.size.x-45,4)
-	shine.color = Color.WHITE if b.name == TITLES[0] else RED
-	create_tween().tween_property(shine,"size:x",shine.size.x,0.15).from(0.0)
+func _hover(index:int, button:Button) -> void:
+	if not page:
+		button.grab_focus()
+		paint.set_shader_parameter("hovered",index)
+
+func _clear(index:int) -> void:
+	if paint.get_shader_parameter("hovered") == index:
+		paint.set_shader_parameter("hovered",-1)
 
 func _process(delta:float) -> void:
 	if particles.is_empty() or page:
@@ -118,9 +98,6 @@ func _process(delta:float) -> void:
 func _snow(art:TextureRect) -> void:
 	for i in particles.size():
 		art.draw_circle(particles[i],1+i%3,Color(0.83,0.9,1,0.45))
-	var pulse := pow(maxf(0,sin(Time.get_ticks_msec()*0.003)),12)
-	for i in 12:
-		art.draw_circle(Vector2(873,470),12+i*5,Color(1,0.62,0.16,0.035*pulse))
 
 func _start(load_save:bool) -> void:
 	Game.reset_run()
@@ -153,47 +130,80 @@ func _label(parent:Control, title:String, font_size:int = 27) -> Label:
 	parent.add_child(label)
 	return label
 
+# A fixed seed keeps the torn silhouette stable while controls redraw.
+func _brush(canvas:Control, rect:Rect2, color:Color, rough:float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 217
+	var points := PackedVector2Array()
+	var skew := minf(rect.size.y*0.27,44)
+	var corners := [rect.position+Vector2(skew,0), Vector2(rect.end.x,rect.position.y),
+		rect.end-Vector2(skew,0), Vector2(rect.position.x,rect.end.y)]
+	for side in 4:
+		var a:Vector2 = corners[side]
+		var b:Vector2 = corners[(side+1)%4]
+		var count := maxi(4,int(a.distance_to(b)/9))
+		for i in count:
+			var pos := a.lerp(b,float(i)/count)
+			var jitter := rng.randf_range(-rough,rough) if i>0 and i<count-1 else 0.0
+			if side%2:
+				pos.x += jitter * 2.4
+			else:
+				pos.y += jitter * 0.42
+			points.append(pos)
+	canvas.draw_colored_polygon(points,color)
+
 func _action(parent:Control,title:String,fn:Callable) -> Button:
 	var b := Button.new()
-	b.text = title
-	b.custom_minimum_size = Vector2(240,56)
-	b.add_theme_font_size_override("font_size",24)
+	b.custom_minimum_size = Vector2(318,61)
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.accessibility_name = title
 	for key in ["normal","hover","pressed","focus"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = RED if key != "normal" else Color("33141e")
-		style.border_color = RED
-		style.border_width_left = 6
-		style.skew = Vector2(0.1,0)
-		b.add_theme_stylebox_override(key,style)
+		b.add_theme_stylebox_override(key,StyleBoxEmpty.new())
+	b.draw.connect(func():
+		var active := b.is_hovered() or b.is_pressed()
+		_brush(b,Rect2(Vector2.ZERO,b.size),RED if active else Color("302b32"),6))
+	var label := _label(b,title,26)
+	label.add_theme_font_override("font",headline)
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	b.mouse_entered.connect(b.grab_focus)
 	b.pressed.connect(fn)
 	parent.add_child(b)
 	return b
 
 func _panel(title:String) -> VBoxContainer:
+	if not resume_mode:
+		paint.set_shader_parameter("hovered",-1)
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_NONE
 	var shade := ColorRect.new()
-	shade.color = Color(0,0,0,0.76)
+	shade.color = Color(0,0,0,0.67)
 	shade.size = SIZE
 	stage.add_child(shade)
 	page = shade
-	var card := ColorRect.new()
-	card.position = Vector2(326,45)
-	card.size = Vector2(1020,851)
-	card.color = INK
+	var card := Control.new()
+	card.position = Vector2(276,38)
+	card.size = Vector2(1120,865)
 	shade.add_child(card)
-	var bar := ColorRect.new()
-	bar.color = RED
-	bar.size = Vector2(9,851)
-	card.add_child(bar)
+	card.draw.connect(func():
+		_brush(card,Rect2(0,0,1120,865),Color(0.01,0.01,0.018,0.89),14)
+		_brush(card,Rect2(19,4,566,10),RED,7)
+		_brush(card,Rect2(596,851,472,11),RED,7)
+		_brush(card,Rect2(53,32,575,77),RED,10)
+		for x in [937,978,1019]:
+			_brush(card,Rect2(x,43,34,51),RED,2))
 	var box := VBoxContainer.new()
-	box.position = Vector2(60,28)
-	box.size = Vector2(900,790)
+	box.position = Vector2(110,30)
+	box.size = Vector2(900,801)
 	box.add_theme_constant_override("separation",12)
 	card.add_child(box)
-	_label(box,title,44).modulate = RED
-	box.add_child(HSeparator.new())
+	var heading := _label(box,title,43)
+	heading.custom_minimum_size.y = 81
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	heading.add_theme_font_override("font",headline)
+	box.add_child(Control.new())
 	return box
 
 func _footer(box:VBoxContainer) -> void:
@@ -203,7 +213,7 @@ func _footer(box:VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",30)
 	box.add_child(row)
-	_action(row,"НАЗАД   /   ESC",_back).grab_focus()
+	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus()
 	if resume_mode:
 		_action(row,"В ГЛАВНОЕ МЕНЮ",_home)
 
@@ -214,16 +224,26 @@ func _home() -> void:
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")
-	_label(box,"\nAbstergo Team",64)
-	_label(box,"РАЗРАБОТЧИКИ",24).modulate = RED
-	_label(box,"Keker111222\nLirow_Dango",40)
+	var space := Control.new()
+	space.custom_minimum_size.y = 62
+	box.add_child(space)
+	var team := _label(box,"Abstergo Team",89)
+	team.add_theme_font_override("font",headline)
+	team.draw.connect(func(): _brush(team,Rect2(0,team.size.y,460,6),RED,4))
+	var role := _label(box,"\nРАЗРАБОТЧИКИ",29)
+	role.add_theme_font_override("font",headline)
+	role.modulate = RED
+	for person in ["Keker111222","Lirow_Dango"]:
+		_label(box,person,47).add_theme_font_override("font",headline)
 	_footer(box)
 
 func _row(box:Control,title:String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.custom_minimum_size.y = 45
 	box.add_child(row)
-	_label(row,title).custom_minimum_size.x = 420
+	var caption := _label(row,title.to_upper(),23)
+	caption.add_theme_font_override("font",headline)
+	caption.custom_minimum_size.x = 420
 	return row
 
 func _slider(box:Control,key:String,title:String,low:int,high:int) -> void:
@@ -237,9 +257,23 @@ func _slider(box:Control,key:String,title:String,low:int,high:int) -> void:
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = RED
 	fill.content_margin_top = 4
-	slider.add_theme_stylebox_override("grabber_area",fill)
+	fill.skew = Vector2(0.3,0)
+	fill.content_margin_bottom = 5
+	var rail := fill.duplicate() as StyleBoxFlat
+	rail.bg_color = Color("47434a")
+	slider.add_theme_stylebox_override("slider",rail)
+	for state in ["grabber_area","grabber_area_highlight"]:
+		slider.add_theme_stylebox_override(state,fill)
+	var handle := GradientTexture2D.new()
+	handle.width = 9
+	handle.height = 23
+	handle.gradient = Gradient.new()
+	handle.gradient.colors = PackedColorArray([Color.WHITE,Color.WHITE])
+	for state in ["grabber","grabber_highlight"]:
+		slider.add_theme_icon_override(state,handle)
 	row.add_child(slider)
 	var value := _label(row,"")
+	value.add_theme_font_override("font",headline)
 	value.custom_minimum_size.x = 95
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var suffix := "°" if key == "fov" else "%"
@@ -252,7 +286,24 @@ func _choice(box:Control,key:String,title:String,items:Array) -> void:
 	var row := _row(box,title)
 	var option := OptionButton.new()
 	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	option.add_theme_font_size_override("font_size",24)
+	option.add_theme_font_size_override("font_size",23)
+	option.add_theme_font_override("font",headline)
+	for state in ["normal","hover","pressed","focus"]:
+		var field := StyleBoxFlat.new()
+		field.bg_color = Color("251f27") if state == "normal" else Color("94121f")
+		field.skew = Vector2(.16,0)
+		field.content_margin_left = 21
+		field.content_margin_right = 12
+		field.border_width_left = 5
+		field.border_color = RED
+		option.add_theme_stylebox_override(state,field)
+	var popup := option.get_popup()
+	var dark := StyleBoxFlat.new()
+	dark.bg_color = INK
+	popup.add_theme_stylebox_override("panel",dark)
+	var highlight := StyleBoxFlat.new()
+	highlight.bg_color = RED
+	popup.add_theme_stylebox_override("hover",highlight)
 	option.get_popup().add_theme_font_size_override("font_size",24)
 	for item in items:
 		option.add_item(str(item))
@@ -261,7 +312,7 @@ func _choice(box:Control,key:String,title:String,items:Array) -> void:
 	row.add_child(option)
 
 func _settings() -> void:
-	var box := _panel("НАСТРОЙКИ")
+	var box := _panel("ПАУЗА" if resume_mode else "НАСТРОЙКИ")
 	_slider(box,"Music","Музыка",0,100)
 	_slider(box,"Grannies","Бабки",0,100)
 	_slider(box,"Effects","Эффекты и интерфейс",0,100)
