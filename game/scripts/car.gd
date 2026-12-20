@@ -5,26 +5,27 @@ extends VehicleBody3D
 const MAX_SPEED := 44.0
 const ENGINE := 2400.0         # на каждое из 4 ведущих колёс: до ≈8 м/с², 0→10 м/с ≈ 2 с со сглаженным газом
 const BRAKE := 60.0
-const MAX_STEER := 0.55
+const MAX_STEER := 0.275       # угол поворота колёс на малой скорости (рад), вдвое меньше прежнего
+const MIN_STEER := 0.05        # угол на высокой скорости (рад), вдвое меньше прежнего
+const STEER_RATE := 1.6        # скорость поворота руля (рад/с), вдвое меньше прежней
+const STEER_RETURN_RATE := 2.25 # скорость возврата руля в центр (рад/с), вдвое меньше прежней
 const WHEEL_REST := 0.32
 const COM_HEIGHT := 0.0        # на уровне начала модели, ниже осей колёс (м)
 const WHEEL_TRAVEL := 0.30     # предельный ход подвески (м)
 const SPRING_STIFFNESS := 30.0 # статическое сжатие ≈ 8 см на четырёх колёсах
-const DAMP_COMPRESSION := 1.0  # сжатие; Godot умножает силы подвески на массу
-const DAMP_RELAXATION := 1.25  # отбой чуть медленнее сжатия
+const DAMP_COMPRESSION := 1.8  # сжатие; Godot умножает силы подвески на массу
+const DAMP_RELAXATION := 2.2   # отбой выше сжатия: кузов выпрямляется без колебаний
 const ROLL_INFLUENCE := 0.07   # плечо бокового импульса колеса
 const FREE_TILT := deg_to_rad(9.0) # до этого наклона работает только подвеска и демпфер
-const TILT_DAMPING := 0.25     # слабое гашение крена и тангажа
+const TILT_DAMPING := 1.0      # гашение крена и тангажа: физический крен в повороте есть, раскачки нет
 const TILT_STIFFNESS := 90.0   # возвращающий момент на радиан сверх порога, на кг
 const TILT_GUARD_DAMP := 6.0   # дополнительное гашение при угрозе переворота
 
 const BODY_LIMIT := Vector2(deg_to_rad(5.0), deg_to_rad(6.5)) # тангаж и крен модели
-const BODY_ACCEL := Vector2(8.0, 12.0) # ускорение для полного отклонения пружины: вдоль и вбок (м/с²)
-const BODY_RESPONSE := 0.75    # запас до предела для перехлёста
-const BODY_SPRING := 40.0      # жёсткость визуальной пружины (с⁻²), около 1 Гц
-const BODY_DAMPING := 2.2      # затухание раскачки (с⁻¹), коэффициент ≈ 0.17: 2–3 колебания
+const BODY_SPRING := 40.0      # жёсткость визуальной пружины к нулю (с⁻²), около 1 Гц
+const BODY_DAMPING := Vector2(2.2, 12.0) # затухание (с⁻¹): тангаж ≈ 0.17 — 2–3 колебания; крен ≈ критическое — один наклон без перехлёста
 const BODY_ACCEL_FILTER := 12.0 # сглаживание ускорения от шума физики (с⁻¹)
-const BODY_KICK := Vector2(0.05, 0.015)     # импульс скорости пружины на изменение ускорения: тангаж и крен (рад/с на м/с²)
+const BODY_KICK := Vector2(0.05, 0.0075)    # толчок скорости пружины на изменение ускорения: тангаж и крен (рад/с на м/с²)
 const BODY_JERK_MAX := Vector2(120.0, 200.0) # предел скорости изменения ускорения для толчка (м/с³)
 const BODY_VELOCITY_MAX := Vector2(1.2, 1.0) # предел скорости раскачки (рад/с)
 
@@ -243,8 +244,8 @@ func _physics_process(delta: float) -> void:
 	brake = br
 
 	# speed-sensitive steering, smoothed
-	var max_steer := lerpf(MAX_STEER, 0.1, clampf(speed_abs / 30.0, 0.0, 1.0))
-	steering = move_toward(steering, steer_in * max_steer * steer_sign, delta * (3.2 if absf(steer_in) > 0.0 else 4.5))
+	var max_steer := lerpf(MAX_STEER, MIN_STEER, clampf(speed_abs / 30.0, 0.0, 1.0))
+	steering = move_toward(steering, steer_in * max_steer * steer_sign, delta * (STEER_RATE if absf(steer_in) > 0.0 else STEER_RETURN_RATE))
 
 	for w in wheels:
 		var rear := w.name.contains("_R")
@@ -301,12 +302,10 @@ func _update_body_tilt(delta: float) -> void:
 	# Нос направлен по -Z: разгон поднимает нос, ускорение вправо кренит влево.
 	var previous := _accel_filtered
 	_accel_filtered = previous.lerp(Vector2(-accel.z, accel.x), 1.0 - exp(-BODY_ACCEL_FILTER * delta))
-	var load_ratio := (_accel_filtered / BODY_ACCEL).clamp(-Vector2.ONE, Vector2.ONE)
-	var target := load_ratio * BODY_LIMIT * BODY_RESPONSE
 	# Резкая смена ускорения (сброс газа, тормоз, остановка) добавляет толчок: кузов качается по инерции.
 	var jerk := ((_accel_filtered - previous) / delta).clamp(-BODY_JERK_MAX, BODY_JERK_MAX)
 	var kick := jerk * BODY_KICK * delta  # не зависит от частоты физики
-	_tilt_velocity += kick + ((target - _body_tilt) * BODY_SPRING - _tilt_velocity * BODY_DAMPING) * delta
+	_tilt_velocity += kick + (-_body_tilt * BODY_SPRING - _tilt_velocity * BODY_DAMPING) * delta
 	_tilt_velocity = _tilt_velocity.clamp(-BODY_VELOCITY_MAX, BODY_VELOCITY_MAX)
 	var next_tilt := _body_tilt + _tilt_velocity * delta
 	_body_tilt = next_tilt.clamp(-BODY_LIMIT, BODY_LIMIT)
