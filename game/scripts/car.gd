@@ -7,6 +7,10 @@ const ENGINE := 5200.0
 const BRAKE := 60.0
 const MAX_STEER := 0.55
 const WHEEL_REST := 0.32
+## Выше этой скорости (по модулю, вдоль кузова) машина давит бабок бампером; на ней и ниже — только толкает.
+const KILL_SPEED := 10.0
+const CONTACT_TOL := 0.02    # допуск касания капсулы бабки и кузова
+const REST_EPS := 0.01        # погрешность покоя: меньшая скорость к бабке — не толчок
 
 ## Godot's VehicleBody3D pushes along local +Z with positive engine force; our model's front is -Z.
 ## Calibrated with debug_tools.gd --cartest.
@@ -20,7 +24,8 @@ var cam: Camera3D
 var _hit_area: Area3D
 var _engine_snd: AudioStreamPlayer
 var _cam_yaw := 0.0
-var _hit_cooldown := {}
+var _body_center := Vector3.ZERO  # центр коллайдера кузова (локально)
+var _body_half := Vector3.ONE     # половины размеров коллайдера кузова
 var _speed := 0.0
 var _flip_t := 0.0
 
@@ -46,6 +51,8 @@ func _ready() -> void:
 	cs.shape = sh
 	cs.position = Vector3(box.get_center().x, (bottom + box.end.y) * 0.5, box.get_center().z)
 	add_child(cs)
+	_body_center = cs.position
+	_body_half = sh.size * 0.5
 
 	for wn in ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]:
 		var wmesh := Models.find(model, wn)
@@ -80,7 +87,8 @@ func _ready() -> void:
 	_hit_area.collision_mask = Game.LAYER_ENEMY
 	var hcs := CollisionShape3D.new()
 	var hsh := BoxShape3D.new()
-	hsh.size = Vector3(box.size.x + 0.8, 2.0, box.size.z + 1.2)
+	# грубый предварительный отбор; точная проверка в _run_over (запас по Z — на путь за физ. тик)
+	hsh.size = Vector3(box.size.x + 1.0, 2.0, box.size.z + 3.0)
 	hcs.shape = hsh
 	hcs.position = Vector3(0, 1.0, box.get_center().z)
 	_hit_area.add_child(hcs)
@@ -167,20 +175,57 @@ func _physics_process(delta: float) -> void:
 	else:
 		_flip_t = 0.0
 
-	_run_over()
+	_run_over(delta)
 	if _engine_snd:
 		_engine_snd.pitch_scale = 0.75 + clampf(speed_abs / 22.0, 0.0, 1.6) + absf(throttle) * 0.12
 
 
-func _run_over() -> void:
-	if absf(_speed) < 3.0:
-		return
+## Быстро (> KILL_SPEED) ведущий бампер давит бабку; остальных (и при любой скорости) машина
+## только двигает по внешней нормали ближайшей грани кузова.
+func _run_over(delta: float) -> void:
+	var impact_velocity := linear_velocity  # штраф за убийство не должен менять расчёт для остальных бабок тика
+	var v_flat := Vector3(impact_velocity.x, 0.0, impact_velocity.z)
+	var fast := absf(_speed) > KILL_SPEED
+	var dir_z := -1.0 if _speed > 0.0 else 1.0  # ведущий бампер: вперёд = -Z
+	var travel := global_basis.z * dir_z         # направление движения вдоль кузова
+	var roof := _body_center.y + _body_half.y - 0.2
+	var underside := _body_center.y - _body_half.y
 	for b in _hit_area.get_overlapping_bodies():
-		if b is Granny and b.is_alive():
-			b.run_over(linear_velocity)
-			linear_velocity *= 0.985
-			if Game.hud:
-				Game.hud.blood_splash(0.2)
+		if not (b is Granny and b.is_alive()):
+			continue
+		var p := to_local(b.global_position)  # origin бабки — на земле
+		if p.y >= roof or p.y + Granny.BODY_HEIGHT <= underside:  # на крыше / под кузовом
+			continue
+		var q := Vector3(p.x - _body_center.x, 0.0, p.z - _body_center.z)
+
+		if fast:
+			var ahead := (q.z - dir_z * _body_half.z) * dir_z  # расстояние от плоскости бампера до центра капсулы
+			var relative: Vector3 = impact_velocity - b.velocity  # скорость машины относительно бабки
+			var sweep := maxf(relative.dot(travel), 0.0) * delta  # сближение за тик
+			if ahead <= Granny.BODY_RADIUS + CONTACT_TOL and ahead >= Granny.BODY_RADIUS - sweep - CONTACT_TOL:
+				# при заносе берём X бабки в момент касания бампера, а не в конце тика
+				var t := delta * clampf((Granny.BODY_RADIUS - ahead) / maxf(sweep, 0.001), 0.0, 1.0)
+				if absf(q.x + relative.dot(global_basis.x) * t) <= _body_half.x:
+					b.run_over(impact_velocity)
+					linear_velocity *= 0.985
+					if Game.hud:
+						Game.hud.blood_splash(0.2)
+					continue
+
+		# толчок: только вдоль внешней нормали ближайшей грани, без касательной составляющей
+		var out := q - q.clamp(-_body_half, _body_half)
+		if out.length() > Granny.BODY_RADIUS + CONTACT_TOL:
+			continue
+		var n := Vector3.ZERO
+		if absf(q.x) - _body_half.x > absf(q.z) - _body_half.z:
+			n.x = signf(q.x)
+		else:
+			n.z = signf(q.z)
+		n = global_basis * n
+		n = Vector3(n.x, 0.0, n.z).normalized()
+		var push := v_flat.dot(n)  # >0 — машина идёт на бабку; иначе удаляется или едет вдоль
+		if push > REST_EPS:
+			b.move_and_collide(n * push * delta)
 
 
 func _process(delta: float) -> void:

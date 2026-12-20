@@ -11,6 +11,7 @@ const TORSO_HP := 100.0
 const LEAP_RANGE := 6.5
 const LEAP_SPEED := 15.0
 const KILL_RADIUS := 1.05
+const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
@@ -79,9 +80,9 @@ func _ready() -> void:
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = BODY_RADIUS
-	cap.height = 1.5
+	cap.height = BODY_HEIGHT
 	cs.shape = cap
-	cs.position.y = 0.75
+	cs.position.y = BODY_HEIGHT * 0.5
 	add_child(cs)
 
 	model = Models.instance("granny_%d" % variant)
