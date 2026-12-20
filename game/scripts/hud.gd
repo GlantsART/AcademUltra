@@ -15,7 +15,7 @@ var _weapon: Label
 var _dash: Array[ColorRect] = []
 var _dash_label: Label
 var _timer: Label
-var _arrow: Label
+var _arrow: Control
 var _arrow_dist: Label
 var _cross: Control
 var _hitmark: Label
@@ -143,13 +143,19 @@ func _ready() -> void:
 	root.add_child(_timer)
 
 	# --- objective arrow (top centre)
-	_arrow = _label("▲", 34, Color(1, 0.82, 0.1), _font_text)
+	# Zero-size control: its local (0,0) is the rotation centre (screen centre x, y=140).
+	_arrow = Control.new()
 	_arrow.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_arrow.position = Vector2(-14, 118)
-	_arrow.pivot_offset = Vector2(14, 22)
-	_arrow.add_theme_constant_override("outline_size", 6)
-	_arrow.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	_arrow.offset_left = 0
+	_arrow.offset_right = 0
+	_arrow.offset_top = 140
+	_arrow.offset_bottom = 140
+	_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_arrow)
+	# Semi-transparent black outline, yellow body, small solid black triangle sharing the apex.
+	_arrow_poly(PackedVector2Array([Vector2(0, -19), Vector2(-18, 13), Vector2(18, 13)]), Color(0, 0, 0, 0.7))
+	_arrow_poly(PackedVector2Array([Vector2(0, -16), Vector2(-15, 10), Vector2(15, 10)]), Color(1, 0.82, 0.1))
+	_arrow_poly(PackedVector2Array([Vector2(0, -16), Vector2(-4.5, -6), Vector2(4.5, -6)]), Color.BLACK)
 	_arrow_dist = _label("", 16, Color.WHITE, _font_text)
 	_arrow_dist.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_arrow_dist.position = Vector2(-40, 162)
@@ -222,6 +228,14 @@ func _ready() -> void:
 	_center(_small, 0.55)
 	_small.modulate.a = 0.0
 	root.add_child(_small)
+
+
+func _arrow_poly(points: PackedVector2Array, color: Color) -> void:
+	var p := Polygon2D.new()
+	p.polygon = points
+	p.color = color
+	p.antialiased = true
+	_arrow.add_child(p)
 
 
 func _label(text: String, size: int, color: Color, font: Font) -> Label:
