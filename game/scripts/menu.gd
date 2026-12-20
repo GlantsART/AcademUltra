@@ -9,7 +9,8 @@ var stage := Control.new()
 var page:Control
 var focus:Button
 var resume_mode := false
-var particles:Array[Vector2] = []
+const Poster := preload("res://scripts/menu_action.gd")
+var action:Poster
 var paint := ShaderMaterial.new()
 var headline := FontVariation.new()
 
@@ -35,6 +36,7 @@ func _ready() -> void:
 	add_child(black)
 	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(stage)
+	stage.clip_contents = true
 	stage.size = SIZE
 	get_viewport().size_changed.connect(_resize)
 	_resize()
@@ -44,13 +46,14 @@ func _ready() -> void:
 	art.size = SIZE
 	var can_continue := not Game.checkpoint().is_empty()
 	paint.shader = preload("res://scripts/menu.gdshader")
+	paint.set_shader_parameter("yard",preload("res://assets/ui/menu_yard.png"))
 	paint.set_shader_parameter("hovered",-1)
 	paint.set_shader_parameter("saved",can_continue)
 	art.material = paint
 	stage.add_child(art)
-	for i in 110:
-		particles.append(Vector2(randf_range(450,1670),randf()*940))
-	art.draw.connect(_snow.bind(art))
+	action = Poster.new()
+	art.add_child(action)
+	art.gui_input.connect(_poster_input)
 	var actions := [_start.bind(false),_start.bind(true),_settings,_credits,get_tree().quit]
 	for i in TITLES.size():
 		var b := Button.new()
@@ -87,17 +90,9 @@ func _clear(index:int) -> void:
 	if paint.get_shader_parameter("hovered") == index:
 		paint.set_shader_parameter("hovered",-1)
 
-func _process(delta:float) -> void:
-	if particles.is_empty() or page:
-		return
-	for i in particles.size():
-		var p := particles[i] + Vector2(-16,38+i%5*18)*delta
-		particles[i] = Vector2(wrapf(p.x,450,1672),wrapf(p.y,140,941))
-	stage.get_child(0).queue_redraw()
-
-func _snow(art:TextureRect) -> void:
-	for i in particles.size():
-		art.draw_circle(particles[i],1+i%3,Color(0.83,0.9,1,0.45))
+func _poster_input(event:InputEvent) -> void:
+	if not page and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		action.click(event.position)
 
 func _start(load_save:bool) -> void:
 	Game.reset_run()
@@ -111,6 +106,8 @@ func _unhandled_input(event:InputEvent) -> void:
 		_back()
 
 func _back() -> void:
+	if action:
+		action.set_process(true)
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_ALL
@@ -174,6 +171,7 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 
 func _panel(title:String) -> VBoxContainer:
 	if not resume_mode:
+		action.set_process(false)
 		paint.set_shader_parameter("hovered",-1)
 	for child in stage.get_children():
 		if child is Button:

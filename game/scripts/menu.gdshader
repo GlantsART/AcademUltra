@@ -1,12 +1,16 @@
 shader_type canvas_item;
 uniform int hovered = -1;
 uniform bool saved = false;
+uniform sampler2D yard : source_color, filter_linear;
 
 // Preserve the lettering and use the first paint stroke as a reusable mask.
 void fragment() {
 	vec2 size = vec2(1672.,941.);
 	vec2 p = UV * size;
 	vec4 c = texture(TEXTURE,UV);
+	// Keep the original UI, title and shooter. The crowd is drawn separately.
+	float blend = smoothstep(935.,985.,p.x) * smoothstep(144.,218.,p.y);
+	c = mix(c,texture(yard,UV),blend);
 	if (p.x < 460. && p.y > 342. && p.y < 870.) {
 		int row = clamp(int((p.y-347.)/102.),0,4);
 		float dy = p.y - 398. - float(row)*102.;
