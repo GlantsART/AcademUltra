@@ -73,9 +73,6 @@ func tick(dt: float, farewell_over: bool) -> void:
 		if farewell_over:
 			finish_t += dt
 			if finish_t >= 0.85:
-				for g: Granny in candidates.duplicate():
-					if is_instance_valid(g) and g.is_alive():
-						_release_candidate(g)
 				player.rage = null
 				view.queue_free()
 				director.finish_mission()
@@ -172,6 +169,9 @@ func _complete(task: int) -> void:
 	hud.completed[task] = true
 	if not hud.completed.has(false):
 		hud.border.hide()
+		for g: Granny in director._living:
+			if g.wreck_target:
+				g.end_standoff()
 	hud.panel.queue_redraw()
 	Audio.play("hint", -2.0, 0.0)
 

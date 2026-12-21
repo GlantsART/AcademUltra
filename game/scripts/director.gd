@@ -463,7 +463,7 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
-		if front and (g.on_avenue or g.standoff > 0.0):
+		if front and (g.on_avenue or g.wreck_target):
 			continue
 		if keep.has(g) or g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
 			g.arena = true
@@ -765,12 +765,6 @@ func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) 
 			continue
 		var g := spawn_granny(spot)
 		g.on_avenue = true
-		g.speed = randf_range(3.2, 4.5)
-		g.leash = 36.0
-		g.leap_range = 0.0
-		g._weave_a = 0.22
-		g._flank = 0.0
-		g._flank_t = INF
 		g.look_at(Vector3(at.x, spot.y, at.z))
 		spawned += 1
 		if spawned == size:
@@ -788,7 +782,7 @@ func _despawn_strays(delta: float) -> void:
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive() or g.arena or _meeting.has(g):
 			continue
-		if g.on_avenue or g.standoff > 0.0:
+		if g.on_avenue or g.wreck_target:
 			continue
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))

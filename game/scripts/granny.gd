@@ -12,6 +12,7 @@ const LIMB_HP := 30.0
 const TORSO_HP := 100.0
 const LEAP_RANGE := 6.5
 const LEAP_SPEED := 15.0
+const AGGRO_RADIUS := 26.0
 const KILL_RADIUS := 1.05
 const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
@@ -33,7 +34,7 @@ var variant := 1
 var state := S.CHASE
 ## Set by the director before add_child.
 var arena := false            # part of an arena wave: never gives up the chase
-var aggro_radius := 26.0      # a wandering granny notices the player this close
+var aggro_radius := AGGRO_RADIUS # a wandering granny notices the player this close
 var leash := 55.0             # a chasing granny gives up when the player is this far
 var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
 var home := Vector3.INF       # where a wandering granny loiters
@@ -42,6 +43,7 @@ var standing := false         # stands still where she is (the grannies' meeting
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
+var wreck_target := false    # keep her in the world after the tasks
 var on_avenue := false       # the incoming crowd can be shouldered aside at speed
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
 var leap_range := LEAP_RANGE
@@ -77,6 +79,7 @@ var _leap_cd := randf_range(0.5, 1.5)
 var _scream_t := randf_range(1.0, 5.0)
 var _twitch := Vector3.ZERO
 var _twitch_t := 0.0
+var _speed_before_standoff := 0.0
 var _hop := 0.0
 var _hp_scale := 1.0
 var _dead_t := 0.0
@@ -190,6 +193,8 @@ func _make_hitbox(p: String) -> void:
 ## A precision target at the wreck. The normal padded box includes the rest
 ## position of the arms. Use a private shape so they can be picked off when prone.
 func face_off(distance: float) -> void:
+	wreck_target = true
+	_speed_before_standoff = speed
 	standoff = distance
 	leap_range = 0
 	speed = randf_range(2.2, 3.0)
@@ -205,6 +210,24 @@ func face_off(distance: float) -> void:
 		cs.shape = shape
 		cs.position = bounds.get_center()
 		boxes.Torso = bounds
+
+
+func end_standoff() -> void:
+	standoff = 0.0
+	aggro_radius = AGGRO_RADIUS
+	leap_range = LEAP_RANGE
+	match legs_left():
+		0: speed = 1.6
+		1: speed = _speed_before_standoff * 0.62
+		2: speed = _speed_before_standoff
+	_flank_t = 0.0
+	_weave_a = randf_range(0.3, 0.75)
+	if hitboxes.has("Torso"):
+		var box: AABB = _hit_geometry[variant]["Torso"][0]
+		var cs := hitboxes.Torso.get_child(0) as CollisionShape3D
+		cs.shape = _hit_geometry[variant]["Torso"][1]
+		cs.position = box.get_center()
+		boxes.Torso = box
 
 
 func legs_left() -> int:

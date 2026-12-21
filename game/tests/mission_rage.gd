@@ -183,6 +183,9 @@ func run() -> void:
 		await wait_frames(24)
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
 	check(not m.hud.border.visible, "third task ends red border immediately")
+	check(wrong.standoff == 0.0 and wrong.aggro_radius == Granny.AGGRO_RADIUS and wrong.leap_range == Granny.LEAP_RANGE, "survivors recover normal combat behaviour")
+	# Keep the runner alive long enough to observe attacks from successive groups.
+	p.invulnerable_until = INF
 	await wait_frames(65)
 	check(d.wp_index == 7 and d.mission == null and d._marker.visible and Game.hud._arrow.visible and not p.rage, "Yarche unlocked")
 	check(not Game.hud.rage.border.visible, "red border stays off during the run to Yarche")
@@ -191,14 +194,20 @@ func run() -> void:
 	check(d._living.all(func(g): return not g.on_avenue), "waiting after tasks does not spawn a crowd")
 	Input.action_press("move_forward")
 	var seen := 0
+	var saw_leap := false
 	var first_wave: Array = []
 	for i in 570:
 		await wait_frames(1)
+		if d._living.any(func(g): return g.on_avenue and g.state == Granny.S.LEAP):
+			saw_leap = true
+		if seen >= 2 and saw_leap:
+			break
 		if d._avenue_group == seen:
 			continue
 		seen = d._avenue_group
 		var flank := road.cross(Vector3.UP) * (-1.0 if seen % 2 == 1 else 1.0)
 		var wave := d._living.filter(func(g): return g.on_avenue and g.spawn_order >= d._avenue_group_start)
+		check(wave.all(func(g): return g.speed >= 5.0 and g.speed <= 6.3 and g.leap_range == Granny.LEAP_RANGE), "new group has normal speed and leap range")
 		check(wave.size() in range(1, 5) and wave.all(func(g): return (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
 		if seen == 1:
 			first_wave = wave
@@ -209,10 +218,9 @@ func run() -> void:
 			p.velocity = saved
 			check(first_wave.all(func(g): return not g.is_queued_for_deletion()), "changing direction does not delete nearby enemies")
 			await shot("avenue")
-		if seen == 2:
-			break
 	Input.action_release("move_forward")
 	check(seen >= 2 and not p.is_dead, "can run past successive small groups")
+	check(saw_leap, "a road granny jumps during pursuit")
 	check(first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "passed enemies remain alive")
 	p.global_position = d._front_point() + Vector3.UP*0.1
 	await wait_frames(4)
