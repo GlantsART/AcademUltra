@@ -23,9 +23,10 @@ const CROWD_SIZE := 32           # waiting outside when the player leaves the st
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
 const RIDE_WAVE := Vector2(1.3, 2.2)   # seconds between them
-const RIDE_AHEAD := Vector2(42.0, 70.0)   # ahead of him at ~16 m/s: 3-4 s to reach them
-const RIDE_SIDE := Vector2(6.0, 15.0)
+const RIDE_AHEAD := Vector2(38.0, 62.0)   # ahead of him at ~16 m/s: 2.5-4 s to reach them
+const RIDE_SIDE := Vector2(7.0, 16.0)     # off his line: they come at him from the side
 const RIDE_LEASH := 45.0
+const RIDE_BEHIND := 28.0           # a granny this far behind him on the scooter is gone (room for new ones ahead)
 const SCOOTER_R := 2.3           # E gets on from this close
 const SCOOTER_FETCH := 45.0      # left further than this (and out of sight), it is brought to him
 
@@ -691,7 +692,7 @@ func _despawn_strays(delta: float) -> void:
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
 		# on the scooter the street runs straight: those left behind stay in plain sight but he rides away from them
-		var left_behind: bool = player.vehicle != null and d > RIDE_LEASH + 10.0 and _is_behind(g.global_position)
+		var left_behind: bool = player.vehicle != null and d > RIDE_BEHIND and _is_behind(g.global_position)
 		if left_behind or (far and not _visible_from_player(g.global_position)):
 			_remove_granny(g)
 			g.queue_free()
@@ -1020,18 +1021,19 @@ func _ride_spawn(delta: float) -> void:
 		var p: Vector3 = map.spots[i][0]
 		var to := p - pp
 		to.y = 0.0
-		if to.normalized().dot(dir) > 0.75 and absf(to.dot(side)) < RIDE_SIDE.y + 6.0 and not _visible_from_player(p):
+		if to.normalized().dot(dir) > 0.75 and absf(to.dot(side)) < RIDE_SIDE.y + 6.0 and not _visible_from_player(p) \
+				and _clear_to_line(p, pp, dir):
 			best = _snap_nav(p)
 			if best != Vector3.INF:
 				break
 	if best == Vector3.INF:
-		for attempt in 6:
+		for attempt in 10:
 			var p := pp + dir * randf_range(RIDE_AHEAD.x, RIDE_AHEAD.y) \
 				+ side * randf_range(RIDE_SIDE.x, RIDE_SIDE.y) * (1.0 if randf() < 0.5 else -1.0)
 			if not map.in_town(p) or map.in_yarche(p, 2.0):
 				continue
 			var s := _snap_nav(p)
-			if s == Vector3.INF or (attempt < 4 and _visible_from_player(s)):
+			if s == Vector3.INF or (attempt < 6 and _visible_from_player(s)) or (attempt < 8 and not _clear_to_line(s, pp, dir)):
 				continue
 			best = s
 			break
@@ -1043,6 +1045,14 @@ func _ride_spawn(delta: float) -> void:
 	var to_p := pp - best
 	g.rotation.y = atan2(to_p.x, to_p.z) + PI
 	Audio.play_at(Audio.pick("granny_cackle", 2), best + Vector3.UP, -2.0, 0.15)
+
+
+## Nothing solid (a fence, a wall, a trunk) between p and his line of riding straight across from it: a granny
+## there can run at him instead of along the fence.
+func _clear_to_line(p: Vector3, pp: Vector3, dir: Vector3) -> bool:
+	var on := pp + dir * (p - pp).dot(dir)
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.6, Vector3(on.x, p.y + 0.6, on.z), Game.LAYER_WORLD)
+	return map.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
 # ------------------------------------------------------------------ forest

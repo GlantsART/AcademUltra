@@ -13,6 +13,7 @@ extends Node
 ##   --lookat=yaw,pitch  with --ride: the gaze held at that angle to the riding direction (screenshots of the hands)
 ##   --via=x,z;x,z  with --ride / --clearraid: the riding bot goes through these road points first
 ##   --dodge  with --ride: Shift (a jink aside) whenever a granny near him leaps at him
+##   --gdbg  with --ride: the chasing grannies' run against the road and against him, every 20 frames
 ##   --drunk  drunk at once (the cider's effect)
 ##   --clearraid=N  with --mission=5 --fight: the raid dies at frame N, then the scooter is taken and ridden on
 ##   --walkin  with --mission=5: opens the bar's door and walks down to the counter by himself, drinks
@@ -147,12 +148,12 @@ func _process(_delta: float) -> void:
 		var kit: Dictionary = Game.map.mission_props["bar"]
 		var nm := p.get_world_3d().navigation_map
 		var xf: Transform3D = kit["xf"]
-		for lp: Vector3 in [Vector3(5.8, 0, 3.4), Vector3(5.8, 0, 1.2), Vector3(4.0, -1.3, 1.2), Vector3(0.3, BarSet.V, 1.0),
-				Vector3(0.3, BarSet.V, -0.5), Vector3(3.0, BarSet.F, -3.0), BarSet.DRINK_AT]:
+		for lp: Vector3 in [Vector3(8.8, 0, 1.62), Vector3(6.2, 0, 1.62), Vector3(4.0, -1.3, 1.2), Vector3(0.3, BarSet.V, 1.0),
+				Vector3(0.3, BarSet.V, -0.9), Vector3(-3.0, BarSet.F, -6.0), BarSet.hall_xf() * BarSet.DRINK_AT]:
 			var wp3: Vector3 = xf * lp
 			var cp := NavigationServer3D.map_get_closest_point(nm, wp3)
 			print("NAVPROBE local=%s closest_off=%.2f closest=%s" % [lp, cp.distance_to(wp3), xf.affine_inverse() * cp])
-		var path := NavigationServer3D.map_get_path(nm, xf * Vector3(5.8, 0, 6.0), kit["drink_at"], true)
+		var path := NavigationServer3D.map_get_path(nm, xf * Vector3(9.5, 0, 5.0), kit["drink_at"], true)
 		var pts := []
 		for q in path:
 			pts.append(xf.affine_inverse() * q)
@@ -200,6 +201,17 @@ func _process(_delta: float) -> void:
 					Input.action_press("dash")
 					print("DODGE frame=%d granny at %.1fm" % [frame, g.global_position.distance_to(p.global_position)])
 					break
+	if args.has("gdbg") and p.vehicle and frame % 20 == 0:   # --gdbg: how the roadside grannies run at him
+		var fwd := -Basis(Vector3.UP, p._ride_heading).z
+		for g in d.nearby_grannies(p.global_position, 45.0):
+			if g.state != Granny.S.CHASE:
+				continue
+			var to: Vector3 = p.global_position - g.global_position
+			to.y = 0.0
+			var gv := Vector3(g.velocity.x, 0.0, g.velocity.z)
+			print("GDBG frame=%d dist=%.1f ahead=%.1f lateral=%.1f speed=%.1f run_vs_road=%.0fdeg run_vs_him=%.0fdeg" % [frame, to.length(),
+				-to.dot(fwd), absf(to.dot(fwd.cross(Vector3.UP))), gv.length(),
+				rad_to_deg(gv.angle_to(fwd)) if gv.length() > 0.5 else -1.0, rad_to_deg(gv.angle_to(to)) if gv.length() > 0.5 else -1.0])
 	if args.has("lookat") and p.vehicle and frame > 20:   # --lookat=yaw,pitch: the gaze against the riding direction
 		var lk := String(args["lookat"]).split_floats(",")
 		p.set_look(p._ride_heading + lk[0], lk[1])
@@ -428,10 +440,10 @@ func _clear_raid(d: Director, p: Player, f: int) -> void:
 ## --walkin (with --mission=5): from outside the door he opens it with E and walks down into the bar on his own
 ## legs to the counter, then drinks with E (WALKIN lines). Checks the stairs and the doorway for the player.
 var _walk_i := 0
-const WALK_PATH := [Vector3(5.8, 0.0, 1.3), Vector3(3.0, -1.7, 1.2), Vector3(0.3, -2.6, 1.0), Vector3(0.4, -2.6, -1.6),
-	Vector3(8.95, -3.0, -2.35)]
-const WALK_OUT := [Vector3(8.4, -3.0, -3.5), Vector3(0.4, -2.6, -1.6), Vector3(0.3, -2.6, 1.0), Vector3(3.0, -1.7, 1.2), Vector3(5.8, 0.0, 1.3),
-	Vector3(5.8, 0.0, 3.8)]
+const WALK_PATH := [Vector3(6.0, 0.0, 1.62), Vector3(4.6, 0.0, 1.3), Vector3(3.0, -1.7, 1.2), Vector3(0.3, -2.6, 1.0),
+	Vector3(-0.4, -2.6, -1.2), Vector3(-2.0, -3.0, -4.2), Vector3(-2.0, -3.0, -9.75), Vector3(-1.15, -3.0, -9.75)]
+const WALK_OUT := [Vector3(-2.0, -3.0, -9.75), Vector3(-2.0, -3.0, -4.2), Vector3(-0.4, -2.6, -1.2), Vector3(0.3, -2.6, 1.0),
+	Vector3(3.0, -1.7, 1.2), Vector3(5.6, 0.0, 1.62), Vector3(8.4, 0.0, 1.62), Vector3(9.8, 0.0, 1.62)]
 
 
 func _walk_in(d: Director, p: Player) -> void:
@@ -444,7 +456,7 @@ func _walk_in(d: Director, p: Player) -> void:
 		m._open_door()
 		p.global_position = (kit["drink_at"] as Vector3) + Vector3.UP * 0.1
 	elif frame == 20:
-		p.global_position = (kit["door_out"] as Vector3) + (kit["out"] as Vector3) * 0.6 + Vector3.UP * 0.1
+		p.global_position = (kit["door_out"] as Vector3) + (kit["door_dir"] as Vector3) * 0.6 + Vector3.UP * 0.1
 		var to: Vector3 = (kit["door_in"] as Vector3) - p.global_position
 		p.set_look(atan2(-to.x, -to.z), 0.0)
 	elif frame == 40 and not out:
