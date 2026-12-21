@@ -64,6 +64,9 @@ var _flinch := 0.0
 var _flinch_dir := 1.0
 var _path := PackedVector3Array()
 var _path_i := 0
+var interceptor := false      # a roadside granny for the scooter: runs across at where he will be (pounce)
+var _icpt_clear := false
+var _icpt_t := 0.0
 var _detour := false      # close to the player but stuck on a wall: following a fresh nav path round it
 var _repath_t := randf() * 0.5
 var _leap_cd := randf_range(0.5, 1.5)
@@ -346,6 +349,9 @@ func pounce() -> void:
 	windup_time = 0.5    # at a scooter: time to see her crouch and jink aside
 	leap_reach = 1.0
 	_leap_cd = 0.0
+	interceptor = true
+	speed = maxf(speed, 6.8)
+	aggro_radius = 40.0  # waiting by the road, she sets off while he is still ~2.5 s away
 
 
 func start_chase(alarm := false) -> void:
@@ -557,6 +563,8 @@ func _exit_tree() -> void:
 
 
 func prepare_path() -> void:
+	if interceptor:
+		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
 	var goal := _goal_pos()
 	var direct := goal - global_position
 	direct.y = 0.0
@@ -589,6 +597,8 @@ func _query_path(goal: Vector3) -> PackedVector3Array:
 ## Each granny comes from her own side (flank), zigzags across the line to the player
 ## and follows a path to her own offset goal, so a crowd spreads out instead of forming a queue.
 func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
+	if interceptor and target.vehicle != null:
+		return _intercept_steer(delta, goal)
 	var map_b: MapBuilder = Game.map as MapBuilder
 	var direct := goal - global_position
 	direct.y = 0.0
@@ -628,6 +638,52 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 		d.y = 0.0
 		return (d.normalized() + weave * 0.7).normalized() + _separation() * 0.8
 	return (dn + weave).normalized() + _separation()
+
+
+## A roadside granny at him on the scooter: straight across to the point where he will be when she gets there,
+## no flanking and no zigzag; round a fence or a tree by a navigation path only while one is in the way.
+## Being met from the side is the point: a jink or a swerve away and her leap misses.
+func _intercept_steer(delta: float, goal: Vector3) -> Vector3:
+	var v := target.velocity
+	v.y = 0.0
+	var vl := v.length()
+	var aim := goal
+	if vl > 2.0:
+		# across onto his line: to the foot of it if she is there before him, else to the point a little further
+		# on where her run and his ride take equally long (the earliest she can meet him); level or past: at him
+		var f := v / vl
+		var rel := global_position - goal
+		rel.y = 0.0
+		var ahead := rel.dot(f)
+		if ahead > 1.0:
+			var lat := (rel - f * ahead).length()
+			var x := ahead
+			if lat / maxf(speed, 0.1) > ahead / vl:
+				var r := minf(speed / vl, 0.9)
+				x += lat * r / sqrt(1.0 - r * r)
+			aim = goal + f * x
+	var direct := aim - global_position
+	direct.y = 0.0
+	if direct.length() < 0.3:
+		return _separation()
+	_icpt_t -= delta
+	if _icpt_t <= 0.0:
+		_icpt_t = 0.25
+		var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.6, aim + Vector3.UP * 0.6, Game.LAYER_WORLD)
+		q.exclude = [get_rid()]
+		_icpt_clear = get_world_3d().direct_space_state.intersect_ray(q).is_empty() and not is_on_wall()
+		var map_b: MapBuilder = Game.map as MapBuilder
+		if not _icpt_clear and map_b != null and map_b.is_nav_ready:
+			_path = _query_path(aim)
+			_path_i = 0
+	if not _icpt_clear:
+		while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < 0.8:
+			_path_i += 1
+		if _path_i < _path.size():
+			var d := _path[_path_i] - global_position
+			d.y = 0.0
+			return d.normalized() + _separation() * 0.5
+	return direct.normalized() + _separation() * 0.5
 
 
 func _separation() -> Vector3:

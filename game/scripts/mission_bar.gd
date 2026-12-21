@@ -22,7 +22,7 @@ const SOBER_TIME := 26.0
 const STRAY_AFTER := 14.0     # a raid granny still outside this long after she came is lost...
 const STRAY_R := 14.0         # ...if she is this far from the door: she is put back before the porch
 const DRINK_TIME := 2.4
-const DOOR_OPEN := -1.66     # rad: the door swings out into the street
+const DOOR_OPEN := 1.66      # rad: the door (in the porch's right side) swings out into the street
 
 enum St { APPROACH, INSIDE, DRINK, TIPSY, RAID, SOBER, DONE }
 

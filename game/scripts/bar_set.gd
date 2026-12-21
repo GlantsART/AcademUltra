@@ -11,23 +11,27 @@ extends RefCounted
 ## Built with the map, before the navigation bake: the grannies' paths go through the door and down the stairs.
 ##
 ## Bar frame: origin on the street at the left end of the tower's free wall (route point "corner"), +X along that
-## wall ("along"), +Z out of the wall into the street, Y up. Rect2s below are in (x, z) of this frame.
+## wall ("along"), +Z out of the wall into the street, Y up. Rect2s below are in (x, z) of this frame. The porch,
+## the stairs and their landing are built in it; the rooms below in their own frame (hall_xf), turned a quarter so
+## that they run in under the tower from the landing: its +X goes in (-Z here), its -Z to the left (-X here).
 
 const VIS_IN := 1 << 9        # visual layer of the cellar: the sun does not light it (it is under the ground)
 const F := -3.0               # cellar floor
 const V := -2.6               # entrance platform and the landing at the foot of the stairs
 const SLAB := -0.35           # underside of the street slab over the cellar
 const GRID := -0.5            # the white metal grid ceiling
-const CUT := Rect2(-1.0, -8.8, 30.0, 14.8)   # the solid ground gives way to the slab over the cellar here
+const CUT := Rect2(-7.6, -29.8, 14.8, 32.3)  # the solid ground gives way to the slab over the cellar here
 const HOLE := Rect2(0.7, 0.1, 4.3, 2.2)      # the stairwell, open from the porch down
 const PORCH := Rect2(0.6, 0.0, 6.2, 2.4)
-const DOOR_X := Vector2(5.1, 6.5)            # the doorway in the porch front (wide enough for the navigation)
+const DOOR_Z := Vector2(1.0, 2.25)           # the doorway in the porch's right side (x = PORCH.end.x), facing +X
 const DOOR_H := 2.15
+const SIGN_X := 5.8                          # the white CO.MEIN sign on the porch front
+const BOX_D := 0.9                           # depth of the yellow triangle's box right of the porch (the door is past it)
 const STAIR_STEPS := 15
-const CIDER_AT := Vector3(9.0, F + 1.15, -1.45)
-const DRINK_AT := Vector3(8.95, F, -2.35)    # where he stands to drink
-const SCOOTER_AT := Vector3(2.4, 0.0, 3.8)
-const HALL_CENTER := Vector3(8.0, F, -4.0)
+const CIDER_AT := Vector3(9.0, F + 1.15, -1.45)     # (rooms' frame)
+const DRINK_AT := Vector3(8.95, F, -2.35)    # where he stands to drink (rooms' frame)
+const SCOOTER_AT := Vector3(8.4, 0.0, 3.2)
+const HALL_CENTER := Vector3(8.0, F, -4.0)   # (rooms' frame)
 
 const C_FLOOR := Color("4b4e52")
 const C_WALL := Color("8f9497")
@@ -62,7 +66,10 @@ void fragment() {
 
 var kit := {}
 var root: Node3D
+var cellar: Node3D                     # the rooms, in hall_xf
+var _par: Node3D                       # where lights, labels and textured quads go (root, then cellar)
 var xf: Transform3D
+var sb := AkademKit.Builder.new()      # the stairs and the landing (bar frame, the cellar's visual layer)
 var inb := AkademKit.Builder.new()     # the cellar (its own visual layer)
 var outb := AkademKit.Builder.new()    # the porch and the street
 var glow := AkademKit.Builder.new()    # neon, lamps, fairy lights, the fridge (the cellar)
@@ -78,6 +85,11 @@ static func build_set(world: AkademWorld, wp: Dictionary) -> Dictionary:
 	var s := BarSet.new()
 	s._build(world, wp)
 	return s.kit
+
+
+## The rooms' frame in the bar frame: a quarter turn, the hall's entrance platform behind the landing.
+static func hall_xf() -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(1.2, 0.0, -0.8))
 
 
 ## Is p in the cellar (below the street, within the cut)? kit: the set's.
@@ -98,16 +110,29 @@ func _build(world: AkademWorld, wp: Dictionary) -> void:
 	root.name = "BarSet"
 	world.add_child(root)
 	root.transform = xf
-	body = _body("BarCollision", Game.LAYER_WORLD | Game.LAYER_NAV)
-	props_body = _body("BarFurniture", Game.LAYER_PROP)
-	ceil_body = _body("BarCeiling", Game.LAYER_WORLD)
-	ceil_body.set_meta("no_nav", true)
+	_par = root
+	_new_bodies("Bar")
 
 	world.cut_ground(xf, CUT, HOLE, SLAB)
 	_porch()
 	_street()
 	_stairs()
 	_entry_nav()
+	_entry_lights()
+	_labels_out()
+	_commit(sb, AkademKit.material(), "StairsMesh", true)
+	_commit(outb, AkademKit.material(), "PorchMesh", false)
+	_commit(glow_out, _glow_mat(1.6), "PorchGlow", false)
+	_sun_block()
+	_probe()
+	var door := _door()
+	# the rooms, turned in under the tower
+	cellar = Node3D.new()
+	cellar.name = "Cellar"
+	root.add_child(cellar)
+	cellar.transform = hall_xf()
+	_par = cellar
+	_new_bodies("Cellar")
 	_hall()
 	_bar()
 	_lounge()
@@ -118,25 +143,24 @@ func _build(world: AkademWorld, wp: Dictionary) -> void:
 	_lights()
 	_commit(inb, AkademKit.material(), "CellarMesh", true)
 	_commit(glow, _glow_mat(2.4), "CellarGlow", true)
-	_commit(outb, AkademKit.material(), "PorchMesh", false)
-	_commit(glow_out, _glow_mat(1.6), "PorchGlow", false)
 	_textures()
 	_labels()
-	_sun_block()
-	_probe()
-	var door := _door()
 	var cider := _cider(true)
 	var empty := _cider(false)
 	empty.visible = false
+	_par = root
+	var hx := xf * hall_xf()
+	var door_mid := (DOOR_Z.x + DOOR_Z.y) * 0.5
 	var scooter := Scooter.new()
 	scooter.name = "Scooter"
 	root.add_child(scooter)
 	scooter.position = SCOOTER_AT
 	scooter.rotation.y = PI - 0.35   # front (-Z) towards the street, a little turned
 	kit = {"root": root, "xf": xf, "inv": xf.affine_inverse(), "door": door, "cider": cider, "cider_empty": empty, "scooter": scooter,
-		"door_out": xf * Vector3((DOOR_X.x + DOOR_X.y) * 0.5, 0.0, 3.4),
-		"door_in": xf * Vector3((DOOR_X.x + DOOR_X.y) * 0.5, 0.0, 1.6),
-		"cider_pos": xf * CIDER_AT, "drink_at": xf * DRINK_AT, "center": xf * HALL_CENTER,
+		"door_out": xf * Vector3(PORCH.end.x + 1.0, 0.0, door_mid),
+		"door_in": xf * Vector3(PORCH.end.x - 0.8, 0.0, door_mid),
+		"door_dir": along,   # out of the doorway
+		"cider_pos": hx * CIDER_AT, "drink_at": hx * DRINK_AT, "center": hx * HALL_CENTER,
 		"out": out, "along": along}
 
 
@@ -145,8 +169,17 @@ func _body(n: String, layers: int) -> StaticBody3D:
 	b.name = n
 	b.collision_layer = layers
 	b.collision_mask = 0
-	root.add_child(b)
+	_par.add_child(b)
 	return b
+
+
+## Walls and floors (solid, navigation too), furniture (grannies run through), ceilings (not for the navigation),
+## under the current parent.
+func _new_bodies(prefix: String) -> void:
+	body = _body(prefix + "Collision", Game.LAYER_WORLD | Game.LAYER_NAV)
+	props_body = _body(prefix + "Furniture", Game.LAYER_PROP)
+	ceil_body = _body(prefix + "Ceiling", Game.LAYER_WORLD)
+	ceil_body.set_meta("no_nav", true)
 
 
 # ------------------------------------------------------------------ helpers
@@ -223,7 +256,7 @@ func _commit(b: AkademKit.Builder, mat: Material, n: String, inside: bool) -> Me
 	if inside:
 		mi.layers = VIS_IN
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(mi)
+	_par.add_child(mi)
 	return mi
 
 
@@ -238,15 +271,18 @@ static func _glow_mat(energy: float) -> ShaderMaterial:
 
 # ------------------------------------------------------------------ outside: the porch and the street
 
-## A side wall of the lean-to porch: a slab from x0 to x1, its top falling from 3.0 at the tower to 2.6 in front.
-func _side_wall(x0: float, x1: float, col: Color) -> void:
+## A side wall of the lean-to porch: a slab from x0 to x1, its top falling from 3.0 at the tower to 2.6 in front;
+## only the part from za to zb, from y0 up.
+func _side_wall(x0: float, x1: float, col: Color, za := 0.0, zb := PORCH.end.y, y0 := 0.0) -> void:
+	var top := func(z: float) -> float: return 3.0 - 0.4 * z / PORCH.end.y
 	for x: float in [x0, x1]:
 		var n := Vector3(-1, 0, 0) if x == x0 else Vector3(1, 0, 0)
-		var pts := [Vector3(x, 0, 0), Vector3(x, 0, PORCH.end.y), Vector3(x, 2.6, PORCH.end.y), Vector3(x, 3.0, 0)]
+		var pts := [Vector3(x, y0, za), Vector3(x, y0, zb), Vector3(x, top.call(zb), zb), Vector3(x, top.call(za), za)]
 		var outside := is_equal_approx(x, PORCH.position.x) or is_equal_approx(x, PORCH.end.x)
 		_poly(outb, pts, n, col if outside else Color("a4a8ab"))
-	_panel(outb, Vector3((x0 + x1) * 0.5, 1.3, PORCH.end.y), Vector3.BACK, x1 - x0, 2.6, col)
-	_shape(body, x0, x1, 0.0, 2.8, 0.0, PORCH.end.y)
+	if is_equal_approx(zb, PORCH.end.y):
+		_panel(outb, Vector3((x0 + x1) * 0.5, (y0 + 2.6) * 0.5, PORCH.end.y), Vector3.BACK, x1 - x0, 2.6 - y0, col)
+	_shape(body if y0 < 0.01 else ceil_body, x0, x1, y0, 2.8, za, zb)
 
 
 ## Vertical ribs of the corrugated sheet on a face (facing n), from a to b along the face, height y0..y1.
@@ -263,22 +299,22 @@ func _porch() -> void:
 	var front := PORCH.end.y
 	var x0 := PORCH.position.x
 	var x1 := PORCH.end.x
-	# the back wall against the tower (inside the porch), the side walls, the front with the doorway
+	# the back wall against the tower (inside the porch), the side walls (the doorway in the right one), the front
 	_solid(outb, x0, x1, 0.0, 3.0, 0.0, 0.1, Color("a4a8ab"))
 	_side_wall(x0, x0 + 0.1, C_CORR)
-	_side_wall(x1 - 0.1, x1, C_CORR)
-	_solid(outb, x0, DOOR_X.x, 0.0, 2.6, front - 0.1, front, C_CORR)
-	_solid(outb, DOOR_X.y, x1, 0.0, 2.6, front - 0.1, front, C_CORR)
-	_bx(outb, DOOR_X.x, DOOR_X.y, DOOR_H, 2.6, front - 0.1, front, C_CORR)
-	_shape(ceil_body, DOOR_X.x, DOOR_X.y, DOOR_H, 2.6, front - 0.1, front)
-	_ribs(Vector3(x0, 0, front), Vector3(DOOR_X.x, 0, front), 0.0, 2.6, Vector3.BACK)
-	_ribs(Vector3(DOOR_X.y, 0, front), Vector3(x1, 0, front), 0.0, 2.6, Vector3.BACK)
-	_ribs(Vector3(DOOR_X.x, 0, front), Vector3(DOOR_X.y, 0, front), DOOR_H + 0.02, 2.6, Vector3.BACK)
+	_side_wall(x1 - 0.1, x1, C_CORR, 0.0, DOOR_Z.x)
+	_side_wall(x1 - 0.1, x1, C_CORR, DOOR_Z.y, front - 0.1)
+	_side_wall(x1 - 0.1, x1, C_CORR, DOOR_Z.x, DOOR_Z.y, DOOR_H)
+	_solid(outb, x0, x1, 0.0, 2.6, front - 0.1, front, C_CORR)
+	_ribs(Vector3(x0, 0, front), Vector3(x1, 0, front), 0.0, 2.6, Vector3.BACK)
 	_ribs(Vector3(x0, 0, 0.1), Vector3(x0, 0, front), 0.0, 2.6, Vector3.LEFT)
+	_ribs(Vector3(x1, 0, BOX_D), Vector3(x1, 0, DOOR_Z.x - 0.06), 0.0, 2.6, Vector3.RIGHT)
+	_ribs(Vector3(x1, 0, DOOR_Z.y + 0.06), Vector3(x1, 0, front), 0.0, 2.6, Vector3.RIGHT)
+	_ribs(Vector3(x1, 0, DOOR_Z.x), Vector3(x1, 0, DOOR_Z.y), DOOR_H + 0.1, 2.6, Vector3.RIGHT)
 	# door frame
-	for x: float in [DOOR_X.x, DOOR_X.y]:
-		_bx(outb, x - 0.05, x + 0.05, 0.0, DOOR_H + 0.05, front - 0.12, front + 0.04, C_WHITE)
-	_bx(outb, DOOR_X.x - 0.05, DOOR_X.y + 0.05, DOOR_H, DOOR_H + 0.08, front - 0.12, front + 0.04, C_WHITE)
+	for z: float in [DOOR_Z.x, DOOR_Z.y]:
+		_bx(outb, x1 - 0.12, x1 + 0.04, 0.0, DOOR_H + 0.05, z - 0.05, z + 0.05, C_WHITE)
+	_bx(outb, x1 - 0.12, x1 + 0.04, DOOR_H, DOOR_H + 0.08, DOOR_Z.x - 0.05, DOOR_Z.y + 0.05, C_WHITE)
 	# the lean-to roof with snow on it
 	_slope_box(outb, Vector3((x0 + x1) * 0.5, 3.08, -0.05), Vector3((x0 + x1) * 0.5, 2.68, front + 0.22), x1 - x0 + 0.3, 0.1,
 		Color("6f7479"), ceil_body)
@@ -294,16 +330,17 @@ func _porch() -> void:
 		Vector3.BACK, C_TEAL)
 	_poly(outb, [Vector3(x0 + 0.02, 2.55, front + 0.05), Vector3(x0 + 1.0, 2.55, front + 0.05), Vector3(x0 + 0.02, 1.6, front + 0.05)],
 		Vector3.BACK, C_TEAL_D)
-	_bx(outb, DOOR_X.x - 0.05, DOOR_X.y + 0.05, 2.2, 2.55, front + 0.04, front + 0.08, C_WHITE)
+	_bx(outb, SIGN_X - 0.75, SIGN_X + 0.75, 2.2, 2.55, front + 0.04, front + 0.08, C_WHITE)
 	# the tall corrugated box on the right with the yellow triangle and the white cup logo
 	var bx0 := x1
 	var bx1 := x1 + 1.6
 	var bh := 3.75   # under the tower's Co.Mein sign, which hangs above the porch
-	_solid(outb, bx0, bx1, 0.0, bh, 0.0, 1.1, C_CORR)
-	_ribs(Vector3(bx0, 0, 1.1), Vector3(bx1, 0, 1.1), 0.0, bh, Vector3.BACK)
-	_ribs(Vector3(bx1, 0, 0.0), Vector3(bx1, 0, 1.1), 0.0, bh, Vector3.RIGHT)
-	_bx(outb, bx0 - 0.05, bx1 + 0.05, bh, bh + 0.15, -0.02, 1.15, C_SNOW)
-	var tri := [Vector3(6.0, 3.65, 1.17), Vector3(8.6, 3.65, 1.17), Vector3(7.95, 0.6, 1.17)]
+	_solid(outb, bx0, bx1, 0.0, bh, 0.0, BOX_D, C_CORR)
+	_ribs(Vector3(bx0, 0, BOX_D), Vector3(bx1, 0, BOX_D), 0.0, bh, Vector3.BACK)
+	_ribs(Vector3(bx1, 0, 0.0), Vector3(bx1, 0, BOX_D), 0.0, bh, Vector3.RIGHT)
+	_bx(outb, bx0 - 0.05, bx1 + 0.05, bh, bh + 0.15, -0.02, BOX_D + 0.05, C_SNOW)
+	var tz := BOX_D + 0.07
+	var tri := [Vector3(6.0, 3.65, tz), Vector3(8.6, 3.65, tz), Vector3(7.95, 0.6, tz)]
 	_poly(outb, tri, Vector3.BACK, C_YELLOW)
 	var mid: Vector3 = (tri[0] + tri[1] + tri[2]) / 3.0
 	for i in 3:   # its thickness
@@ -313,13 +350,13 @@ func _porch() -> void:
 		if n.dot((a + b) * 0.5 - mid) < 0.0:
 			n = -n
 		outb.quad(a, b, b - Vector3(0, 0, 0.08), a - Vector3(0, 0, 0.08), n, C_YELLOW.darkened(0.15))
-	_bx(outb, 6.0, 8.6, 3.65, 3.73, 1.09, 1.2, C_SNOW)
-	var lc := Vector3(7.55, 2.7, 1.185)
+	_bx(outb, 6.0, 8.6, 3.65, 3.73, tz - 0.08, tz + 0.03, C_SNOW)
+	var lc := Vector3(7.55, 2.7, tz + 0.015)
 	for i in 20:   # the white disc
 		var a0 := TAU * i / 20.0
 		var a1 := TAU * (i + 1) / 20.0
 		outb.tri(lc, lc + Vector3(cos(a0), sin(a0), 0) * 0.55, lc + Vector3(cos(a1), sin(a1), 0) * 0.55, Vector3.BACK, Color.WHITE)
-	var cup := Vector3(7.5, 2.7, 1.195)   # a cup outline in the disc
+	var cup := Vector3(7.5, 2.7, tz + 0.025)   # a cup outline in the disc
 	_bx(outb, cup.x - 0.2, cup.x + 0.16, cup.y - 0.24, cup.y - 0.18, cup.z, cup.z + 0.01, C_YELLOW)
 	_bx(outb, cup.x - 0.2, cup.x - 0.14, cup.y - 0.24, cup.y + 0.18, cup.z, cup.z + 0.01, C_YELLOW)
 	_bx(outb, cup.x + 0.1, cup.x + 0.16, cup.y - 0.24, cup.y + 0.18, cup.z, cup.z + 0.01, C_YELLOW)
@@ -341,8 +378,7 @@ func _street() -> void:
 					Color(0.48 + g, 0.49 + g, 0.5 + g))
 				x = x0 + w
 	# snow along the porch and in drifts by the walls
-	_bx(outb, PORCH.position.x - 0.3, DOOR_X.x - 0.2, 0.0, 0.14, PORCH.end.y, PORCH.end.y + 0.35, C_SNOW)
-	_bx(outb, PORCH.end.x, PORCH.end.x + 1.8, 0.0, 0.18, 1.1, 1.5, C_SNOW)
+	_bx(outb, PORCH.position.x - 0.3, PORCH.end.x - 0.4, 0.0, 0.14, PORCH.end.y, PORCH.end.y + 0.35, C_SNOW)
 	outb.blob(Vector3(-0.5, 0.0, 1.6), Vector3(0.9, 0.35, 1.2), C_SNOW, 7)
 	outb.blob(Vector3(0.9, 0.0, 2.9), Vector3(0.6, 0.22, 0.4), C_SNOW, 6)
 	# a chalkboard on legs by the road
@@ -370,26 +406,27 @@ func _stairs() -> void:
 	for i in STAIR_STEPS:
 		var xa := 1.0 + i * run
 		var top := V + (i + 1) * rise
-		_bx(inb, xa, xa + run, top - rise - 0.02, top, HOLE.position.y, HOLE.end.y, Color("55585c") if i % 2 else Color("5c5f63"))
-		_bx(inb, xa, xa + 0.04, top - 0.01, top + 0.004, HOLE.position.y, HOLE.end.y, Color("c9a227"))   # nosing
+		_bx(sb, xa, xa + run, top - rise - 0.02, top, HOLE.position.y, HOLE.end.y, Color("55585c") if i % 2 else Color("5c5f63"))
+		_bx(sb, xa, xa + 0.04, top - 0.01, top + 0.004, HOLE.position.y, HOLE.end.y, Color("c9a227"))   # nosing
 	# the walking surface: a ramp through the nosings, then flat to the slab edge
 	_slope_box(null, Vector3(1.0 - run, V, (HOLE.position.y + HOLE.end.y) * 0.5), Vector3(HOLE.end.x - run, 0.0, (HOLE.position.y + HOLE.end.y) * 0.5),
 		HOLE.size.y, 0.4, Color.WHITE, body)
 	# flat from exactly where the ramp reaches the floor: an edge sticking up over the ramp stops him like a wall
 	_shape(body, HOLE.end.x - run, HOLE.end.x, -0.4, 0.0, HOLE.position.y, HOLE.end.y)
 	# the landing at the foot and its walls; the stairwell walls up to the street
-	_solid(inb, -0.6, 1.2, V - 0.4, V, 0.0, HOLE.end.y, Color("55585c"))
-	_solid(inb, -0.8, -0.6, F - 0.4, 0.0, -7.8, HOLE.end.y + 0.2, C_WALL)
-	_solid(inb, -0.8, HOLE.end.x, V - 0.5, 0.0, HOLE.end.y, HOLE.end.y + 0.2, Color("8a8e91"))
-	_bx(inb, -0.6, HOLE.position.x, SLAB - 0.01, SLAB, 0.0, HOLE.end.y, C_SLAB, true)
+	_solid(sb, -0.6, 1.2, V - 0.4, V, 0.0, HOLE.end.y, Color("55585c"))
+	_solid(sb, -0.8, -0.6, V - 0.5, 0.0, 0.0, HOLE.end.y + 0.2, C_WALL)
+	_solid(sb, -0.8, HOLE.end.x, V - 0.5, 0.0, HOLE.end.y, HOLE.end.y + 0.2, Color("8a8e91"))
+	_solid(sb, 1.2, HOLE.end.x, V - 0.5, 0.0, 0.0, 0.1, C_WALL)   # under the tower's wall; the hall opens behind the landing
+	_bx(sb, -0.6, HOLE.position.x, SLAB - 0.01, SLAB, 0.0, HOLE.end.y, C_SLAB, true)
 	# handrail on the front wall, following the stairs
 	var hz := HOLE.end.y - 0.06
-	_slope_box(inb, Vector3(0.9, V + 0.95, hz), Vector3(HOLE.end.x, 0.95, hz), 0.05, 0.05, C_CHROME, null)
+	_slope_box(sb, Vector3(0.9, V + 0.95, hz), Vector3(HOLE.end.x, 0.95, hz), 0.05, 0.05, C_CHROME, null)
 	# posters going down
 	for i in 3:
 		var x := 1.6 + i * 1.2
 		var y := V + (x - 1.0) / (HOLE.end.x - 1.0) * (0.0 - V) + 1.25
-		_panel(inb, Vector3(x, y, HOLE.position.y + 0.006), Vector3.BACK, 0.5, 0.5, [C_PINK, C_YELLOW, C_TEAL][i])
+		_panel(sb, Vector3(x, y, HOLE.position.y + 0.006), Vector3.BACK, 0.5, 0.5, [C_PINK, C_YELLOW, C_TEAL][i])
 
 
 ## The grannies' way in. The baked mesh cannot get through the 1.4 m door or the landing's 1.8 m opening (0.5 m
@@ -402,27 +439,23 @@ func _entry_nav() -> void:
 	var xl := 1.0 - run               # its foot, on the landing
 	var z0 := HOLE.position.y + 0.45
 	var z1 := HOLE.end.y - 0.45
-	var dx := Vector2(DOOR_X.x + 0.35, DOOR_X.y - 0.35)   # the doorway, clear of the jambs
+	var xd := PORCH.end.x - 0.35      # the porch's floor, up to the doorway
 	var nm := NavigationMesh.new()
 	nm.cell_size = 0.5                # as the map's: the server warns about a mismatch
 	nm.cell_height = 0.25
 	nm.vertices = PackedVector3Array([
 		Vector3(-0.15, V, z0), Vector3(xl, V, z0), Vector3(xl, V, z1), Vector3(-0.15, V, z1),   # 0-3 landing
 		Vector3(xs, 0.0, z0), Vector3(xs, 0.0, z1),                                             # 4-5 stairs' top
-		Vector3(dx.x, 0.0, z0), Vector3(dx.x, 0.0, z1),                                         # 6-7 porch
-		Vector3(dx.y, 0.0, z0), Vector3(dx.y, 0.0, z1),                                         # 8-9
-		Vector3(dx.y, 0.0, PORCH.end.y + 0.6), Vector3(dx.x, 0.0, PORCH.end.y + 0.6)])           # 10-11 threshold
+		Vector3(xd, 0.0, z0), Vector3(xd, 0.0, z1)])                                            # 6-7 porch
 	nm.add_polygon(PackedInt32Array([0, 1, 2, 3]))
 	nm.add_polygon(PackedInt32Array([1, 4, 5, 2]))
 	nm.add_polygon(PackedInt32Array([4, 6, 7, 5]))
-	nm.add_polygon(PackedInt32Array([6, 8, 9, 7]))
-	nm.add_polygon(PackedInt32Array([7, 9, 10, 11]))
 	var region := NavigationRegion3D.new()
 	region.name = "EntryNav"
 	region.navigation_mesh = nm
 	root.add_child(region)
-	var door_mid := (DOOR_X.x + DOOR_X.y) * 0.5
-	for ends: Array in [[Vector3(door_mid, 0.0, PORCH.end.y + 1.7), Vector3(door_mid, 0.0, 1.2)],   # street - porch
+	var door_mid := (DOOR_Z.x + DOOR_Z.y) * 0.5
+	for ends: Array in [[Vector3(PORCH.end.x + 2.0, 0.0, door_mid), Vector3(PORCH.end.x - 0.6, 0.0, door_mid)],   # street - porch
 			[Vector3(0.3, V, 1.0), Vector3(0.3, V, -0.9)]]:                                        # landing - hall
 		var link := NavigationLink3D.new()
 		link.bidirectional = true
@@ -450,19 +483,21 @@ func _hall() -> void:
 	hcs.shape = hull
 	body.add_child(hcs)
 	_solid(inb, -0.8, 15.6, F, SLAB, -7.8, -7.6, C_WALL)          # inner wall (the mural)
-	_solid(inb, 1.2, 15.6, F, 0.0, 0.0, 0.1, C_WALL)               # street side (behind the bar), stairwell behind it
+	_solid(inb, -0.8, 15.6, F, 0.0, 0.0, 0.1, C_WALL)              # the right wall (behind the bar)
+	# the left wall, the front under the tower's wall: open from the landing onto the entrance platform
+	_solid(inb, -0.8, -0.6, F - 0.4, 0.0, -7.8, -1.8, C_WALL)
+	_solid(inb, -0.8, -0.6, SLAB, 0.0, -1.8, 0.0, C_WALL)
+	_solid(inb, -0.8, -0.6, F - 0.4, V, -1.8, 0.0, C_WALL)
 	_solid(inb, 15.4, 15.6, F, SLAB, -8.6, -4.8, C_WALL)
 	_solid(inb, 15.4, 15.6, F, SLAB, -2.6, 5.8, C_WALL)
 	_solid(inb, 15.4, 15.6, F + 2.2, SLAB, -4.8, -2.6, C_WALL)    # over the arch to the pink room
 	_bx(inb, 15.35, 15.65, F + 2.15, F + 2.22, -4.85, -2.55, C_TEAL)
 	# a darker band low on the walls
-	_panel(inb, Vector3(-0.59, F + 0.45, -3.8), Vector3.RIGHT, 7.6, 0.9, C_WALL_LOW)
+	_panel(inb, Vector3(-0.59, F + 0.45, -4.9), Vector3.RIGHT, 5.4, 0.9, C_WALL_LOW)
 	_panel(inb, Vector3(7.5, F + 0.45, -7.59), Vector3.BACK, 16.0, 0.9, C_WALL_LOW)
 	# teal geometric shapes on the grey walls
 	var n := Vector3.RIGHT
 	_poly(inb, [Vector3(-0.585, F + 2.45, -7.5), Vector3(-0.585, F + 2.45, -5.4), Vector3(-0.585, F + 1.0, -7.5)], n, C_TEAL)
-	_poly(inb, [Vector3(-0.58, F + 2.45, -3.0), Vector3(-0.58, F + 1.3, -1.6), Vector3(-0.58, F + 2.45, -0.4)], n, C_TEAL_D)
-	_poly(inb, [Vector3(-0.585, F + 0.95, -2.5), Vector3(-0.585, F + 0.95, -0.9), Vector3(-0.585, V + 1.9, -1.7)], n, C_TEAL)
 	var m := Vector3.BACK
 	_poly(inb, [Vector3(13.0, F + 2.45, -7.585), Vector3(15.4, F + 2.45, -7.585), Vector3(15.4, F + 0.95, -7.585)], m, C_TEAL)
 	_poly(inb, [Vector3(13.6, F + 0.95, -7.58), Vector3(15.0, F + 0.95, -7.58), Vector3(14.3, F + 1.9, -7.58)], m, C_TEAL_D)
@@ -835,8 +870,6 @@ func _lights() -> void:
 		_ring_lamp(Vector3(lx, F + 1.9, -6.3))
 		_omni(Vector3(lx, F + 1.7, -6.0), Color(1.0, 0.82, 0.58), 1.25, 4.4)
 	_omni(Vector3(0.6, F + 2.0, -1.2), Color(0.85, 0.85, 1.0), 0.9, 4.0)     # the entrance platform
-	_omni(Vector3(0.3, V + 1.9, 1.2), Color(1.0, 0.9, 0.75), 0.8, 3.5)       # the landing
-	_omni(Vector3(3.6, 2.2, 1.2), Color(1.0, 0.92, 0.8), 0.9, 5.0, false)    # the porch
 	_omni(Vector3(13.4, F + 1.0, -1.2), Color(0.7, 0.88, 1.0), 0.6, 2.6)     # the fridge's cold light
 	# pink striped pendants in the pink room
 	for p: Vector3 in [Vector3(19.0, 0, -6.2), Vector3(22.5, 0, -6.2), Vector3(26.0, 0, -6.2),
@@ -847,6 +880,12 @@ func _lights() -> void:
 	_omni(Vector3(22.5, F + 1.8, -7.6), Color(0.4, 0.95, 1.0), 0.9, 3.5)     # the cyan neon
 	_omni(Vector3(16.6, F + 1.9, 3.5), Color(1.0, 0.97, 0.92), 0.9, 4.0)     # the corridor
 	_bx(glow, 16.4, 16.8, GRID - 0.03, GRID - 0.01, 3.0, 4.0, Color("fff6e6"))
+
+
+## The landing's and the porch's lights (bar frame).
+func _entry_lights() -> void:
+	_omni(Vector3(0.3, V + 1.9, 1.2), Color(1.0, 0.9, 0.75), 0.8, 3.5)       # the landing
+	_omni(Vector3(3.6, 2.2, 1.2), Color(1.0, 0.92, 0.8), 0.9, 5.0, false)    # the porch
 
 
 func _ring_lamp(p: Vector3) -> void:
@@ -879,7 +918,7 @@ func _omni(p: Vector3, col: Color, energy: float, rng: float, cellar := true) ->
 	l.distance_fade_length = 10.0
 	if not cellar:
 		l.light_energy = energy * 0.8
-	root.add_child(l)
+	_par.add_child(l)
 
 
 # ------------------------------------------------------------------ textures and text
@@ -928,7 +967,7 @@ func _tex_quad(file: String, c: Vector3, n: Vector3, w: float, h: float, uv := R
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if inside:
 		mi.layers = VIS_IN
-	root.add_child(mi)
+	_par.add_child(mi)
 	return mi
 
 
@@ -950,7 +989,7 @@ func _textures() -> void:
 	_tex_quad("posters.png", Vector3(21.4, F + 1.6, 1.39), Vector3.FORWARD, 0.8, 0.8, Rect2(0.0, 0.5, 0.25, 0.5))
 	_tex_quad("posters.png", Vector3(26.4, F + 1.6, 1.39), Vector3.FORWARD, 0.8, 0.8, Rect2(0.75, 0.5, 0.25, 0.5))
 	_tex_quad("posters.png", Vector3(17.0, F + 1.6, -8.39), Vector3.BACK, 0.8, 0.8, Rect2(0.25, 0.5, 0.25, 0.5))
-	_tex_quad("posters.png", Vector3(-0.59, V + 1.5, -0.9), Vector3.RIGHT, 0.6, 0.6, Rect2(0.5, 0.5, 0.25, 0.5))
+	_tex_quad("posters.png", Vector3(-0.59, F + 1.75, -2.55), Vector3.RIGHT, 0.6, 0.6, Rect2(0.5, 0.5, 0.25, 0.5))
 	_tex_quad("pizza.png", Vector3(28.33, F + 1.7, -3.5), Vector3.LEFT, 1.3, 1.3, Rect2(0, 0, 1, 1), true, true)
 
 
@@ -967,15 +1006,22 @@ func _label(text: String, pos: Vector3, yaw: float, size: int, col: Color, insid
 	l.double_sided = false
 	if inside:
 		l.layers = VIS_IN
-	root.add_child(l)
+	_par.add_child(l)
 	return l
 
 
-func _labels() -> void:
-	# over the door, on the chalkboard outside
-	_label("CO.MEIN", Vector3((DOOR_X.x + DOOR_X.y) * 0.5, 2.375, PORCH.end.y + 0.085), 0.0, 64, Color(0.08, 0.08, 0.1), false)
+## Outside (bar frame): the sign on the porch front and posters under it, the chalkboard.
+func _labels_out() -> void:
+	_label("CO.MEIN", Vector3(SIGN_X, 2.375, PORCH.end.y + 0.085), 0.0, 64, Color(0.08, 0.08, 0.1), false)
 	var board := _label("СИДР\nПИЦЦА\nКОФЕ\n↓ Co.Mein", Vector3(4.0, 0.58, 3.35 + 0.185), 0.0, 34, Color(0.95, 0.95, 0.9), false)
 	board.rotation.x = -0.32
+	var f := PORCH.end.y + 0.006
+	_tex_quad("posters.png", Vector3(SIGN_X - 0.45, 1.5, f), Vector3.BACK, 0.62, 0.62, Rect2(0.0, 0.0, 0.25, 0.5), false)
+	_tex_quad("posters.png", Vector3(SIGN_X + 0.35, 1.42, f), Vector3.BACK, 0.55, 0.55, Rect2(0.5, 0.5, 0.25, 0.5), false)
+	_tex_quad("posters.png", Vector3(SIGN_X - 0.05, 0.7, f), Vector3.BACK, 0.45, 0.45, Rect2(0.75, 0.0, 0.25, 0.5), false)
+
+
+func _labels() -> void:
 	# the cyan neon in the pink room, the vertical sign at the end of the bar
 	_label("CO.MEIN", Vector3(22.5, F + 1.82, -8.36), 0.0, 120, Color(0.5, 2.6, 3.0), true, 0)
 	var v := _label("C\nO\n.\nM\nE\nI\nN\n \nC\nA\nF\nÉ", Vector3(15.25, F + 1.35, -0.7), -PI * 0.5, 40, Color(0.06, 0.06, 0.07), true)
@@ -1026,36 +1072,40 @@ func _probe() -> void:
 ## The white glass door on its hinge (left side, opens out into the street). The kit gets the hinge node; its
 ## collider is solid for the player and the grannies but not part of the navigation (the paths go through).
 func _door() -> Node3D:
+	# the frame: its +Z out of the porch's right side (+X here), its -X along the doorway towards the street
+	var base := Node3D.new()
+	base.name = "DoorFrame"
+	root.add_child(base)
+	base.transform = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(PORCH.end.x - 0.05, 0.0, DOOR_Z.x + 0.02))
 	var hinge := Node3D.new()
 	hinge.name = "DoorHinge"
-	root.add_child(hinge)
-	hinge.position = Vector3(DOOR_X.x + 0.02, 0.0, PORCH.end.y - 0.05)
-	var w := DOOR_X.y - DOOR_X.x - 0.04
+	base.add_child(hinge)
+	var w := -(DOOR_Z.y - DOOR_Z.x - 0.04)   # the leaf reaches to -X from the hinge by the yellow box
 	var b := AkademKit.Builder.new()
 	var frame := C_WHITE
-	_bx(b, 0.0, 0.09, 0.0, DOOR_H - 0.02, -0.03, 0.03, frame)
-	_bx(b, w - 0.09, w, 0.0, DOOR_H - 0.02, -0.03, 0.03, frame)
-	_bx(b, 0.09, w - 0.09, 0.0, 0.22, -0.03, 0.03, frame)
-	_bx(b, 0.09, w - 0.09, DOOR_H - 0.12, DOOR_H - 0.02, -0.03, 0.03, frame)
-	_bx(b, 0.09, w - 0.09, 1.0, 1.06, -0.03, 0.03, frame)
-	_bx(b, 0.09, w - 0.09, 0.22, DOOR_H - 0.12, -0.005, 0.005, Color("aec4cf"))   # glass
-	_bx(b, w - 0.22, w - 0.18, 0.8, 1.4, 0.03, 0.07, C_CHROME)                   # handle bar, outside
-	_bx(b, w - 0.22, w - 0.18, 0.8, 1.4, -0.07, -0.03, C_CHROME)
+	_bx(b, 0.0, -0.09, 0.0, DOOR_H - 0.02, -0.03, 0.03, frame)
+	_bx(b, w + 0.09, w, 0.0, DOOR_H - 0.02, -0.03, 0.03, frame)
+	_bx(b, -0.09, w + 0.09, 0.0, 0.22, -0.03, 0.03, frame)
+	_bx(b, -0.09, w + 0.09, DOOR_H - 0.12, DOOR_H - 0.02, -0.03, 0.03, frame)
+	_bx(b, -0.09, w + 0.09, 1.0, 1.06, -0.03, 0.03, frame)
+	_bx(b, -0.09, w + 0.09, 0.22, DOOR_H - 0.12, -0.005, 0.005, Color("aec4cf"))   # glass
+	_bx(b, w + 0.22, w + 0.18, 0.8, 1.4, 0.03, 0.07, C_CHROME)                     # handle bar, outside
+	_bx(b, w + 0.22, w + 0.18, 0.8, 1.4, -0.07, -0.03, C_CHROME)
 	var mi := MeshInstance3D.new()
 	mi.mesh = b.commit()
 	hinge.add_child(mi)
 	for i in 2:   # posters on the glass, outside
-		var q := _tex_quad("posters.png", Vector3(0.38 + i * 0.6, 1.55 - i * 0.05, 0.008), Vector3.BACK, 0.5, 0.5,
+		var q := _tex_quad("posters.png", Vector3(-0.85 + i * 0.5, 1.55 - i * 0.05, 0.008), Vector3.BACK, 0.45, 0.45,
 			Rect2(0.5 * i, 0.5 * i, 0.25, 0.5), false)
 		q.reparent(hinge, false)
-	var q2 := _tex_quad("posters.png", Vector3(0.7, 0.6, 0.008), Vector3.BACK, 0.42, 0.42, Rect2(0.75, 0.0, 0.25, 0.5), false)
+	var q2 := _tex_quad("posters.png", Vector3(-0.6, 0.6, 0.008), Vector3.BACK, 0.42, 0.42, Rect2(0.75, 0.0, 0.25, 0.5), false)
 	q2.reparent(hinge, false)
 	var db := StaticBody3D.new()
 	db.name = "DoorBody"
 	db.collision_layer = Game.LAYER_WORLD
 	db.collision_mask = 0
 	db.set_meta("no_nav", true)
-	_shape(db, 0.0, w, 0.0, DOOR_H, -0.05, 0.05)
+	_shape(db, w, 0.0, 0.0, DOOR_H, -0.05, 0.05)
 	hinge.add_child(db)
 	return hinge
 
@@ -1067,7 +1117,7 @@ func _cider(full: bool) -> MeshInstance3D:
 	mi.mesh = cider_mesh(full)
 	mi.layers = VIS_IN
 	mi.position = CIDER_AT + Vector3(0, 0.006, 0)
-	root.add_child(mi)
+	_par.add_child(mi)
 	return mi
 
 
