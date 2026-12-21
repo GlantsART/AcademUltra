@@ -1069,6 +1069,7 @@ def main():
         'trees': trees,
         'game': game,
     }
+    scientists_house(data, proj, cache)
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
                                                encoding='utf-8')
     render_preview(data, ground, srect, HERE / 'preview.png')
@@ -1137,8 +1138,34 @@ ROUTE = [
       'clear': [(*comein_at(4.5, 1.6), 5.2), (*comein_at(2.0, 3.8), 2.2), (*comein_at(-1.2, 2.9), 1.8)]}),
     # "ride": the e-scooter's stretch (the director sends grannies leaping at him from the roadsides)
     ('ilyich', 'Езжай на самокате к улице Ильича', 0, {'at': ILYICH_CROSS, 'ride': True}),
-    ('dom_uchenyh', 'Езжай по Ильича к Дому учёных', 40, {'ride': True}),
+    ('dom_uchenyh', 'Езжай по Ильича ко входу в Дом учёных', 0, {'ride': True}),
 ]
+
+
+def scientists_house(data, proj, cache):
+    """Keep shared OSM nodes coincident. The upper gallery is carried by the columns of HouseFront."""
+    area = OSM([cache / 'area.osm'])
+    door = r2(sq(proj(area.nodes['1041280250'])))
+    face = [-0.609, -0.793]
+    center = r2([v + 14.5 * f for v, f in zip(door, face)])
+    for b in data['buildings']:
+        if b['osm'] not in ('w48666159', 'w89831063', 'w89831064'):
+            continue
+        refs = area.ways[b['osm'][1:]][1]
+        vs, tris = geom.triangulate(geom.clean_ring([sq(proj(area.nodes[n])) for n in refs]))
+        gallery = b['osm'] == 'w89831063'
+        b.update(v=list(map(r2, vs)), tris=tris, rings=[list(range(len(vs)))],
+                 ws=[[10 if gallery or b['osm'] == 'w48666159' else 38] * len(vs)],
+                 base=4.1 if gallery else 0.0, key='dom_uchenyh')
+    data['entrances'] = [e for e in data['entrances'] if math.dist(e[:2], door) > 30]
+    for s in data['signs']:
+        if s['text'] == 'ДОМ УЧЁНЫХ СО РАН':
+            s.update(p=r2([v + 5.12 * f for v, f in zip(door, face)]), y=5.45, yaw=-142.48, w=14.0)
+    for k in data['keypoints']:
+        if k['id'] == 'dom_uchenyh':
+            k.update(p=center, look=door, beacon=door)
+    wp = next(w for w in data['game']['route'] if w['id'] == 'dom_uchenyh')
+    wp.update(pos=center, door=door, radius=4, clear=[center + [10], door + [18]])
 
 
 def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sboundary, srect, is_open, off_building,

@@ -1,0 +1,152 @@
+extends Node
+## godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn [-- --lose]
+const TestExit := preload("res://tests/test_exit.gd")
+const Encounter := preload("res://scripts/mission_duel.gd")
+const Duel := preload("res://scripts/duel.gd")
+const M := Duel.Move
+const R := Duel.Result
+var errors := 0
+
+
+func _ready() -> void:
+	add_child((load("res://scenes/main.tscn") as PackedScene).instantiate())
+	run.call_deferred()
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		errors += 1
+	print("PASS " if ok else "FAIL ", message)
+
+
+func wait_frames(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame
+
+
+func rules() -> void:
+	var d := Duel.new()
+	var h := d.hero
+	var b := d.rival
+	d.command(false, false, true, false, false)
+	b.start(M.JAB, 0.4)
+	check(d.contact(b, h, 1.5, true) == R.BLOCK and h.hp == 100, "guard stops jab")
+	b.start(M.HEAVY, 0.14)
+	check(d.contact(b, h, 1.5, true) == R.BREAK and h.hp < 100, "heavy breaks guard")
+	h.start(M.IDLE)
+	d.command(true, true, false, false, false)
+	h.advance(0.73)
+	d.command(false, false, false, false, false)
+	b.start(M.GUARD)
+	check(h.action == M.HEAVY and d.contact(h, b, 1.5, true) == R.BREAK, "hold and release")
+	h.start(M.CHARGE)
+	b.start(M.KICK, 0.4)
+	d.contact(b, h, 1.5, true)
+	check(h.action == M.STUN, "kick interrupts wind-up")
+	h.start(M.DODGE)
+	h.advance(0.1)
+	b.start(M.KICK, 0.45)
+	check(d.contact(b, h, 1.5, true) == R.EVADE, "timed dodge")
+	d.command(true, true, false, false, false)
+	b.start(M.GUARD)
+	check(h.action == M.COUNTER and d.contact(h, b, 1.5, true) == R.RIPOSTE, "counter ignores guard")
+	h.start(M.DODGE)
+	h.advance(0.21)
+	b.start(M.JAB, 0.3)
+	check(d.contact(b, h, 1.5, true) == R.HIT, "early dodge gets punished")
+	var last := M.IDLE
+	var moves := {}
+	for i in 6000:
+		b.advance(0.0167)
+		d.decide(0.0167, 1.65)
+		if b.strikes():
+			if last == b.action:
+				check(false, "repeated strike")
+				break
+			last = b.action
+			moves[last] = true
+			b.landed = true
+	check(moves.size() == 3, "AI uses all three attacks")
+
+
+func run() -> void:
+	seed(111)
+	rules()
+	var d := Game.director as Director
+	var p := Game.player as Player
+	d.skip_intro(6)
+	var wp: Dictionary = d.map.waypoints[6]
+	var center := MapBuilder.v3(wp.pos)
+	var door := MapBuilder.v3(wp.door)
+	var world := (d.map as AkademMap).world
+	check(world.in_building(door + center.direction_to(door) * 2.0, 0.2), "foyer has walls")
+	check(not world.in_building(door - center.direction_to(door) * 3.0, 0.2), "canopy leaves passage")
+	d.scooter.global_position = center
+	p.ride(d.scooter)
+	await wait_frames(5)
+	var m := d.mission as Encounter
+	check(m != null and p.vehicle == null and m.ring.size() == Encounter.CROWD, "ride -> ambush")
+	if not m:
+		TestExit.quit(get_tree(), 1, p)
+		return
+	check(Game.hud.subtitle_text().contains("СТОЙТЕ"), "Anton interrupts the crowd")
+	for c in m.get_children():
+		if c is Dialogue:
+			for i in 4:
+				if is_instance_valid(c):
+					c._t = 0.0
+					await get_tree().process_frame
+	await wait_frames(120)
+	check(m.stage == Encounter.Stage.FIGHT and p.duel == m and not p.weapons.visible, "fight starts")
+	check(m.ring.all(func(g): return absf(g.global_position.distance_to(center) - (Encounter.RADIUS + 0.62)) < 0.01), "closed circle")
+	if "--lose" in OS.get_cmdline_user_args():
+		m.duel.hero.hp = 1
+		m.duel.rival.start(M.JAB, 0.02)
+		m.boss.global_position = p.global_position + m.front * 1.36
+		await wait_frames(145)
+		check(p.is_dead and p.head.position.y < 0.3 and Game.hud._big.text == "плесень отправила вас с спячку", "knockdown and caption")
+		TestExit.quit(get_tree(), errors, p)
+		return
+	var ammo: Array = p.weapons.mags.duplicate()
+	Input.action_press("piss")
+	Input.action_press("fire")
+	Input.action_press("jump")
+	Input.action_press("dash")
+	await wait_frames(25)
+	check(not p.piss.visible and ammo == p.weapons.mags and p.global_position.y < 0.2 and p.dash_charges == 3, "no gun, jet or super dash")
+	for key in ["jump", "dash", "fire", "piss"]:
+		Input.action_release(key)
+	p.global_position = center - m.front * (Encounter.RADIUS + 0.1)
+	await wait_frames(9)
+	check(p.global_position.distance_to(center) < Encounter.RADIUS - 0.5, "crowd shoves Anton back")
+	m.duel.hero.start(M.IDLE)
+	m.duel.hero.push = Vector3.ZERO
+	p.global_position = center - m.front * 1.4
+	m.boss.global_position = center
+	m.duel.rival.hp = 1
+	m.duel.rival.start(M.STUN, 1)
+	m.kick = true
+	await wait_frames(65)
+	check(m.stage == Encounter.Stage.DOWN and m.boss.state == Granny.S.DEAD, "kick knocks her out")
+	check(Game.hud._obj_text.text.contains("обязательно"), "required F prompt")
+	p.set_look(p.rotation.y + PI, 0)
+	Input.action_press("piss")
+	await wait_frames(60)
+	check(m.soaked == 0.0, "misses do not count")
+	var to := m.boss.global_position + m.boss.global_basis.z * 0.9 - p.global_position
+	p.set_look(atan2(-to.x, -to.z), -0.09)
+	await wait_frames(85)
+	print("on body seconds=", m.soaked)
+	check(m.soaked > 0.8 and m.stage == Encounter.Stage.DOWN, "actual stream hits the body, early release does not trigger rush")
+	Input.action_release("piss")
+	await wait_frames(4)
+	check(not p.weapons.visible, "weapons stay hidden between attempts")
+	Input.action_press("piss")
+	for i in 240:
+		if m.stage == Encounter.Stage.RUSH:
+			break
+		await wait_frames(1)
+	Input.action_release("piss")
+	check(p.duel == null and p.weapons.visible and m.stage == Encounter.Stage.RUSH, "full soak restores weapons")
+	check(d.alive_count() == Encounter.CROWD and d._living.all(func(g): return g.state == Granny.S.CHASE and g.is_physics_processing()), "all spectators attack")
+	TestExit.quit(get_tree(), errors, p)

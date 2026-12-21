@@ -11,6 +11,7 @@ var _obj_sub: Label
 var _msg: Label
 var _prompt: Label
 var _ammo: Label
+var _life: ColorRect
 var _weapon: Label
 var _dash: Array[ColorRect] = []
 var _dash_label: Label
@@ -122,6 +123,22 @@ func _ready() -> void:
 	_weapon.add_theme_constant_override("outline_size", 6)
 	_weapon.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
 	root.add_child(_weapon)
+	var bar := ColorRect.new()
+	bar.color = Color(0.05, 0.07, 0.12, 0.85)
+	bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	bar.position = Vector2(-338, -67)
+	bar.size = Vector2(310, 30)
+	bar.visible = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bar)
+	_life = ColorRect.new()
+	_life.position = Vector2(5, 5)
+	_life.size = Vector2(300, 20)
+	_life.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(_life)
+	var name_tag := _label("АНТОН", 19, Color.WHITE, _font_title)
+	name_tag.position = Vector2(0, -29)
+	bar.add_child(name_tag)
 
 	# --- dash pips (bottom-left)
 	for i in 3:
@@ -310,7 +327,7 @@ func _process(delta: float) -> void:
 			pip.visible = dash_on
 		_dash_label.visible = dash_on
 		_cross.visible = on_foot
-		_ammo.visible = on_foot
+		_ammo.visible = on_foot and not p.duel
 		_weapon.visible = _ammo.visible
 	if _end_wait >= 0.0:
 		_end_wait += delta
@@ -322,6 +339,12 @@ func _process(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ API
+
+func duel_health(hp: int) -> void:
+	_life.get_parent().visible = hp > 0
+	_life.size.x = hp * 3.0
+	_life.color = Color("ef4444") if hp <= 30 else Color("61d5aa")
+
 
 func set_objective(text: String) -> void:
 	_obj_panel.visible = true

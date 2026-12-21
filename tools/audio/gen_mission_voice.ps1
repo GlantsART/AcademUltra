@@ -1,6 +1,7 @@
 # Synthesizes the story lines of stages 3-4 (Anton, Ildar) from mission_lines.tsv into raw TTS wavs in
 # tools/audio/_tts (Pavel OneCore voice; Anton a bit faster, Ildar slower). Then run gen_mission_audio.py,
 # which gives each speaker his own sound and writes game/assets/audio/voice/*.wav + game/data/mission_lines.json.
+param([string]$Prefix = '')
 $ErrorActionPreference = 'Stop'
 $out = Join-Path $PSScriptRoot '_tts'
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -16,6 +17,7 @@ try {
 foreach ($row in $rows) {
   $c = $row -split "`t"
   $id = $c[0]; $speaker = $c[1]; $tts = $c[3]
+  if (!$id.StartsWith($Prefix)) { continue }
   $v.Rate = if ($speaker -eq 'ildar') { -2 } else { 1 }
   $f = Join-Path $out ($id + '.wav')
   $fs = New-Object -ComObject SAPI.SpFileStream

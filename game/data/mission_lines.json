@@ -82,5 +82,23 @@
     "text": "Ильдар… Прощай, друг.",
     "file": "res://assets/audio/voice/anton_dorm_3.wav",
     "duration": 3.139
+  },
+  "anton_duel_1": {
+    "speaker": "anton",
+    "text": "СТОЙТЕ! Это не по-человечески!",
+    "file": "res://assets/audio/voice/anton_duel_1.wav",
+    "duration": 3.373
+  },
+  "anton_duel_2": {
+    "speaker": "anton",
+    "text": "Давай по-честному! Ты и я. Один на один, на кулаках!",
+    "file": "res://assets/audio/voice/anton_duel_2.wav",
+    "duration": 5.389
+  },
+  "anton_duel_3": {
+    "speaker": "anton",
+    "text": "Или в Советском Союзе даже за люлями надо было всей очередью ходить?",
+    "file": "res://assets/audio/voice/anton_duel_3.wav",
+    "duration": 4.598
   }
 }

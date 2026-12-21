@@ -911,6 +911,9 @@ func _build_domes() -> void:
 
 
 func _build_details() -> void:
+	for wp in data.get("game", {}).get("route", []):
+		if wp["id"] == "dom_uchenyh":
+			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
 	var groups := {}
 	var ents: Array = data.get("entrances", [])
 	for e in ents:

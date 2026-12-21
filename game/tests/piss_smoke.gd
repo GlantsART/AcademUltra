@@ -547,6 +547,8 @@ func _rubbing_eyes(g: Granny) -> bool:
 
 
 func _run() -> void:
+	# The visibility checks below assume the default vertical FOV, independent of the local save.
+	_p._fov_base = 80.0
 	var w := _p.weapons
 	var stream := _p.piss
 	await _step(4)
