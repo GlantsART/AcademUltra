@@ -78,6 +78,7 @@ var head: Node3D
 var camera: Camera3D
 var weapons: Weapons
 var piss: Piss
+var duel: Node
 var _weapon_commands: Array[Callable] = []
 var controls_enabled := false:
 	set(value):
@@ -323,6 +324,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not controls_enabled:
 		return
+	if duel:
+		duel.handle_input(event)
+		return
 	if event.is_action_pressed("interact") and Game.director:
 		Game.director.on_interact()
 	# Resolve the whole batch on the physics tick: F may arrive after these events.
@@ -347,6 +351,10 @@ func _physics_process(delta: float) -> void:
 	_update_drunk(delta)
 	var map := Game.map as MapBuilder
 	_snow.visible = map == null or not map.in_cellar(global_position)   # no snowfall in the bar's cellar
+	if duel:
+		rotation.y = _yaw
+		duel.step(delta)
+		return
 	if mount:
 		_mounted_step(delta)
 		return

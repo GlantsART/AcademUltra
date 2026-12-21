@@ -21,6 +21,8 @@ godot --path game -- --mission=3       # перед двором нового к
 godot --path game -- --mission=4 --fight  # сразу рейд на общагу №4, игрок за миниганом
 godot --path game -- --mission=5 --fight  # бар Co.Mein: сразу сидр у стойки, за ним рейд бабок
 godot --path game -- --mission=6 --ride   # на жёлтом самокате к улице Ильича, газ зажат
+godot --path game -- --mission=6          # перед меткой у Дома учёных, с разговором
+godot --path game -- --mission=6 --fight  # сразу поединок в кругу
 godot --path game -- --mission=button  # в магазине, до нажатия кнопки
 godot --path game -- --mission=escape  # после нажатия кнопки, пора бежать к машине
 godot --path game -- --mission=drive   # за рулём «Нивы», отсчёт уже идёт
@@ -39,9 +41,26 @@ godot --path game -- --mission=drive   # за рулём «Нивы», отсч�
 | `3` | Двор нового корпуса НГУ: алтарь с билетом «Автомат по ОРГ» |
 | `4` | Общага №4: Ильдар, баррикада и миниган |
 | `5` | Бар Co.Mein: дверь, сидр у стойки, рейд бабок на пьяную голову |
-| `6` | На самокате к перекрёстку улицы Ильича |
-| `7` | По Ильича на самокате к Дому учёных |
+| `6` | Засада у Дома учёных. Флаг `--ride` начинает поездку с перекрёстка Ильича |
+| `7` | Та же точка у входа по старому номеру маршрута |
 | `8` или `yarche` | Зачистка площадки перед «Ярче!» |
+
+## Миссия 6. Дом учёных
+
+Подъедь к метке, спешься и подойди к дверям. Обернись к улице и отстреливайся.
+После третьей убитой бабки Антона собьют со спины. Когда он поднимется, начнётся разговор в кругу.
+Enter пропускает текущую реплику. Выйти из круга не дадут зрительницы.
+
+| Клавиша | Действие в кругу |
+|---|---|
+| ЛКМ | Быстрый удар. Для пробития блока держи до надписи «ПРОБИТИЕ!» и отпусти. Попадание во время замаха сбивает заряд |
+| ПКМ | Держать блок от обычных ударов и пинков |
+| Колесо мыши | Нажать или прокрутить для пинка с отталкиванием |
+| Shift | Уклониться в направлении движения. Если уклонился в момент удара, сразу жми ЛКМ для контрудара |
+
+Здоровье Антона показано справа внизу, здоровье соперницы — слева вверху (300 ОЗ). Во время дуэли оружие, F и суперрывок недоступны.
+После победы удерживай F и попадай струёй по лежащей бабке суммарно три секунды.
+Зрительницы нападут, и оружие вернётся. Дальнейший сюжет пока не подключён.
 
 ## Управление
 
@@ -267,6 +286,9 @@ godot --path game res://tests/combat_smoke.tscn
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
+godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --test
+godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --lose
+godot --headless --path game --script res://tests/duel_balance.gd
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=drone
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=ground
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=landing

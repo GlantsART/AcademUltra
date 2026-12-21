@@ -315,6 +315,9 @@ func _route_logic() -> void:
 			_start_meeting_fight(pos, k)
 			return
 	if d < radius:
+		if wp.get("id") == "dom_uchenyh":
+			start_duel()
+			return
 		if _is_store_wp() and not _front_cleared:
 			_start_arena(pos, FRONT_EXTRA, true)
 			_show_clear_objective()
@@ -329,6 +332,27 @@ func _route_logic() -> void:
 			Game.hud.flash_message("ЗАСАДА!")
 		else:
 			_advance()
+
+
+func start_duel(skip_intro_lines := false) -> void:
+	if mission:
+		return
+	_marker.visible = false
+	for g in grannies:
+		if is_instance_valid(g):
+			g.set_physics_process(false)
+			g.queue_free()
+	player.dismount()
+	var wp: Dictionary = map.waypoints[wp_index]
+	var center := MapBuilder.v3(wp.pos)
+	var toward := center.direction_to(MapBuilder.v3(wp.door))
+	if scooter:
+		scooter.global_position = center - toward * 8.0
+	scooter = null
+	mission = preload("res://scripts/mission_duel.gd").new()
+	add_child(mission)
+	mission.begin(self, center, toward, skip_intro_lines)
+	_save_route()
 
 
 func _show_clear_objective() -> void:
@@ -480,7 +504,7 @@ func _advance() -> void:
 
 ## Shows the current waypoint; past the last one the button phase starts instead.
 func _save_route() -> void:
-	if not OS.get_cmdline_user_args().is_empty() or Game.main == null:
+	if not OS.get_cmdline_user_args().is_empty() or Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)

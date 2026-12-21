@@ -38,7 +38,7 @@ func _ready() -> void:
 
 
 func _can_check(p: Player) -> bool:
-	return is_instance_valid(p) and not p.is_dead and p.controls_enabled and p.mount == null \
+	return is_instance_valid(p) and not p.is_dead and p.controls_enabled and p.mount == null and not p.duel \
 		and p.process_mode != Node.PROCESS_MODE_DISABLED and Game.intervention == "" \
 		and Game.state in [Game.State.INTRO, Game.State.PLAY] and Game.map is AkademMap
 

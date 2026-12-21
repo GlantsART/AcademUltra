@@ -10,6 +10,7 @@ const PATH := "res://data/mission_lines.json"
 const SPEAKERS := {
 	"anton": ["АНТОН", Color(0.45, 0.85, 1.0)],
 	"ildar": ["ИЛЬДАР", Color(1.0, 0.62, 0.3)],
+	"sonya": ["СОНЯ", Color(1.0, 0.48, 0.64)],
 }
 const GAP := 0.35   # pause after each line
 

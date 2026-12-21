@@ -1,14 +1,15 @@
 extends Node
 ## Command-line test hooks (after "--"):
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
+##   --shots=45,67,112  additional frames saved next to --shot with a frame number
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --stuck=under|building|wedge (skips the intro and exercises the stuck detector)
 ##   --drone (frame 20: the FPV drone of the "cheese" punishment is sent at the player; use with --skipintro)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
-##   --fight  with --mission=3 / --mission=4 / --mission=5: straight into the altar ambush / the dormitory raid at
-##     the minigun / the cider at the Co.Mein bar (the raid follows)
+##   --fight  with --mission=3..6: skip to altar, minigun, cider or the duel at the House of Scientists
+##   --rescue  with --mission=6: start with the angry crowd and Sonya's jump
 ##   --ride  (a route point past the bar, e.g. --mission=6) on the scooter at once, the throttle held
 ##   --lookat=yaw,pitch  with --ride: the gaze held at that angle to the riding direction (screenshots of the hands)
 ##   --via=x,z;x,z  with --ride / --clearraid: the riding bot goes through these road points first
@@ -136,6 +137,10 @@ func _process(_delta: float) -> void:
 			print("AMBIENT teleported towards objective")
 	if args.has("fight") and frame == 12:
 		_start_fight(d, p)
+	if args.has("rescue") and frame == 12 and d.map.waypoints[d.wp_index].get("id") == "dom_uchenyh":
+		d.start_duel(true)
+		d.mission._down()
+		d.mission._rush()
 	if args.has("fight") and frame > 12 and frame % int(args.get("every", "120")) == 0:
 		var near: Node3D = null
 		for g in d.grannies:
@@ -181,16 +186,21 @@ func _process(_delta: float) -> void:
 		_walk_in(d, p)
 	if args.has("god"):
 		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 1.0
-	if (args.has("ride") or (args.has("clearraid") and p.vehicle)) and frame > 20:
+	if (args.has("ride") or args.has("clearraid")) and d.mission and d.mission.get_script() == preload("res://scripts/mission_duel.gd"):
+		for action in ["move_forward", "move_left", "move_right", "dash"]:
+			Input.action_release(action)
+		args.erase("ride")
+		args.erase("clearraid")
+		print("RIDE arrived at the House of Scientists")
+	if (args.has("ride") or args.has("clearraid")) and frame > 20 and p.vehicle:
 		Input.action_press("move_forward")
-		if p.vehicle:   # steer at the marker (lamp posts and grannies are not dodged)
-			var to := _ride_aim(d, p) - p.global_position
-			var fwd := -Basis(Vector3.UP, p._ride_heading).z
-			var err := atan2(fwd.cross(Vector3(to.x, 0, to.z)).y, fwd.dot(Vector3(to.x, 0, to.z)))
-			Input.action_release("move_left")
-			Input.action_release("move_right")
-			if absf(err) > 0.05:
-				Input.action_press("move_left" if err > 0.0 else "move_right", clampf(absf(err) * 2.0, 0.2, 1.0))
+		var to := _ride_aim(d, p) - p.global_position
+		var fwd := -Basis(Vector3.UP, p._ride_heading).z
+		var err := atan2(fwd.cross(Vector3(to.x, 0, to.z)).y, fwd.dot(Vector3(to.x, 0, to.z)))
+		Input.action_release("move_left")
+		Input.action_release("move_right")
+		if absf(err) > 0.05:
+			Input.action_press("move_left" if err > 0.0 else "move_right", clampf(absf(err) * 2.0, 0.2, 1.0))
 	if args.has("dodge") and p.vehicle and frame > 20:   # --dodge: Shift as soon as a granny near him leaps
 		if Input.is_action_pressed("dash"):
 			Input.action_release("dash")
@@ -230,6 +240,9 @@ func _process(_delta: float) -> void:
 	if args.has("win") and frame == 30:
 		d._finish(true)
 	var frames := int(args.get("frames", "0"))
+	if args.has("shot") and str(frame) in String(args.get("shots", "")).split(","):
+		var still := get_viewport().get_texture().get_image()
+		still.save_png(String(args["shot"]).get_basename() + "-%d.png" % frame)
 	if frames > 0 and frame == frames:
 		if args.has("shot"):
 			var img := get_viewport().get_texture().get_image()
@@ -394,7 +407,9 @@ func _escape_test(d: Director, p: Player) -> void:
 ## --fight (with --mission=3 or 4): straight into the stage's fight, past the talk — the ambush at the altar
 ## (he stands by it), the raid at the dormitory (he stands at the minigun). For tuning the balance.
 func _start_fight(d: Director, p: Player) -> void:
-	if d.mission is MissionAltar:
+	if d.wp_index < d.map.waypoints.size() and d.map.waypoints[d.wp_index].get("id") == "dom_uchenyh":
+		d.start_duel(true)
+	elif d.mission is MissionAltar:
 		var m := d.mission as MissionAltar
 		p.global_position = m.center + Vector3(3.0, 0.1, 0.0)
 		p.set_look(PI * 0.5, -0.05)   # facing the altar from the east
@@ -414,7 +429,7 @@ func _start_fight(d: Director, p: Player) -> void:
 		p.set_look(atan2(-to.x, -to.z), -0.25)
 		m._drink()
 	else:
-		push_warning("--fight: the current route point is not a story stage (use --mission=3, 4 or 5)")
+		push_warning("--fight: the current route point is not a story stage (use --mission=3, 4, 5 or 6)")
 
 
 ## --clearraid=N (with --mission=5 --fight): at frame N every granny of the raid dies, then he walks out to the
@@ -501,7 +516,9 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	var key := value.to_lower()
 	var last := m.waypoints.size() - 1
 	var idx := -1
-	if key.is_valid_int() and int(key) >= 1 and int(key) <= last + 1:
+	if key == "6" and not args.has("ride"):
+		idx = m.waypoints.find_custom(func(w): return w.get("id") == "dom_uchenyh")
+	elif key.is_valid_int() and int(key) >= 1 and int(key) <= last + 1:
 		idx = int(key) - 1
 	elif key == "yarche":
 		idx = last
@@ -661,6 +678,16 @@ func _ride_aim(d: Director, p: Player) -> Vector3:
 			if Vector2(v[0] - p.global_position.x, v[1] - p.global_position.z).length() > 6.0:
 				return Vector3(v[0], p.global_position.y, v[1])
 			_via_i += 1
+	if d.map.waypoints[d.wp_index].id == "dom_uchenyh":
+		# Navigation ignores trunks. Stay on Ильича up to the crossing on Морской.
+		var junction := Vector3(127.88, 0, 388.36)
+		var lane := Vector3(-277.48, 0, -140.24)
+		if p.global_position.z < 376.0:
+			var near := Geometry3D.get_closest_point_to_segment(p.global_position, lane, junction)
+			return near + lane.direction_to(junction) * 28.0
+		if p.global_position.z < 389.0:
+			return Vector3(139.18, 0, 389.7)
+		return goal
 	if frame - _aim_t > 30 or _aim_path.is_empty():
 		_aim_t = frame
 		_aim_path = NavigationServer3D.map_get_path(p.get_world_3d().navigation_map, p.global_position, goal, true)

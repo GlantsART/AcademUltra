@@ -90,6 +90,9 @@ func build() -> void:
 			_store = {"door": Vector2(y["door"][0], y["door"][1]), "out": Vector2(y["out"][0], y["out"][1]).normalized(),
 				"hw": 11.2, "depth": 17.7}
 		for wp: Dictionary in data.get("game", {}).get("route", []):
+			if wp.get("id") == "dom_uchenyh":
+				# Driveway onto Morskoy opposite Ilyicha. Clear the railing and its collider.
+				_clear.append(Vector3(132.1, 395.15, 4.0))
 			for c in wp.get("clear", []):
 				_clear.append(Vector3(float(c[0]), float(c[1]), float(c[2])))
 
@@ -911,6 +914,9 @@ func _build_domes() -> void:
 
 
 func _build_details() -> void:
+	for wp in data.get("game", {}).get("route", []):
+		if wp["id"] == "dom_uchenyh":
+			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
 	var groups := {}
 	var ents: Array = data.get("entrances", [])
 	for e in ents:

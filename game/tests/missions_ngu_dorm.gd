@@ -1,6 +1,6 @@
 extends Node
 ## Миссии 3 (алтарь во дворе нового корпуса НГУ) и 4 (оборона общаги №4) на настоящем main.tscn:
-##   godot --headless --fixed-fps 60 --path game res://tests/missions_ngu_dorm.tscn
+##   godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn
 ## Выход: 0 — всё прошло, 1 — есть проваленные проверки, 2 — лимит кадров.
 ##
 ## 1. Наборы сцен стоят на карте: алтарь с билетом в центре двора, у общаги баррикады с коллизией
@@ -349,7 +349,7 @@ func _run() -> void:
 	_check(head != null and head.global_basis.y.dot(head0) < 0.9, "Ildar dies", "head tilt %.0f°" % (rad_to_deg(acos(clampf(head.global_basis.y.dot(head0), -1, 1))) if head else 0.0))
 	await _skip_dialogue(md)
 	await _step(3)
-	_check(_d.wp_index == 4 and _d.mission == null, "the route goes on", "wp=%d" % _d.wp_index)
+	_check(_d.wp_index == 4 and _d.mission is MissionBar, "the route goes on to Co.Mein", "wp=%d" % _d.wp_index)
 
 	# --- 4. билет утрачен
 	ticket.show()

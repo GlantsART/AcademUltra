@@ -1,4 +1,5 @@
 extends MeshInstance3D
+signal soaked(granny: Granny, delta: float)
 ## Child of Player (yaw only). Trace and draw the same parabola after movement, before Weapons.
 
 const ZIP_TIME := 0.35
@@ -116,7 +117,7 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_PAUSED:
 		visible = false  # hides the child splash too
-		weapons.visible = true
+		weapons.visible = not weapons.player.duel
 	elif what == NOTIFICATION_UNPAUSED:
 		if Game.is_playing() and Input.is_action_pressed("piss"):
 			weapons.visible = false
@@ -250,7 +251,10 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 	_splash.direction = (normal + Vector3.UP * 0.5).normalized()
 	if collider is Area3D and collider.has_meta("granny"):
 		var granny: Granny = collider.get_meta("granny")
-		if is_instance_valid(granny) and granny.above_chest(collider.get_meta("part"), at):
+		if is_instance_valid(granny) and granny.state == Granny.S.DEAD:
+			soaked.emit(granny, _dt)
+			return
+		if not weapons.player.duel and is_instance_valid(granny) and granny.above_chest(collider.get_meta("part"), at):
 			granny.blind()
 		return
 	var ground := at
