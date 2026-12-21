@@ -51,6 +51,16 @@ def ildar(x, sr, seed):
     return reverb(y, 0.3, 0.06, 5000, seed)
 
 
+def sonya(x, sr, seed, shout):
+    x = hp(resample(x, sr, 0.92), 120)
+    x /= np.max(np.abs(x)) + 1e-9
+    x = np.tanh((2.3 if shout else 1.6) * (x + 0.35 * bp(x, 1400, 3800)))
+    if shout:
+        x = np.pad(x, (0, N(0.32)))
+        x[N(0.16):] += x[:-N(0.16)] * 0.24
+    return reverb(x, 0.55, 0.16 if shout else 0.065, 6600, seed)
+
+
 def voices():
     os.makedirs(ga.VOICE_OUT, exist_ok=True)
     out = {}
@@ -62,7 +72,14 @@ def voices():
         if not os.path.exists(src):
             raise SystemExit(f"missing {src}: run tools/audio/gen_mission_voice.ps1 first")
         x, sr = read_wav(src)
-        y = ildar(x, sr, 700 + i) if speaker == "ildar" else anton(x, sr, 700 + i)
+        if lid.startswith("rescue_"):
+            # Trim SAPI's variable pauses so the cutscene can cue motion on the voice.
+            voiced = np.flatnonzero(np.abs(x) > np.max(np.abs(x)) * 0.008)
+            x = x[max(0, voiced[0] - sr // 40):voiced[-1] + sr // 20]
+        if speaker == "sonya":
+            y = sonya(x, sr, 700 + i, lid == "rescue_duck")
+        else:
+            y = ildar(x, sr, 700 + i) if speaker == "ildar" else anton(x, sr, 700 + i)
         y = np.concatenate([np.zeros(N(0.08)), y, np.zeros(N(0.15))])
         y = norm(fade(y, 0.01, 0.08), -3.0 if speaker == "ildar" else -2.0)
         write_wav(os.path.join(ga.VOICE_OUT, lid + ".wav"), y)
@@ -141,14 +158,45 @@ def pistol_shot():
     return norm(fade(y, 0.0005, 0.05), -1.5)
 
 
+def rocket_launch():
+    r = rngs(611)
+    t = T(N(0.82))
+    wind = white(len(t), r)
+    kick = sine_f(ga.penv(280, 49, 0.037, len(t))) * np.exp(-t / 0.14)
+    crack = bp(wind, 390, 6500) * np.exp(-t / 0.054)
+    jet = bp(wind, 240, 2150) * np.clip(t * 18, 0, 1) * np.exp(-t / 0.43)
+    y = reverb(sat(kick + crack * 1.7 + jet * 1.15, 1.5), 0.64, 0.22, 5300, 612)
+    return norm(fade(y, 0.0005, 0.17), -1.0)
+
+
+def sonya_farewell():
+    # Felt keys over bowed fifths, with room between the notes for Anton's voice.
+    buf = np.zeros(N(10.8))
+    for start, freq in [(0, 146.83), (0.17, 220), (3.64, 116.54), (4.05, 174.61), (6.94, 146.83)]:
+        part = buf[N(start):]
+        t = T(len(part))
+        vibrato = 1 + 0.0025 * np.sin(2*np.pi*4.23*t)
+        note = sine_f(freq*vibrato) + 0.56*sine_f(freq*1.004*vibrato) + 0.26*sine_f(freq*2*vibrato)
+        part += 0.23 * note * np.minimum(t / 0.84, 1) * np.exp(-t/2.87)
+    for start, freq in [(0.19, 587.33), (1.35, 523.25), (2.4, 440), (3.83, 349.23),
+                        (5.16, 440), (6.89, 293.66), (7.04, 587.33)]:
+        part = buf[N(start):]
+        t = T(len(part))
+        for h in [1, 2.003, 3.009, 4.018]:
+            part += np.sin(2*np.pi*h*freq*t) * np.exp(-t*h/1.16) * np.minimum(t*135, 1) / (h*h)
+    stereo = np.column_stack([reverb(buf, 3.7, 0.31, 3900, seed) for seed in [617, 618]])
+    return norm(stereo * np.minimum(1, (10.8 - T(len(buf))) / 1.65)[:, None], -3)
+
+
 def sounds(only=()):
     for name, fn in (("minigun_fire_loop", minigun_fire_loop), ("minigun_spin_up", minigun_spin_up),
-                     ("minigun_spin_down", minigun_spin_down), ("pistol_shot", pistol_shot)):
+                     ("minigun_spin_down", minigun_spin_down), ("pistol_shot", pistol_shot),
+                     ("rocket_launch", rocket_launch), ("sonya_farewell", sonya_farewell)):
         if only and name not in only:
             continue
         y = fn()
         write_wav(os.path.join(ga.OUT, name + ".wav"), y)
-        print(f"sound {name:18s} {len(y) / SR:5.2f}s peak={np.max(np.abs(y)):.2f} seam={abs(y[0] - y[-1]):.3f}")
+        print(f"sound {name:18s} {len(y) / SR:5.2f}s peak={np.max(np.abs(y)):.2f} seam={np.max(np.abs(y[0] - y[-1])):.3f}")
 
 
 if __name__ == "__main__":

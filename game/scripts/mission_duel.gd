@@ -2,13 +2,15 @@ extends Node
 ## The ride hands off here only once Anton reaches the front steps.
 const Duel := preload("res://scripts/duel.gd")
 const View := preload("res://scripts/duel_view.gd")
+const SonyaRescue := preload("res://scripts/sonya_rescue.gd")
 const M := Duel.Move
 const R := Duel.Result
 const RADIUS := 5.45
 const CROWD := 38
 const SOAK_TIME := 3.0
 const LINES := ["anton_duel_1", "anton_duel_2", "anton_duel_3"]
-enum Stage { APPROACH, SHOOT, PUSH, FALL, INTRO, FIGHT, DOWN, RUSH, LOST }
+enum Stage { APPROACH, SHOOT, PUSH, FALL, INTRO, FIGHT, DOWN, RUSH, LAUNCHER, GRIEF, LOST }
+var rescue: SonyaRescue
 var stage := Stage.APPROACH
 var director: Director
 var wave: Array[Granny] = []
@@ -52,6 +54,8 @@ func begin(d: Director, at: Vector3, toward: Vector3, skip: bool) -> void:
 
 
 func goal() -> Vector3:
+	if stage == Stage.LAUNCHER and is_instance_valid(rescue.gunner):
+		return rescue.gunner.global_position
 	return center + front * 12.3
 
 
@@ -61,10 +65,14 @@ func tick(_delta: float) -> void:
 		director._marker.visible = false
 		Game.hud.set_objective("Обернись! Отстреливайся со ступеней")
 		Audio.play("granny_scream_2", 1.0)
-		for i in 10:
-			var side := front.cross(Vector3.UP) * ((i % 5) - 2) * 1.8
-			var pos := center - front * (10.0 + floori(i / 5.0) * 3.0) + side
+		# Stagger the street arrivals and keep each flank on its side until the steps.
+		var depths: Array[int] = [10, 14, 8, 12, 9, 15, 11, 7, 13, 10]
+		for i in depths.size():
+			var lane := (i - 4.5) * 2.45
+			var pos := center - front * depths[i] + front.cross(Vector3.UP) * lane
 			var g := director.spawn_granny(pos)
+			g._flank = lane / 12.0
+			g._flank_t = 6.0
 			g.leash = INF
 			g.speed = randf_range(3.1, 3.8)
 			g.look_at(player.global_position * Vector3(1, 0, 1))
@@ -78,6 +86,11 @@ func tick(_delta: float) -> void:
 		if kills >= REQUIRED:
 			_take_control()
 			_push()
+	elif stage == Stage.LAUNCHER:
+		if not is_instance_valid(rescue.gunner) or not rescue.gunner.is_alive():
+			stage = Stage.GRIEF
+			Game.hud.set_objective("Соня…")
+			rescue.mourn(director.finish_mission)
 
 
 func _take_control() -> void:
@@ -106,7 +119,7 @@ func _push() -> void:
 		if is_instance_valid(g) and g.is_alive():
 			g.set_physics_process(false)
 	for i in range(-1, 2):
-		var pos := shove_from - shove_dir * 1.8 + player.global_basis.x * i * 0.86
+		var pos := shove_from - shove_dir * 1.82 + player.global_basis.x * i * 1.08
 		var g := director.spawn_granny(pos, 0, Granny.S.AMBUSH)
 		g.set_physics_process(false)
 		g.look_at(shove_from)
@@ -116,10 +129,22 @@ func _push() -> void:
 
 func _fall(dt: float) -> void:
 	if stage == Stage.PUSH:
-		for g in rear:
-			g.global_position = g.global_position.move_toward(shove_from, dt * 3.6)
-			g._animate(dt, 4.0)
-		if time < 0.36:
+		# Look over the shoulder, hold the attackers in view, then recoil into the fall.
+		var glance := smoothstep(0.06, 0.47, time)
+		player.set_look(start_yaw + PI * glance, lerpf(start_pitch, -0.18, glance))
+		player.camera.rotation.z = -0.1 * sin(PI * glance)
+		for i in rear.size():
+			var g := rear[i]
+			var reach := 0.74 + absf(i - 1) * 0.68
+			var step_size := minf(dt * (0.65 if time < 0.6 else 3.7), maxf(g.global_position.distance_to(shove_from) - reach, 0.0))
+			g.global_position = g.global_position.move_toward(shove_from, step_size)
+			g._animate(dt, 3.2)
+			var thrust := smoothstep(0.54, 0.8, time)
+			for arm in ["Arm_L", "Arm_R"]:
+				var tr: Transform3D = g.rest[arm]
+				tr.basis = Basis(Vector3.RIGHT, 0.57 + thrust*1.23) * tr.basis
+				g.parts[arm].transform = tr
+		if time < 0.84:
 			return
 		stage = Stage.FALL
 		time = 0
@@ -141,7 +166,8 @@ func _fall(dt: float) -> void:
 			rear.clear()
 			_surround()
 	var yaw := lerp_angle(start_yaw, atan2(-front.x, -front.z), smoothstep(0.54, 1.15, time))
-	player.set_look(yaw, lerpf(lerpf(start_pitch, -1.53, drop), -0.08, up))
+	yaw += PI * (1.0 - smoothstep(0.0, 0.34, time))
+	player.set_look(yaw, lerpf(lerpf(-0.18, -1.53, drop), -0.08, up))
 	player.head.position.y = lerpf(Player.EYE_HEIGHT, 0.16, drop - up)
 	player.camera.rotation.z = 0.22 * (drop - up)
 	if time >= 2.38:
@@ -190,7 +216,7 @@ func wants_ambient() -> bool:
 
 
 func arrow_hidden() -> bool:
-	return stage != Stage.APPROACH
+	return stage not in [Stage.APPROACH, Stage.LAUNCHER]
 
 
 func interact() -> bool:
@@ -208,6 +234,14 @@ func step(dt: float) -> void:
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := player.global_basis * Vector3(input.x, 0, input.y)
 	match stage:
+		Stage.RUSH:
+			if rescue.advance(dt):
+				stage = Stage.LAUNCHER
+				player.duel = null
+				player.controls_enabled = true
+				player.weapons.set_holstered(false)
+				Game.hud.set_objective("Убей бабку с гранатомётом")
+			return
 		Stage.PUSH, Stage.FALL:
 			_fall(dt)
 			return
@@ -386,18 +420,16 @@ func _finish_step(dt: float, wish: Vector3) -> void:
 		player.weapons.visible = false
 	if soaked < SOAK_TIME:
 		return
+	_rush()
+
+
+func _rush() -> void:
 	player.piss.stop()
-	player.weapons.set_holstered(false)
-	player.duel = null
+	player.controls_enabled = false
+	player.velocity = Vector3.ZERO
 	stage = Stage.RUSH
-	Game.hud.set_objective("Отбивайся от толпы!")
+	Game.hud.hide_gameplay()
 	Game.hud.set_objective_sub("")
-	Game.hud.flash_message("БАБКИ В ЯРОСТИ!", 1.5)
-	Audio.play("granny_scream_4", 4.0)
-	Audio.play("granny_scream_1", 2.0)
-	for g in ring:
-		g.state = Granny.S.CHASE
-		g.leash = INF
-		g.arena = true
-		g.set_physics_process(true)
-	ring.clear()
+	rescue = SonyaRescue.new()
+	add_child(rescue)
+	rescue.begin(director, center, front, ring)

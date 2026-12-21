@@ -14,11 +14,17 @@ try {
 } catch {
   foreach ($x in $v.GetVoices()) { if ($x.GetDescription() -like '*Russian*') { $v.Voice = $x; break } }
 }
+$pavel = $v.Voice
 foreach ($row in $rows) {
   $c = $row -split "`t"
   $id = $c[0]; $speaker = $c[1]; $tts = $c[3]
   if (!$id.StartsWith($Prefix)) { continue }
-  $v.Rate = if ($speaker -eq 'ildar') { -2 } else { 1 }
+  if ($speaker -eq 'sonya') {
+    $irina = New-Object -ComObject SAPI.SpObjectToken
+    $irina.SetId('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens\MSTTS_V110_ruRU_IrinaM')
+    $v.Voice = $irina
+  } else { $v.Voice = $pavel }
+  $v.Rate = if ($speaker -eq 'ildar' -or $id -in 'rescue_grief','rescue_goodbye') { -2 } elseif ($speaker -eq 'sonya') { 2 } else { 1 }
   $f = Join-Path $out ($id + '.wav')
   $fs = New-Object -ComObject SAPI.SpFileStream
   $fs.Open($f, 3, $false); $v.AudioOutputStream = $fs

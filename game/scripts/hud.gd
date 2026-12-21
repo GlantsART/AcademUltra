@@ -321,7 +321,7 @@ func _process(delta: float) -> void:
 		for i in _dash.size():
 			var fill := clampf(p.dash_charges - i, 0.0, 1.0)
 			_dash[i].color = Color(0.3, 0.8, 1.0, 0.95) if fill >= 1.0 else Color(0.3, 0.5, 0.7, 0.25 + 0.4 * fill)
-		var on_foot := not p.is_dead and (Game.state == Game.State.PLAY or Game.state == Game.State.INTRO)
+		var on_foot := not p.is_dead and (not p.duel or p.controls_enabled) and (Game.state == Game.State.PLAY or Game.state == Game.State.INTRO)
 		var dash_on := on_foot   # on the scooter Shift jinks aside with the same charges
 		for pip in _dash:
 			pip.visible = dash_on

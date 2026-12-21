@@ -90,11 +90,19 @@ func run() -> void:
 		TestExit.quit(get_tree(), 1, p)
 		return
 	p.global_position = m.goal() + Vector3.UP * 0.5
+	p.set_look(atan2(m.front.x, m.front.z), -0.045)
 	await wait_frames(5)
 	check(m.wave.size() == 10 and not p.duel and p.weapons.visible, "armed defence at entrance")
+	check(m.wave.front().global_position.distance_to(m.wave.back().global_position) > 19.0, "attackers spread across the street")
+	await wait_frames(55)
+	check(m.wave.front().global_position.distance_to(m.wave.back().global_position) > 14.0, "flanks stay apart on the run")
+	var facing := p.forward()
 	for i in 3:
 		m.wave[i].take_hit("Head", 1000, Vector3.FORWARD, m.wave[i].global_position + Vector3.UP)
-	await wait_frames(65)
+	await wait_frames(39)
+	check(m.stage == Encounter.Stage.PUSH and p.forward().dot(facing) < -0.95 and m.rear.size() == 3, "Anton sees attackers before the shove")
+	check(m.rear.all(func(g): return not p.camera.is_position_behind(g.global_position + Vector3.UP)), "all three attackers in front of the turned camera")
+	await wait_frames(55)
 	check(m.stage == Encounter.Stage.FALL and p.head.position.y < 0.3 and m.ring.size() == Encounter.CROWD, "pushed face down and surrounded")
 	await wait_frames(110)
 	check(Game.hud.subtitle_text().contains("СТОЙТЕ"), "Anton interrupts the crowd")
@@ -107,6 +115,8 @@ func run() -> void:
 	await wait_frames(120)
 	check(m.stage == Encounter.Stage.FIGHT and p.duel == m and not p.weapons.visible, "fight starts")
 	check(Game.hud._obj_text.text.contains("300 / 300"), "opponent health visible")
+	# Test clean hits independently of the AI's randomly chosen guard or dodge.
+	m.duel.rival.start(M.IDLE)
 	m.duel.hero.start(M.JAB, 0.14)
 	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
 	check(Game.hud._obj_text.text.contains("293 / 300"), "jab deals 7 damage and updates opponent health")
@@ -162,6 +172,47 @@ func run() -> void:
 			break
 		await wait_frames(1)
 	Input.action_release("piss")
-	check(p.duel == null and p.weapons.visible and m.stage == Encounter.Stage.RUSH, "full soak restores weapons")
-	check(d.alive_count() == Encounter.CROWD and d._living.all(func(g): return g.state == Granny.S.CHASE and g.is_physics_processing()), "all spectators attack")
+	check(p.duel == m and not p.controls_enabled and m.stage == Encounter.Stage.RUSH, "full soak triggers rescue")
+	var scene := m.rescue
+	var shooter := scene.gunner
+	var kills := Game.kills
+	await wait_frames(112)
+	check(p._crouched and Game.hud.subtitle_text().contains("ПРИГНИСЬ"), "Sonya shouts and Anton ducks without input")
+	check(m.ring.all(func(g): return g.global_position.distance_to(center) < 2.6), "all spectators rush Anton")
+	await wait_frames(55)
+	check(scene.car.position.y > 1.1 and scene.car.position.y > p.head.position.y and Game.kills > kills and Game.kills < kills + Encounter.CROWD, "airborne lateral sweep")
+	await wait_frames(174)
+	check(d.alive_count() == 1 and Game.kills == kills + Encounter.CROWD and shooter.is_alive(), "only the rocket shooter remains")
+	check(scene.car.door.rotation.y > 1 and not p._crouched, "passenger door opens after drift")
+	await wait_frames(181)
+	check(scene.cam.position.distance_to(scene.car.position) < 1.3 and Game.hud.subtitle_text().contains("Спасибо"), "passenger view and thanks")
+	await wait_frames(472)
+	check(scene.car.position.distance_to(scene.cam.position) > 3 and not p.controls_enabled, "Anton lands outside")
+	await wait_frames(18)
+	check(scene.missile.visible and scene.car.cabin.visible, "rocket in flight towards car")
+	await wait_frames(78)
+	check(not scene.car.cabin.visible and not scene.missile.visible and not p.is_dead, "car explodes after Anton is safe")
+	await wait_frames(169)
+	check(p.duel == null and p.weapons.visible and p.controls_enabled and p.camera.current and m.stage == Encounter.Stage.LAUNCHER, "weapons and control restored")
+	check(d.wp_index == 6 and not Game.hud.subtitle_text().contains("ответь"), "no grief or route advance before shooter dies")
+	var at := shooter.hitboxes["Head"].get_child(0) as CollisionShape3D
+	var ray := PhysicsRayQueryParameters3D.create(p.eye_position(), at.global_position, Game.LAYER_WORLD | Game.LAYER_HITBOX)
+	ray.collide_with_areas = true
+	var hit := p.get_world_3d().direct_space_state.intersect_ray(ray)
+	check(hit.get("collider") in shooter.hitboxes.values(), "clear shooting line to launcher")
+	p.weapons.switch_to(1)
+	await wait_frames(28)
+	Input.action_press("fire")
+	for i in 120:
+		if not shooter.is_alive():
+			break
+		var dir := p.eye_position().direction_to(at.global_position)
+		p.set_look(atan2(-dir.x, -dir.z), asin(dir.y))
+		await wait_frames(1)
+	Input.action_release("fire")
+	check(not shooter.is_alive(), "Anton can shoot the launcher with his AK")
+	await wait_frames(12)
+	check(m.stage == Encounter.Stage.GRIEF and Game.hud.subtitle_text().contains("ответь") and d.wp_index == 6, "Anton grieves only after launcher kill")
+	await wait_frames(560)
+	check(d.mission == null and d.wp_index == 7 and d.map.waypoints[d.wp_index].id == "yarche", "route to Yarche resumes")
 	TestExit.quit(get_tree(), errors, p)

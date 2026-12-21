@@ -280,7 +280,7 @@ func _neck_local() -> Vector3:
 	return Vector3(0, 0.6, 0)
 
 
-func _detach(part: String, impulse: Vector3) -> void:
+func _detach(part: String, impulse: Vector3, spurt := true) -> void:
 	if not parts.has(part) or lost.has(part):
 		return
 	lost[part] = true
@@ -291,9 +291,24 @@ func _detach(part: String, impulse: Vector3) -> void:
 	# The torso may still carry animated children. Its bounds must use the current pose.
 	var box: AABB = boxes.get(part, AABB()) if part != "Torso" else AABB()
 	var rb := Effects.make_debris(node, impulse + velocity * 0.5, 25.0, box)
-	if rb:
+	if rb and spurt:
 		Effects.blood_spurt(rb, Vector3.ZERO, Vector3.UP, 1.2)
 	parts.erase(part)
+
+
+## A single sound mix covers the whole sweep, even with dozens of simultaneous hits.
+func swept_by_car(dir: Vector3) -> void:
+	if not is_alive():
+		return
+	if spawn_order % 3 == 0:
+		Effects.blood_burst(global_position + Vector3.UP * 1.45, dir + Vector3.UP * 0.6, 12)
+	_detach("Head", dir * randf_range(4.0, 9.0) + Vector3.UP * randf_range(2.0, 5.0), false)
+	for arm in ["Arm_L", "Arm_R"]:
+		parts[arm].transform = rest[arm]
+	# The bodies topple away from the crouching player, clear of the lens.
+	velocity = global_basis.z * randf_range(5.0, 9.0) + dir
+	_die(global_basis.z, true, true)
+	set_physics_process(true)
 
 
 ## Running over with the car: she bursts apart.
@@ -350,7 +365,7 @@ func start_chase(alarm := false) -> void:
 				o.start_chase(false)
 
 
-func _die(dir: Vector3, gibbed: bool) -> void:
+func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
 	if not is_alive():
 		return
 	state = S.DYING
@@ -362,8 +377,9 @@ func _die(dir: Vector3, gibbed: bool) -> void:
 	for h in hitboxes.values():
 		h.queue_free()
 	hitboxes.clear()
-	Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
-	Effects.ground_splat(global_position, 2.2)
+	if not quiet:
+		Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
+		Effects.ground_splat(global_position, 2.2)
 	Game.add_kill()
 	if Game.director:
 		Game.director.on_granny_killed(self)

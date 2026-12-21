@@ -100,5 +100,47 @@
     "text": "Или в Советском Союзе даже за люлями надо было всей очередью ходить?",
     "file": "res://assets/audio/voice/anton_duel_3.wav",
     "duration": 4.598
+  },
+  "rescue_duck": {
+    "speaker": "sonya",
+    "text": "ПРИГНИСЬ!",
+    "file": "res://assets/audio/voice/rescue_duck.wav",
+    "duration": 1.106
+  },
+  "rescue_getin": {
+    "speaker": "sonya",
+    "text": "Антон, садись! Быстро!",
+    "file": "res://assets/audio/voice/rescue_getin.wav",
+    "duration": 2.406
+  },
+  "rescue_thanks": {
+    "speaker": "anton",
+    "text": "Соня! Спасибо… Ты мне жизнь спасла!",
+    "file": "res://assets/audio/voice/rescue_thanks.wav",
+    "duration": 3.815
+  },
+  "rescue_kiss": {
+    "speaker": "anton",
+    "text": "Как выберемся, я тебя так засосу!",
+    "file": "res://assets/audio/voice/rescue_kiss.wav",
+    "duration": 2.529
+  },
+  "rescue_out": {
+    "speaker": "sonya",
+    "text": "Антон, вон из машины!",
+    "file": "res://assets/audio/voice/rescue_out.wav",
+    "duration": 1.693
+  },
+  "rescue_grief": {
+    "speaker": "anton",
+    "text": "Сонь?.. Соня, ну ответь…",
+    "file": "res://assets/audio/voice/rescue_grief.wav",
+    "duration": 3.241
+  },
+  "rescue_goodbye": {
+    "speaker": "anton",
+    "text": "Ты же меня второй раз спасла… Прости меня, Сонь.",
+    "file": "res://assets/audio/voice/rescue_goodbye.wav",
+    "duration": 5.155
   }
 }

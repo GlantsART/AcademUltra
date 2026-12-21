@@ -1,6 +1,7 @@
 extends Node
 ## Command-line test hooks (after "--"):
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
+##   --shots=45,67,112  additional frames saved next to --shot with a frame number
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --stuck=under|building|wedge (skips the intro and exercises the stuck detector)
 ##   --drone (frame 20: the FPV drone of the "cheese" punishment is sent at the player; use with --skipintro)
@@ -8,6 +9,7 @@ extends Node
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
 ##   --fight  with --mission=3..6: skip to altar, minigun, cider or the duel at the House of Scientists
+##   --rescue  with --mission=6: start with the angry crowd and Sonya's jump
 ##   --ride  (a route point past the bar, e.g. --mission=6) on the scooter at once, the throttle held
 ##   --lookat=yaw,pitch  with --ride: the gaze held at that angle to the riding direction (screenshots of the hands)
 ##   --via=x,z;x,z  with --ride / --clearraid: the riding bot goes through these road points first
@@ -134,6 +136,10 @@ func _process(_delta: float) -> void:
 			print("AMBIENT teleported towards objective")
 	if args.has("fight") and frame == 12:
 		_start_fight(d, p)
+	if args.has("rescue") and frame == 12 and d.map.waypoints[d.wp_index].get("id") == "dom_uchenyh":
+		d.start_duel(true)
+		d.mission._down()
+		d.mission._rush()
 	if args.has("fight") and frame > 12 and frame % int(args.get("every", "120")) == 0:
 		var near: Node3D = null
 		for g in d.grannies:
@@ -222,6 +228,9 @@ func _process(_delta: float) -> void:
 	if args.has("win") and frame == 30:
 		d._finish(true)
 	var frames := int(args.get("frames", "0"))
+	if args.has("shot") and str(frame) in String(args.get("shots", "")).split(","):
+		var still := get_viewport().get_texture().get_image()
+		still.save_png(String(args["shot"]).get_basename() + "-%d.png" % frame)
 	if frames > 0 and frame == frames:
 		if args.has("shot"):
 			var img := get_viewport().get_texture().get_image()
