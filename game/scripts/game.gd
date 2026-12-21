@@ -20,6 +20,8 @@ const LAYER_VEHICLE := 32
 const LAYER_NAV := 512
 ## Chairs, stools, the parked scooter: the player bumps into them, grannies run through, no navigation.
 const LAYER_PROP := 1024
+## Street furniture the getaway car knocks down (Breakables): the car finds it by this bit alone.
+const LAYER_BREAKABLE := 2048
 
 signal state_changed(new_state: int)
 signal kills_changed(kills: int)

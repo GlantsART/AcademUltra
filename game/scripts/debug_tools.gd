@@ -8,6 +8,11 @@ extends Node
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
+##   --smash=road_fence|sign_crossing|lamp_mushroom|fence_section|sign_bus  with --cartest: the Niva is put
+##     30 m in front of the nearest such thing with a clear run and drives straight through it
+##     (--smashcam: a fixed camera beside the thing, for --shots)
+##   --smooth  with --escapetest: how evenly the drawn Niva moves from frame to frame (spread of speed per frame,
+##     the drawn body against the raw physics body)
 ##   --fight  with --mission=3..6: skip to altar, minigun, cider or the duel at the House of Scientists
 ##   --rescue  with --mission=6: start with the angry crowd and Sonya's jump
 ##   --ride  (a route point past the bar, e.g. --mission=6) on the scooter at once, the throttle held
@@ -110,9 +115,15 @@ func _process(_delta: float) -> void:
 				for i in 8:
 					var g := d.spawn_granny(c.global_position + c.forward() * (14.0 + i * 3.0) + c.global_basis.x * randf_range(-0.6, 0.6), (i % 3) + 1)
 					g.state = Granny.S.AMBUSH
+	if args.has("smash") and frame == 6:
+		_smash_setup(String(args["smash"]))
+	if args.has("smash") and frame > 6:
+		_smash_log()
+	if args.has("smooth") and frame > 6:
+		_smooth_log()
 	if args.has("cartest") and frame > 5:
 		Input.action_press("move_forward")
-		if frame > 120 and not args.has("runover"):
+		if frame > 120 and not args.has("runover") and not args.has("smash") and not args.has("smooth"):
 			Input.action_press("move_left")
 		if frame == 119 or frame == 240:
 			var c: GetawayCar = Game.car
@@ -249,6 +260,121 @@ func _process(_delta: float) -> void:
 			img.save_png(String(args["shot"]))
 			print("SHOT saved ", args["shot"], " fps=", Engine.get_frames_per_second(), " grannies=", d.alive_count(), " kills=", Game.kills)
 		get_tree().quit()
+
+
+var _smash_seen := 0
+var _smooth_last := Vector3.ZERO
+var _smooth_raw_last := Vector3.ZERO
+var _smooth_v: Array[float] = []
+var _smooth_raw: Array[float] = []
+
+
+func _smash_setup(kind: String) -> void:
+	var c: GetawayCar = Game.car
+	var br := get_tree().get_first_node_in_group("breakables") as Breakables
+	var best := {}
+	var best_d := INF
+	var space := c.get_world_3d().direct_space_state
+	var skip: Array[RID] = []
+	for sb in get_tree().get_nodes_in_group("breakable_static"):
+		skip.append((sb as CollisionObject3D).get_rid())
+	for it: Dictionary in br._items:
+		if String(it.kind).trim_prefix("kit:") != kind:
+			continue
+		var xf: Transform3D = it.xf
+		var d := xf.origin.distance_to(c.global_position)
+		if d >= best_d:
+			continue
+		for dv in [xf.basis.z, -xf.basis.z, xf.basis.x, -xf.basis.x]:
+			var dir: Vector3 = (dv as Vector3).normalized()
+			var start: Vector3 = xf.origin + dir * 30.0
+			# a car-wide corridor up to the thing (its own collider excluded), and room behind the start
+			var q := PhysicsShapeQueryParameters3D.new()
+			var box := BoxShape3D.new()
+			box.size = Vector3(2.4, 1.2, 1.0)
+			q.shape = box
+			q.collision_mask = Game.LAYER_WORLD
+			q.transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), start + dir * 3.0 + Vector3.UP * 0.9)
+			var free := true
+			q.exclude = skip
+			for step in 36:   # boxes along the run and past the thing (a sweep misses thin tree-trunk shells)
+				q.transform.origin = start + dir * 3.0 - dir * float(step) + Vector3.UP * 0.9
+				if not space.intersect_shape(q, 1).is_empty():
+					free = false
+					break
+			if free:
+				best = {"start": start, "at": xf.origin}
+				best_d = d
+				break
+	if best.is_empty():
+		print("SMASH no clear target for ", kind)
+		return
+	var at: Vector3 = best.at
+	var start: Vector3 = best.start
+	c.global_transform = Transform3D(Basis.looking_at(at - start, Vector3.UP), start + Vector3.UP * 0.6)
+	c.linear_velocity = Vector3.ZERO
+	c.angular_velocity = Vector3.ZERO
+	print("SMASH target ", kind, " at ", at, " from ", start)
+	if args.has("smashcam"):
+		var cam := Camera3D.new()
+		cam.fov = 60.0
+		get_tree().current_scene.add_child(cam)
+		var side := (at - start).normalized().cross(Vector3.UP)
+		cam.global_position = at + side * 9.0 + (start - at).normalized() * 4.0 + Vector3.UP * 2.5
+		cam.look_at(at + Vector3.UP * 1.0 + (at - start).normalized() * 3.0, Vector3.UP)
+		cam.make_current()
+
+
+func _smash_log() -> void:
+	var br := get_tree().get_first_node_in_group("breakables") as Breakables
+	var c: GetawayCar = Game.car
+	while _smash_seen < br._debris.size():
+		var rb := br._debris[_smash_seen]
+		print("SMASH hit frame=%d car_speed=%.1f piece_v=%s piece_w=%s" % [frame, c.linear_velocity.length(), rb.linear_velocity, rb.angular_velocity])
+		_smash_seen += 1
+	if frame % 30 == 0 and c.linear_velocity.length() < 1.0 and frame > 60:
+		# the car stopped on its own: what holds it (another thing on the run, not the target)
+		var q := PhysicsShapeQueryParameters3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = c.body_half() * 2.0 + Vector3(0.4, 0.6, 0.6)
+		q.shape = bx
+		q.transform = c.global_transform * Transform3D(Basis.IDENTITY, c.body_center())
+		q.exclude = [c.get_rid()]
+		q.collision_mask = 0xFFFFF
+		for h in c.get_world_3d().direct_space_state.intersect_shape(q, 8):
+			var o: Object = h.collider
+			print("SMASH touching ", o.get_path() if o is Node else o, " layer=", (o as CollisionObject3D).collision_layer if o is CollisionObject3D else -1)
+	if frame % 30 == 0:
+		print("SMASH car frame=%d pos=%s speed=%.1f active=%s" % [frame, c.global_position, c.linear_velocity.length(), c.active])
+	if frame % 30 == 0 and not br._debris.is_empty():
+		var rb := br._debris[-1]
+		print("SMASH piece frame=%d pos=%s up=%s v=%.1f car_speed=%.1f" % [frame, rb.global_position, rb.global_basis.y, rb.linear_velocity.length(), c.linear_velocity.length()])
+
+
+func _smooth_log() -> void:
+	var c: GetawayCar = Game.car
+	c._update_visual()   # this node runs before the car: take this frame's drawn position
+	var vis := c._vis_xf.origin
+	var raw := c.global_position
+	var dt := get_process_delta_time()
+	if frame > 150 and frame < 900 and dt > 0.0:
+		_smooth_v.append(vis.distance_to(_smooth_last) / dt)
+		_smooth_raw.append(raw.distance_to(_smooth_raw_last) / dt)
+	_smooth_last = vis
+	_smooth_raw_last = raw
+	if frame == 900:
+		for pair in [["drawn", _smooth_v], ["physics", _smooth_raw]]:
+			var a: Array[float] = pair[1]
+			var mean := 0.0
+			for x in a:
+				mean += x
+			mean /= a.size()
+			var dev := 0.0
+			var worst := 0.0
+			for x in a:
+				dev += (x - mean) * (x - mean)
+				worst = maxf(worst, absf(x - mean))
+			print("SMOOTH %s frames=%d mean_speed=%.2f spread=%.2f worst=%.2f fps=%d" % [pair[0], a.size(), mean, sqrt(dev / a.size()), worst, Engine.get_frames_per_second()])
 
 
 ## Exercise the normal detector, including its delays and input checks.

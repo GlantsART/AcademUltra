@@ -52,6 +52,7 @@ var labels_root: Node3D
 var beacons_root: Node3D
 var signs_root: Node3D
 var details_root: Node3D
+var breakables: Breakables         # what the car knocks down: road fences, small lamps, road signs
 var chunks: Array[Node3D] = []      # building chunk roots, origin at the chunk centre
 var domes: Array[Node3D] = []
 var boundary_body: StaticBody3D     # invisible wall around the play area
@@ -110,6 +111,10 @@ func build() -> void:
 	details_root = get_node("Details")
 	labels_root.visible = false
 	beacons_root.visible = false
+	breakables = Breakables.new()
+	breakables.name = "Breakables"
+	breakables.details_root = details_root
+	add_child(breakables)
 
 	var t0 := Time.get_ticks_msec()
 	var steps := [_build_ground, _build_roads, _build_markings, _build_buildings, _build_domes, _build_details,
@@ -987,7 +992,7 @@ func _build_stops() -> void:
 		l.transform = xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 3.3, -0.58))
 		l.visibility_range_end = 400.0 if key else 120.0
 		signs_root.add_child(l)
-	_instances(sign_mesh, poles, 200.0, 0.0, 200.0, true, "BusSign")
+	breakables.add("sign_bus", sign_mesh, poles, false, 200.0)
 
 
 # ------------------------------------------------------------ props (game models + kit)
@@ -1004,6 +1009,8 @@ func _build_props() -> void:
 		var aabb := mesh.get_aabb()
 		var xfs: Array = []
 		var thin := model.contains("lamp") or model.contains("sign") or model == "laundry_pole"
+		var breakable := Breakables.KINDS.has(model)
+		var loose: Array = []   # breakable, but walkers pass through (no collision flag in the data)
 		for i in range(0, arr.size() - 4, 5):
 			if in_store(float(arr[i]), float(arr[i + 1]), 1.5) or cleared(float(arr[i]), float(arr[i + 1])):
 				continue
@@ -1014,6 +1021,9 @@ func _build_props() -> void:
 			else:
 				basis = basis.scaled(Vector3.ONE * s)
 			var xf := Transform3D(basis, Vector3(arr[i], 0, arr[i + 1]))
+			if breakable:
+				(xfs if int(arr[i + 4]) == 1 else loose).append(xf)
+				continue
 			xfs.append(xf)
 			if int(arr[i + 4]) == 1:
 				if thin:
@@ -1021,6 +1031,10 @@ func _build_props() -> void:
 				else:
 					_box_faces(xf, aabb.grow(-0.05))
 		var far := float(PROP_RANGE.get(model, 260.0 if model.begins_with("car_") else 180.0))
+		if breakable:
+			breakables.add(model, mesh, xfs, true, far)
+			breakables.add(model, mesh, loose, false, far)
+			continue
 		_instances(mesh, xfs, 120.0, 0.0, far, not model.begins_with("snowdrift"), model)
 
 

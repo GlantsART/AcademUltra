@@ -49,6 +49,7 @@ const CAM_CLIP_RELEASE := 4.0  # скорость обратного удлин�
 
 ## Выше этой скорости (по модулю, вдоль кузова) машина давит бабок бампером; на ней и ниже — только толкает.
 const KILL_SPEED := 10.0
+const TELEPORT_DIST := 4.0     # больше за один тик (240 м/с) машина не проезжает — это перестановка
 const CONTACT_TOL := 0.02    # допуск касания капсулы бабки и кузова
 const REST_EPS := 0.01        # погрешность покоя: меньшая скорость к бабке — не толчок
 
@@ -60,6 +61,14 @@ const REST_EPS := 0.01        # погрешность покоя: меньша�
 var active := false
 var model: Node3D
 var wheels: Array[VehicleWheel3D] = []
+## Видимая часть машины (кузов и колёса) живёт отдельно от физического тела и рисуется между
+## двумя последними физическими тиками: физика идёт 60 раз в секунду, кадры — чаще и неровно,
+## без этого кузов на скорости прыгал бы по кадрам на полметра.
+var _visual: Node3D
+var _wheel_vis: Array[Node3D] = []
+var _xf_prev := Transform3D.IDENTITY  # положение тела на предыдущем тике физики
+var _xf_cur := Transform3D.IDENTITY   # на последнем (узел получает его в начале тика, после шага)
+var _vis_xf := Transform3D.IDENTITY   # сглаженное положение, по нему рисуются кузов и камера
 var cam: Camera3D
 var _hit_area: Area3D
 var _engine_snd: AudioStreamPlayer
@@ -95,8 +104,16 @@ func _ready() -> void:
 	linear_damp = 0.05
 	continuous_cd = true
 
+	_visual = Node3D.new()
+	_visual.name = "Visual"
+	_visual.top_level = true
+	add_child(_visual)
+	_visual.global_transform = global_transform
+	_xf_prev = global_transform
+	_xf_cur = global_transform
+	_vis_xf = global_transform
 	model = Models.instance("car_niva_a")
-	add_child(model)
+	_visual.add_child(model)
 	_model_rest = model.transform
 	var body_node := Models.find(model, "Body")
 	var box := Models.local_aabb(body_node if body_node else model)
@@ -134,9 +151,17 @@ func _ready() -> void:
 		vw.use_as_steering = wn.contains("F")
 		vw.use_as_traction = true
 		add_child(vw)
+		# Колесо: физика двигает VehicleWheel3D (подвеска, поворот, вращение), а меш едет
+		# в держателе внутри сглаженного кузова и каждый кадр копирует положение колеса.
+		var holder := Node3D.new()
+		holder.name = "WheelVis_" + wn
+		_visual.add_child(holder)
+		holder.transform = vw.transform
 		if wmesh:
 			wmesh.reparent(vw, true)
 			wmesh.position = Vector3.ZERO
+			wmesh.reparent(holder, false)
+		_wheel_vis.append(holder)
 		wheels.append(vw)
 	_body_pivot /= wheels.size()
 
@@ -157,16 +182,28 @@ func _ready() -> void:
 	cam.far = 3000.0
 	cam.top_level = true
 	add_child(cam)
+	Breakables.ignore_by.call_deferred(self)
 
 
 func forward() -> Vector3:
 	return -global_basis.z
 
 
+## Коробка кузова в локальных координатах машины (для поиска сбиваемых предметов).
+func body_center() -> Vector3:
+	return _body_center
+
+
+func body_half() -> Vector3:
+	return _body_half
+
+
 func enter() -> void:
 	active = true
 	_engaged = true
+	Breakables.ignore_by(self)
 	_reset_state()
+	_update_visual()
 	_cam_yaw = global_rotation.y
 	_cam_look_yaw = 0.0
 	_cam_look_pitch = 0.0
@@ -199,7 +236,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Godot кладёт в узел итог шага физики в начале следующего тика: здесь он самый свежий.
+	_xf_prev = _xf_cur
+	_xf_cur = global_transform
 	_speed = linear_velocity.dot(forward())
+	# Заборчики, знаки и фонари-«грибы» отлетают от машины; она теряет отданный им импульс.
+	var given := Breakables.smash(self, delta)
+	if given != Vector3.ZERO:
+		apply_central_impulse(-Vector3(given.x, 0.0, given.z))
 	if not active:
 		brake = 2.0
 		if _engaged:
@@ -273,6 +317,8 @@ func _physics_process(delta: float) -> void:
 			_flip_t = 0.0
 			var yaw := global_rotation.y
 			global_transform = Transform3D(Basis(Vector3.UP, yaw), global_position + Vector3.UP * 1.2)
+			_xf_prev = global_transform
+			_xf_cur = global_transform
 			linear_velocity = Vector3.ZERO
 			angular_velocity = Vector3.ZERO
 			_reset_state()
@@ -370,8 +416,25 @@ func _run_over(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_visual()
 	if active:
 		_update_camera(delta)
+
+
+## Кузов и колёса — между двумя последними тиками физики, по доле времени, прошедшей с последнего
+## (как встроенная интерполяция Godot: на один тик позади). Переставили машину скриптом или
+## скачок больше нескольких метров за тик — показываем сразу, без протяжки.
+func _update_visual() -> void:
+	var now := global_transform
+	if not now.is_equal_approx(_xf_cur) or _xf_prev.origin.distance_squared_to(_xf_cur.origin) > TELEPORT_DIST * TELEPORT_DIST:
+		_xf_prev = now
+		_xf_cur = now
+	var f := Engine.get_physics_interpolation_fraction()
+	var q := _xf_prev.basis.get_rotation_quaternion().slerp(_xf_cur.basis.get_rotation_quaternion(), f)
+	_vis_xf = Transform3D(Basis(q), _xf_prev.origin.lerp(_xf_cur.origin, f))
+	_visual.global_transform = _vis_xf
+	for i in wheels.size():
+		_wheel_vis[i].transform = wheels[i].transform
 
 
 func _update_camera(delta: float) -> void:
@@ -381,7 +444,7 @@ func _update_camera(delta: float) -> void:
 		_cam_look_yaw = lerpf(_cam_look_yaw, 0.0, weight)
 		_cam_look_pitch = lerpf(_cam_look_pitch, 0.0, weight)
 
-	var target_yaw := global_rotation.y
+	var target_yaw := _vis_xf.basis.get_euler().y
 	_cam_yaw = lerp_angle(_cam_yaw, target_yaw, clampf(delta * 3.5, 0.0, 1.0))
 	var back := Basis(Vector3.UP, _cam_yaw + _cam_look_yaw) * Vector3.BACK
 	var speed01 := clampf(absf(_speed) / MAX_SPEED, 0.0, 1.0)
@@ -389,7 +452,7 @@ func _update_camera(delta: float) -> void:
 	var arm := Vector2(7.0 + speed01 * 2.0, 2.9 + speed01 * 0.6 - CAM_FOCUS_HEIGHT)
 	_cam_arm = _cam_arm.lerp(arm, clampf(delta * 8.0, 0.0, 1.0))
 	var orbit := _cam_arm.rotated(_cam_look_pitch)
-	_cam_focus = _cam_focus.lerp(global_position + Vector3.UP * CAM_FOCUS_HEIGHT, 1.0 - exp(-CAM_FOCUS_RATE * delta))
+	_cam_focus = _cam_focus.lerp(_vis_xf.origin + Vector3.UP * CAM_FOCUS_HEIGHT, 1.0 - exp(-CAM_FOCUS_RATE * delta))
 	var focus := _cam_focus
 	var offset := back * orbit.x + Vector3.UP * orbit.y
 	_cam_clip = _clip_orbit(focus, offset, delta)
