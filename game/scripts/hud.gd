@@ -8,6 +8,9 @@ var _obj_panel: PanelContainer
 var _obj_title: Label
 var _obj_text: Label
 var _obj_sub: Label
+var _special_hint: Label
+var _hint_time := 0.0
+var laser_tint: ColorRect
 var _msg: Label
 var _prompt: Label
 var _ammo: Label
@@ -29,6 +32,8 @@ var _overlay: ColorRect
 var _big: Label
 var _small: Label
 var _blood: ColorRect
+const RageHud := preload("res://scripts/rage_hud.gd")
+var rage: RageHud
 var _sub_panel: PanelContainer
 var _sub_name: Label
 var _sub_text: Label
@@ -49,6 +54,13 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	laser_tint = ColorRect.new()
+	laser_tint.set_anchors_preset(Control.PRESET_FULL_RECT)
+	laser_tint.color = Color(0.96, 0.01, 0.02, 0.25)
+	laser_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	laser_tint.hide()
+	root.add_child(laser_tint)
 
 	# --- objective panel (top-left)
 	_obj_panel = PanelContainer.new()
@@ -74,6 +86,10 @@ func _ready() -> void:
 	vb.add_child(_obj_text)
 	_obj_sub = _label("", 18, Color(0.8, 0.88, 1.0), _font_text)
 	vb.add_child(_obj_sub)
+	_special_hint = _label("", 18, Color("ffe69a"), _font_text)
+	_special_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_special_hint.hide()
+	vb.add_child(_special_hint)
 	_obj_panel.visible = false
 	root.add_child(_obj_panel)
 
@@ -308,6 +324,10 @@ func _center(l: Label, y_ratio: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _hint_time > 0:
+		_hint_time -= delta
+		if _hint_time <= 0:
+			_special_hint.hide()
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	_hitmark.modulate.a = _hit_t / 0.18
 	_blood.color.a = maxf(_blood.color.a - delta * 0.8, 0.0)
@@ -322,6 +342,9 @@ func _process(delta: float) -> void:
 			var fill := clampf(p.dash_charges - i, 0.0, 1.0)
 			_dash[i].color = Color(0.3, 0.8, 1.0, 0.95) if fill >= 1.0 else Color(0.3, 0.5, 0.7, 0.25 + 0.4 * fill)
 		var on_foot := not p.is_dead and (not p.duel or p.controls_enabled) and (Game.state == Game.State.PLAY or Game.state == Game.State.INTRO)
+		if rage:
+			rage.visible = not p.is_dead
+			on_foot = on_foot and p.controls_enabled
 		var dash_on := on_foot   # on the scooter Shift jinks aside with the same charges
 		for pip in _dash:
 			pip.visible = dash_on
@@ -339,6 +362,24 @@ func _process(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ API
+
+func start_rage(tasks: bool) -> void:
+	if not rage:
+		rage = RageHud.new()
+		root.add_child(rage)
+		root.move_child(rage, 0)
+		rage.setup(_font_title, _font_text)
+	rage.panel.visible = tasks
+	rage.breathing.volume_db = -14 if tasks else -19
+	if tasks:
+		_obj_panel.hide()
+
+
+func end_rage() -> void:
+	if rage:
+		rage.queue_free()
+		rage = null
+
 
 func duel_health(hp: int) -> void:
 	_life.get_parent().visible = hp > 0
@@ -380,6 +421,18 @@ func set_ammo(weapon_name: String, mag: int, mag_size: int, reloading: bool) -> 
 	_ammo.text = "%d / ∞" % mag
 	_ammo.add_theme_color_override("font_color", Color(1, 0.35, 0.3) if mag <= mag_size / 5 else Color.WHITE)
 	_weapon.text = ("ПЕРЕЗАРЯДКА…  " if reloading else ("[R] ПЕРЕЗАРЯДИТЬ  " if mag == 0 else "")) + weapon_name.to_upper()
+
+
+func special_hint(title: String, instruction: String) -> void:
+	_special_hint.text = "[3] %s · %s\nБереги заряд, не трать попусту!" % [title, instruction]
+	_special_hint.show()
+	_hint_time = 6.0
+
+
+func set_special(title: String, amount: String, fraction: float) -> void:
+	_ammo.text = amount
+	_ammo.add_theme_color_override("font_color", Color("ff6854") if fraction <= 0.2 else Color.WHITE)
+	_weapon.text = "[3] " + title.to_upper()
 
 
 func hit_marker() -> void:
@@ -442,6 +495,7 @@ func subtitle_text() -> String:
 
 
 func hide_gameplay() -> void:
+	laser_tint.hide()
 	_obj_panel.visible = false
 	_sub_panel.visible = false
 	set_arrow(false, 0, 0)

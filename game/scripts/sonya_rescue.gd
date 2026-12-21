@@ -339,26 +339,32 @@ func _road(dt: float) -> void:
 	player.set_look(atan2(-to.x, -to.z), -0.027)
 
 
+static func ignite_wreck(coupe: Coupe) -> void:
+	coupe.burn()
+	FX.ignite(coupe)
+	var obstacle := StaticBody3D.new()
+	obstacle.collision_layer = Game.LAYER_PROP
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.05, 1.02, 4.44)
+	shape.shape = box
+	shape.position.y = 0.51
+	obstacle.add_child(shape)
+	coupe.add_child(obstacle)
+
+
 func _blast() -> void:
 	if _cue(BLAST):
 		car.position = WRECK
-		car.burn()
+		ignite_wreck(car)
 		motor.stop()
 		exhaust.emitting = false
 		missile.hide()
 		Audio._music.volume_db = -42
 		Audio.play("explosion_big", 4, 0)
+		player.fury = 1.0
+		Game.hud.start_rage(false)
 		Game.hud.white_flash(0.41)
-		FX.ignite(car)
-		var obstacle := StaticBody3D.new()
-		obstacle.collision_layer = Game.LAYER_PROP
-		var shape := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(2.05, 1.02, 4.44)
-		shape.shape = box
-		shape.position.y = 0.51
-		obstacle.add_child(shape)
-		car.add_child(obstacle)
 	if _cue(BLAST+0.49):
 		Audio.play("explosion_far", 1.0, 0.0)
 	var hop := clampf((t-BLAST)/0.83, 0, 1)

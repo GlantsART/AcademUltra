@@ -1,6 +1,6 @@
 class_name Player
 extends CharacterBody3D
-## First-person student Anton: fast Ultrakill-like movement, dash with i-frames, two guns.
+## First-person student Anton: fast movement, dash with i-frames and weapon slots.
 
 signal died(cause: String)
 
@@ -79,6 +79,9 @@ var camera: Camera3D
 var weapons: Weapons
 var piss: Piss
 var duel: Node
+var rage: Node
+var fury := 0.0
+var breath_clock := 0.0
 var _weapon_commands: Array[Callable] = []
 var controls_enabled := false:
 	set(value):
@@ -311,6 +314,8 @@ func set_look(yaw: float, pitch := 0.0) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_dead:
 		return
+	if rage and rage.handle_input(event):
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled and mount:
 		mount.aim_input((event as InputEventMouseMotion).relative)
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and controls_enabled:
@@ -337,10 +342,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			_weapon_commands.append(weapons.switch_to.bind(0))
 		elif event.is_action_pressed("weapon_2"):
 			_weapon_commands.append(weapons.switch_to.bind(1))
+		elif event.is_action_pressed("weapon_3"):
+			_weapon_commands.append(weapons.switch_to.bind(Weapons.SPECIAL_SLOT))
 		elif event is InputEventMouseButton and event.pressed:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				_weapon_commands.append(weapons.switch_to.bind(1 - weapons.current))
+				var step := 1 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+				_weapon_commands.append(weapons.switch_to.bind(posmod(weapons.current + step, weapons.models.size())))
 		if event.is_action_pressed("reload"):
 			_weapon_commands.append(weapons.reload)
 
@@ -354,6 +362,9 @@ func _physics_process(delta: float) -> void:
 	if duel:
 		rotation.y = _yaw
 		duel.step(delta)
+		return
+	if rage and rage.busy():
+		rage.step(delta)
 		return
 	if mount:
 		_mounted_step(delta)
@@ -411,6 +422,8 @@ func _physics_process(delta: float) -> void:
 			_step_acc = 0.0
 			Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
+	if rage and controls_enabled and rage.try_grab(_dash_t > 0.0 or dash_ended):
+		return
 	if controls_enabled and Game.is_playing() and Input.is_action_pressed("piss"):
 		piss.advance(delta, _eye_y, camera)
 	else:
@@ -732,13 +745,21 @@ func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
 	_eye_y = lerpf(_eye_y, EYE_CROUCH if _crouched else EYE_HEIGHT, minf(delta * 14.0, 1.0))
 	head.position.y = _eye_y + bob * (0.0 if _sliding else 1.0) - _land_dip + (Scooter.DECK_Y if vehicle else 0.0)
 	var tilt := -input.x * (0.07 if _sliding else 0.035)
+	if fury > 0:
+		# The breath moves the sight and the shot together, never the saved aim.
+		breath_clock += delta
+		var t := breath_clock
+		var breath := sin(5.5*t) - 0.24*sin(11*t)
+		head.position.y += fury * (0.046*breath + 0.005*sin(23*t))
+		head.rotation.x += fury * (0.012*breath + 0.003*sin(27*t))
+		roll += fury * (0.025*sin(3.1*t) + 0.01*sin(14*t))
 	camera.rotation.z = lerpf(camera.rotation.z, tilt + roll, delta * 8.0)
 	var fov_goal := _fov_base + (12.0 if _slam else 7.0 if _sliding else 0.0) + sin(_drunk_t * 0.8) * 2.5 * drunk
 	if vehicle:
 		fov_goal += 8.0 * clampf(_ride_speed / RIDE_MAX, 0.0, 1.0)
 	camera.fov = lerpf(camera.fov, fov_goal, delta * 6.0)
 	_trauma = maxf(_trauma - delta * 1.6, 0.0)
-	var s := _trauma * _trauma
+	var s := _trauma * _trauma * (1.0 + 0.55*fury)
 	camera.h_offset = randf_range(-1, 1) * 0.08 * s
 	camera.v_offset = randf_range(-1, 1) * 0.08 * s
 	weapons.sway(_look_delta, hspeed / WALK, _bob_t, delta)

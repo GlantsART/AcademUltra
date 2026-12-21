@@ -25,7 +25,7 @@ extends Node
 ##   --walkin  with --mission=5: opens the bar's door and walks down to the counter by himself, drinks
 ##   --god  grannies cannot kill him (route and ride tests)
 ##   --navprobe=N  at frame N: the navigation round the bar's door and stairs, and a path from the street to the bar
-##   --mission=1..N|yarche|button|escape|drive  start right before that part of the story (skips the intro;
+##   --mission=1..N|rage|yarche|button|escape|drive  start right before that part of the story (skips the intro;
 ##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 ## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
@@ -458,19 +458,17 @@ func _flow_test(d: Director, p: Player) -> void:
 		print("FLOW frame=%d phase=%d arena=%s front_cleared=%s budget=%d kills=%d/%d alive=%d crowd=%s in_store=%s" % [
 			frame, d.phase, d.arena_active, d._front_cleared, d.arena_budget, d.arena_kills, d.arena_target,
 			d.alive_count(), d._crowd_spawned, Game.map.in_yarche(p.global_position)])
-	# kill the front wave as it arrives
+	# Fast-forward each pack for the short escape smoke test. The separate
+	# yarche_balance scenario plays the entire raid at combat speed.
 	if d.phase == Director.Phase.ROUTE and d.arena_active and frame % 10 == 0:
-		for g in d.grannies:
-			if is_instance_valid(g) and g.is_alive():
-				g.take_hit("Head", 100.0, Vector3.FORWARD, g.global_position)
+		d.raid.delay = 0.0
+		for g in d._living:
+			if g.raider:
+				g.take_hit("Head", Granny.HEAVY_HP, Vector3.FORWARD, g.global_position)
 				break
-	if d.phase == Director.Phase.ROUTE and d._front_cleared and not args.has("_door"):
-		args["_door"] = frame
-		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
-	if d.phase == Director.Phase.ROUTE and args.has("_door") and frame == int(args["_door"]) + 10:
-		d._advance()   # (the door waypoint is behind him now)
 	if d.phase == Director.Phase.BUTTON and not args.has("_btn"):
 		args["_btn"] = frame
+		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
 	if args.has("_btn") and frame == int(args["_btn"]) + 60:
 		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
 		d.on_interact()
@@ -664,6 +662,9 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	var key := value.to_lower()
 	var last := m.waypoints.size() - 1
 	var idx := -1
+	if key == "rage":
+		start_rage(d)
+		return true
 	if key == "6" and not args.has("ride"):
 		idx = m.waypoints.find_custom(func(w): return w.get("id") == "dom_uchenyh")
 	elif key.is_valid_int() and int(key) >= 1 and int(key) <= last + 1:
@@ -671,7 +672,7 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	elif key == "yarche":
 		idx = last
 	elif not ["button", "escape", "drive"].has(key):
-		push_warning("--mission='%s' is unknown. Use 1..%d, yarche, button, escape or drive. Normal start." % [value, last + 1])
+		push_warning("--mission='%s' is unknown. Use 1..%d, rage, yarche, button, escape or drive. Normal start." % [value, last + 1])
 		return false
 	var door := m.yarche_door
 	var out := door - m.yarche.global_position   # from the store outwards, as in Director._front_point
@@ -712,6 +713,24 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 		d._spawn_escape_crowd()
 		d._enter_car()
 	return true
+
+
+## Jump directly to the smouldering car without playing the duel or the stunt.
+static func start_rage(d: Director) -> void:
+	const Rescue := preload("res://scripts/sonya_rescue.gd")
+	d.skip_intro(d.map.waypoints.find_custom(func(w): return w.get("id") == "dom_uchenyh"))
+	d.start_duel()
+	var front: Vector3 = d.mission.front
+	var plaza := Transform3D(Basis(Vector3.UP.cross(front), Vector3.UP, front), d.mission.center)
+	var coupe := Rescue.Coupe.new()
+	d.get_parent().add_child(coupe)
+	coupe.global_transform = plaza * Transform3D(Basis(Vector3.UP, -PI/2), Rescue.WRECK)
+	Rescue.ignite_wreck(coupe)
+	d.player.global_position = plaza * Rescue.GROUND + Vector3.UP*0.1
+	d.player.velocity = Vector3.ZERO
+	var dir := coupe.global_position - d.player.global_position
+	d.player.set_look(atan2(-dir.x, -dir.z), -0.12)
+	d.mission.start_rage(coupe)
 
 
 ## Puts the player on a free spot near `pos` and looks at `focus`. False (and a warning) if there is none.

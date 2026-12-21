@@ -3,14 +3,16 @@ extends Node
 const Duel := preload("res://scripts/duel.gd")
 const View := preload("res://scripts/duel_view.gd")
 const SonyaRescue := preload("res://scripts/sonya_rescue.gd")
+const Rage := preload("res://scripts/mission_rage.gd")
 const M := Duel.Move
 const R := Duel.Result
 const RADIUS := 5.45
 const CROWD := 38
 const SOAK_TIME := 3.0
 const LINES := ["anton_duel_1", "anton_duel_2", "anton_duel_3"]
-enum Stage { APPROACH, SHOOT, PUSH, FALL, INTRO, FIGHT, DOWN, RUSH, LAUNCHER, GRIEF, LOST }
+enum Stage { APPROACH, SHOOT, PUSH, FALL, INTRO, FIGHT, DOWN, RUSH, LAUNCHER, GRIEF, RAGE, LOST }
 var rescue: SonyaRescue
+var rage: Rage
 var stage := Stage.APPROACH
 var director: Director
 var wave: Array[Granny] = []
@@ -54,12 +56,14 @@ func begin(d: Director, at: Vector3, toward: Vector3, skip: bool) -> void:
 
 
 func goal() -> Vector3:
+	if rage:
+		return rage.wreck.global_position
 	if stage == Stage.LAUNCHER and is_instance_valid(rescue.gunner):
 		return rescue.gunner.global_position
 	return center + front * 12.3
 
 
-func tick(_delta: float) -> void:
+func tick(delta: float) -> void:
 	if stage == Stage.APPROACH and Director._flat_dist(player.global_position, goal()) < 2.2:
 		stage = Stage.SHOOT
 		director._marker.visible = false
@@ -88,9 +92,21 @@ func tick(_delta: float) -> void:
 			_push()
 	elif stage == Stage.LAUNCHER:
 		if not is_instance_valid(rescue.gunner) or not rescue.gunner.is_alive():
+			start_rage(rescue.car)
 			stage = Stage.GRIEF
-			Game.hud.set_objective("Соня…")
-			rescue.mourn(director.finish_mission)
+			rescue.mourn(func(): stage = Stage.RAGE)
+	elif rage:
+		rage.tick(delta, stage == Stage.RAGE)
+
+
+func start_rage(wreck: Node3D) -> void:
+	stage = Stage.RAGE
+	if not view.is_inside_tree():
+		player.camera.add_child(view)
+	view.hide()
+	rage = Rage.new()
+	add_child(rage)
+	rage.begin(director, wreck, view)
 
 
 func _take_control() -> void:

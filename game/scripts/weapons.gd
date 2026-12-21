@@ -1,11 +1,14 @@
 class_name Weapons
 extends Node3D
-## First-person shotgun + AK-74. Infinite reserve ammo, magazines need reloading.
+## The two regular guns have infinite reserve ammo. Slot three is a finite pickup.
 
 signal ammo_changed(weapon_name: String, mag: int, mag_size: int, reloading: bool)
 
 const VIEW_SHADER := preload("res://scripts/viewmodel.gdshader")
 const FLASH_SHADER := preload("res://scripts/flash.gdshader")
+const Special := preload("res://scripts/raid_weapon.gd")
+const SPECIAL_SLOT := 2
+var special: Special
 
 const DEFS := [
 	{
@@ -126,10 +129,14 @@ func _prepare_viewmodel(n: Node) -> void:
 
 
 func def() -> Dictionary:
+	if current == SPECIAL_SLOT:
+		return Special.DEFS[special.held]
 	return DEFS[current]
 
 
 func _cancel_animation() -> void:
+	if current == SPECIAL_SLOT:
+		special.stop()
 	_reload_t = -1.0
 	_pump_t = -1.0
 	_reset_parts()
@@ -146,7 +153,7 @@ func set_holstered(value: bool) -> void:
 
 
 func switch_to(i: int) -> void:
-	if _holstered or i == current or _switch_t > 0.0 or (one_handed and i != 0):
+	if i < 0 or i >= models.size() or _holstered or i == current or _switch_t > 0.0 or (one_handed and i != 0):
 		return
 	_cancel_animation()
 	models[current].visible = false
@@ -155,6 +162,24 @@ func switch_to(i: int) -> void:
 	_switch_t = 0.3
 	_cooldown = maxf(_cooldown, 0.25)
 	Audio.play("weapon_switch", -6.0)
+	_emit_ammo()
+
+
+func equip_special(item: int) -> void:
+	_cancel_animation()
+	models[current].hide()
+	if not special:
+		special = Special.new()
+		add_child(special)
+		models.append(special)
+		mags.append(0)
+		_parts.append({})
+	current = SPECIAL_SLOT
+	special.equip(item)
+	special.show()
+	_switch_t = 0.3
+	_cooldown = 0.25
+	Audio.play("weapon_switch", -4)
 	_emit_ammo()
 
 
@@ -177,6 +202,8 @@ func _reload_time() -> float:
 
 
 func reload() -> void:
+	if current == SPECIAL_SLOT:
+		return
 	var d := def()
 	if _holstered or _reload_t >= 0.0 or mags[current] >= int(d["mag"]):
 		return
@@ -202,7 +229,12 @@ func _physics_process(delta: float) -> void:
 			_reset_parts()
 			_emit_ammo()
 
-	if player and player.controls_enabled and not player.duel and player.mount == null and not _holstered and _reload_t < 0.0 and _switch_t <= 0.0:
+	var ready_to_fire := player != null and player.controls_enabled and not player.duel and player.mount == null and not _holstered and _reload_t < 0.0 and _switch_t <= 0.0
+	if current == SPECIAL_SLOT:
+		if special.trigger(delta, ready_to_fire and _cooldown <= 0.0):
+			_emit_ammo()
+		return
+	if ready_to_fire:
 		var clicked: bool = Input.is_action_just_pressed("fire")
 		var want: bool = clicked or (bool(d["auto"]) and Input.is_action_pressed("fire"))
 		if want and _cooldown <= 0.0:
@@ -241,10 +273,28 @@ func _first_shot_log(stage: String, id: String, extra := "") -> void:
 	print("FIRST_SHOT %s id=%s t=%d%s" % [stage, id, Time.get_ticks_msec(), extra])
 
 
-func _fire() -> void:
-	var d := def()
-	var wid := String(d["id"])
-	var trace := _first_shot_begin(wid)
+func draw_reaction_shotgun() -> void:
+	set_holstered(false)
+	_switch_t = 0.0
+	switch_to(0)
+	_switch_t = 0.22
+	if mags[0] == 0:
+		mags[0] = 1
+		Audio.play("shotgun_reload", -5.0)
+
+
+## Aimed by the mission after a close grab. Reuse the normal weapon animation,
+## report and ammunition without triggering movement from a downward shot.
+func fire_reaction_shot(g: Granny, point: Vector3) -> void:
+	var muzzle := _shot_effects(def())
+	var dir := player.camera.global_position.direction_to(point)
+	Effects.tracer(muzzle, point)
+	g.take_hit("Torso", Granny.GIB_DAMAGE, dir, point)
+	g.knockback(dir, 12.0)
+	_emit_ammo()
+
+
+func _shot_effects(d: Dictionary) -> Vector3:
 	_cooldown = float(d["interval"])
 	mags[current] -= 1
 	_kick = float(d["kick"])
@@ -265,6 +315,14 @@ func _fire() -> void:
 	_flash_light.global_position = muzzle.global_position
 	_flash_light.light_energy = 4.0
 	_flash_t = 0.05
+	return muzzle.global_position
+
+
+func _fire() -> void:
+	var d := def()
+	var wid := String(d["id"])
+	var trace := _first_shot_begin(wid)
+	var muzzle := _shot_effects(d)
 	if trace and OS.is_stdout_verbose():
 		_first_shot_log("pre_rays", wid)
 
@@ -310,7 +368,7 @@ func _fire() -> void:
 				else:
 					Effects.sparks(res.position, res.normal)
 		if d["id"] == "ak74" or i % 3 == 0:
-			Effects.tracer(muzzle.global_position, end)
+			Effects.tracer(muzzle, end)
 	if trace and OS.is_stdout_verbose():
 		_first_shot_log("post_rays", wid, " hits=%d" % hits.size())
 	# apply grouped damage so a shotgun blast acts as one big hit per body part
@@ -451,6 +509,12 @@ func _animate(delta: float) -> void:
 
 func _emit_ammo() -> void:
 	var d := def()
+	if current == SPECIAL_SLOT:
+		var left := special.remaining()
+		mags[current] = ceili(left)
+		ammo_changed.emit(d.title, mags[current], int(d.capacity), false)
+		Game.hud.set_special(d.title, special.readout(), left / d.capacity)
+		return
 	ammo_changed.emit(String(d["title"]), mags[current], int(d["mag"]), _reload_t >= 0.0)
 	if Game.hud:
 		Game.hud.set_ammo(String(d["title"]), mags[current], int(d["mag"]), _reload_t >= 0.0)

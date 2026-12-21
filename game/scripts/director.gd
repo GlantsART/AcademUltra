@@ -17,8 +17,12 @@ const MEETING_NOTICE := 18.0     # they notice him this close
 const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from this close starts the fight
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
-const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
+const Raid := preload("res://scripts/yarche_raid.gd")
+const FRONT_EXTRA := Raid.TOTAL
 const FRONT_RADIUS := 15.0
+const AVENUE_GROUPS := [3, 2, 4, 1]
+const AVENUE_FIRST_DISTANCE := 22.0
+const AVENUE_GROUP_DISTANCE := 28.0
 const CROWD_SIZE := 32           # waiting outside when the player leaves the store
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
@@ -58,12 +62,20 @@ var mission: Node = null        # MissionAltar / MissionDorm / MissionBar while 
 var scooter: Scooter = null     # the yellow scooter, once the bar stage has given it to him
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
+var raid: Raid
 var _front_cleared := false
 var _crowd_spawned := false
 var _despawn_t := 1.0
 var timer_left := ESCAPE_TIME
 var elapsed := 0.0          # time since the call ended
 var _spawn_t := 3.0
+var _avenue_anchor := Vector3.ZERO
+var _avenue_distance := AVENUE_FIRST_DISTANCE
+var _avenue_group := 0
+var _avenue_group_start := 0
+var _avenue_heading := Vector3.ZERO
+var _avenue_next_side := -1.0
+var _avenue_retry := 0.0
 var _outside_t := 0.0
 var _ambush_done := false
 var _marker: MeshInstance3D
@@ -246,8 +258,12 @@ func _process(delta: float) -> void:
 		Phase.ROUTE:
 			if mission:
 				mission.tick(delta)
-			if arena_active:
+			if _front_stage:
+				raid.tick(delta)
+			elif arena_active:
 				_arena_spawn(delta)
+			elif _is_store_wp() and not _front_cleared:
+				_avenue_spawn(delta)
 			elif player.vehicle and mission == null and _is_ride_wp():
 				_ride_spawn(delta)
 				_despawn_strays(delta)
@@ -259,7 +275,8 @@ func _process(delta: float) -> void:
 		Phase.BUTTON:
 			# the store is quiet: nobody spawns until the button is pressed and he is back outside
 			var near := player.global_position.distance_to(map.red_button.global_position) < 2.8
-			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else "")
+			var prompt := raid.prompt() if raid else ""
+			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else prompt)
 			_forest_check(delta)
 		Phase.ESCAPE_FOOT, Phase.DRIVE:
 			_escape_logic(delta)
@@ -279,7 +296,7 @@ func _route_logic() -> void:
 		return
 	if arena_active:
 		# no granny counter: the point is clear when every one of them is dead
-		if arena_budget <= 0 and alive_count() == 0:
+		if arena_budget <= 0 and _arena_alive_count() == 0:
 			arena_active = false
 			_reset_arena_tuning()
 			Audio.play("hint", -2.0, 0.0)
@@ -288,8 +305,9 @@ func _route_logic() -> void:
 			elif _front_stage:
 				_front_stage = false
 				_front_cleared = true
-				Game.hud.flash_message("Площадка чиста! Заходи в «Ярче!»")
-				_show_waypoint()
+				Game.hud.set_prompt("")
+				# He may already be inside, even standing at the button.
+				_advance()
 			else:
 				Game.hud.flash_message("Точка зачищена!")
 				_advance()
@@ -319,9 +337,11 @@ func _route_logic() -> void:
 			start_duel()
 			return
 		if _is_store_wp() and not _front_cleared:
+			player.fury = 0.0
+			Game.hud.end_rage()
 			_start_arena(pos, FRONT_EXTRA, true)
-			_show_clear_objective()
-			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
+			Game.hud.set_objective("Отбей нападение на «Ярче!»")
+			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 			return
 		if k > 0:
 			if player.vehicle:
@@ -446,6 +466,12 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	arena_center = center
 	_front_stage = front
 	arena_kills = 0
+	_marker.visible = false
+	Audio.play("granny_scream_2", 0.0, 0.0)
+	if front:
+		arena_target = k
+		raid.begin()
+		return
 	var adopted := 0
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
@@ -456,10 +482,8 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 			adopted += 1
 		else:
 			g.queue_free()
-	arena_target = adopted + k if front or not keep.is_empty() else maxi(k, adopted)
+	arena_target = adopted + k if not keep.is_empty() else maxi(k, adopted)
 	arena_budget = arena_target - adopted
-	_marker.visible = false
-	Audio.play("granny_scream_2", 0.0, 0.0)
 	_spawn_arena_pack(mini(arena_first, arena_budget))
 	_arena_wave_t = 2.0
 
@@ -534,6 +558,18 @@ func _show_waypoint() -> void:
 		scooter = map.mission_props["bar"]["scooter"]   # (continuing from a save past the bar)
 	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
+		if not raid:
+			raid = Raid.new(self)
+		_avenue_anchor = player.global_position
+		_avenue_distance = AVENUE_FIRST_DISTANCE
+		_avenue_group = 0
+		_avenue_group_start = _spawn_order + 1
+		_avenue_heading = Vector3.ZERO
+		_avenue_next_side = -1.0
+		_avenue_retry = 0.0
+		player.fury = 0.78
+		Game.hud.start_rage(false)
+		Game.hud.rage.border.hide()
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
 		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
 	else:
@@ -703,6 +739,147 @@ func _ambient_spawn(delta: float) -> void:
 			spawn_granny(s, 0, Granny.S.WANDER)
 
 
+## Spawn the next encounter once Anton has made room for it along the route.
+func _avenue_spawn(delta: float) -> void:
+	var at := player.global_position
+	var travel := player.velocity.slide(Vector3.UP)
+	_avenue_retry -= delta
+	if not player.controls_enabled or travel.length_squared() < 9.0 or _avenue_retry > 0:
+		return
+	if _flat_dist(at, _avenue_anchor) < _avenue_distance or _flat_dist(at, _front_point()) < 32:
+		return
+	# Use the previous group's original approach direction. A sidestep or
+	# camera turn can't make the group count as passed.
+	for g: Granny in nearby_grannies(at, 32):
+		if g.on_avenue and g.spawn_order >= _avenue_group_start and (at-g.global_position).dot(_avenue_heading) < 8:
+			return
+	_avenue_retry = 0.4
+	var ahead := travel.normalized()
+	var side := ahead.cross(Vector3.UP) * _avenue_next_side
+	var first := _spawn_order + 1
+	var count: int = AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]
+	if _spawn_avenue_group(at, ahead, side, count):
+		_avenue_next_side *= -1.0
+	elif _flat_dist(at, _avenue_anchor) < _avenue_distance + 12 or not _spawn_avenue_group(at, ahead, -side, count):
+		return
+	_avenue_anchor = at
+	_avenue_distance = AVENUE_GROUP_DISTANCE
+	_avenue_heading = ahead
+	_avenue_group_start = first
+	_avenue_group += 1
+
+
+func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) -> bool:
+	var spawned := 0
+	var entries := _spots_near(at, 18.0, 49.0)
+	var focus := at + ahead*27.0 + side*13.0
+	entries.sort_custom(func(a: int, b: int):
+		var left: Vector3 = map.spots[a][0]
+		var right: Vector3 = map.spots[b][0]
+		return left.distance_squared_to(focus) < right.distance_squared_to(focus))
+	for i in entries:
+		var entry: Array = map.spots[i]
+		var pos: Vector3 = entry[0]
+		if (pos-at).dot(ahead) < 14 or (pos-at).dot(side) < 5:
+			continue
+		var yaw: float = entry[1]
+		var bench: bool = entry[2] == 1
+		var out := Vector3(sin(yaw), 0, cos(yaw))
+		var along := Vector3(out.z, 0, -out.x)
+		for j in mini(size - spawned, 2 if bench else 3):
+			var offset := along * (1.15 if j == 1 else -1.15 if j == 2 else 0.0)
+			var seat := pos + out * (-0.7 if bench else 0.8) + offset
+			var g := _spawn_avenue_entry(at, ahead, side, seat, true)
+			if not g:
+				continue
+			g.rotation.y = yaw + (0.0 if bench else PI)
+			if bench:
+				_spot_used[i] = Time.get_ticks_msec()
+				g.state = Granny.S.WANDER
+				g.seated = true
+				g.wake_delay = randf_range(0.28, 0.68)
+			spawned += 1
+		if spawned == size:
+			return true
+	# Without a door or bench, use a walkable spot screened by a building or
+	# other solid cover. Never fill the missing places in the middle of the road.
+	for attempt in 54:
+		var pos := at + ahead * randf_range(19, 36) + side * randf_range(8, 24)
+		pos.y = 0
+		if _spawn_avenue_entry(at, ahead, side, pos, false):
+			spawned += 1
+			if spawned == size:
+				break
+	return spawned > 0
+
+
+func _spawn_avenue_entry(at: Vector3, ahead: Vector3, side: Vector3, pos: Vector3, marked: bool) -> Granny:
+	var spot := _snap_nav(pos)
+	if spot == Vector3.INF or spot.distance_squared_to(pos) > 3.0*3.0:
+		return null
+	var offset := spot - at
+	if offset.dot(ahead) < 14 or offset.dot(side) < 5 or absf(offset.y) > 2.0:
+		return null
+	if not map.in_town(spot) or map.in_yarche(spot, 4) or not nearby_grannies(spot, 1.05 if marked else 2.4).is_empty():
+		return null
+	if not _avenue_entry_hidden(spot, marked):
+		return null
+	var exit := _avenue_entry_exit(spot, at, ahead, side)
+	if exit == Vector3.INF:
+		return null
+	var g := spawn_granny(spot)
+	g.on_avenue = true
+	if exit != at:
+		g.goal_override = exit
+		g.avenue_entry_time = 6.0
+	g.look_at(Vector3(at.x, spot.y, at.z))
+	return g
+
+
+func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector3) -> Vector3:
+	if map.is_nav_ready:
+		var nav := map.get_world_3d().navigation_map
+		var path := NavigationServer3D.map_get_path(nav, spot, at, true)
+		if not path.is_empty() and path[-1].distance_squared_to(at) <= 4.0*4.0:
+			return at
+	if _avenue_path_clear(spot, at):
+		return at
+	# Fast mission starts can reach the street before the navigation bake.
+	# In that case find a corner with a straight way out to the player's lane.
+	var depth := (spot-at).dot(ahead)
+	for shift: float in [-6, 0, 6, -12, 12]:
+		for lateral: float in [2, 5, 9]:
+			var exit := at + ahead * maxf(8, depth+shift) + side*lateral
+			exit.y = spot.y
+			if _avenue_path_clear(spot, exit) and _avenue_path_clear(exit, at):
+				return exit
+	return Vector3.INF
+
+
+func _avenue_path_clear(a: Vector3, b: Vector3) -> bool:
+	var space := player.get_world_3d().direct_space_state
+	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * Granny.BODY_RADIUS
+	for shift: Vector3 in [-edge, edge]:
+		var lift := Vector3.UP * 0.72 + shift
+		var ray := PhysicsRayQueryParameters3D.create(a+lift, b+lift, Game.LAYER_WORLD | Game.LAYER_PROP)
+		if not space.intersect_ray(ray).is_empty():
+			return false
+	return true
+
+
+func _avenue_entry_hidden(spot: Vector3, marked: bool) -> bool:
+	var camera := player.camera
+	var space := player.get_world_3d().direct_space_state
+	for h: float in [0.42, 1.48]:
+		var point := spot + Vector3.UP*h
+		if marked and not camera.is_position_in_frustum(point):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(camera.global_position, point, Game.LAYER_NAV)
+		if space.intersect_ray(ray).is_empty():
+			return false
+	return true
+
+
 ## Strays that fell far behind and are out of sight disappear instead of trailing along.
 func _despawn_strays(delta: float) -> void:
 	_despawn_t -= delta
@@ -712,6 +889,8 @@ func _despawn_strays(delta: float) -> void:
 	var pp := player.global_position
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive() or g.arena or _meeting.has(g):
+			continue
+		if g.on_avenue or g.wreck_target:
 			continue
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
@@ -734,13 +913,23 @@ func _is_behind(p: Vector3) -> bool:
 	return to_obj.normalized().dot(to_p.normalized()) < -0.2
 
 
+func _arena_alive_count() -> int:
+	if not _front_stage:
+		return alive_count()
+	var count := 0
+	for g in _living:
+		if g.raider:
+			count += 1
+	return count
+
+
 func _arena_spawn(delta: float) -> void:
 	if arena_budget <= 0:
 		return
 	if arena_hold > 0.0:
 		arena_hold -= delta
 		return
-	var alive := alive_count()
+	var alive := _arena_alive_count()
 	if alive <= arena_hurry:
 		_arena_wave_t = minf(_arena_wave_t, 0.8)   # don't leave him standing in an empty yard
 	_arena_wave_t -= delta
@@ -757,10 +946,6 @@ func _arena_spawn(delta: float) -> void:
 ## A pack runs in from one side; the next pack picks another side.
 func _spawn_arena_pack(n: int) -> void:
 	var base := randf() * TAU
-	if _front_stage and map.yarche:
-		# never from inside or behind the store
-		var out := map.yarche_door - map.yarche.global_position
-		base = atan2(out.z, out.x) + randf_range(-1.3, 1.3)
 	if arena_spawner.is_valid():
 		for i in n:
 			if arena_budget <= 0:
@@ -976,8 +1161,8 @@ func spawn_arena_granny(pos: Vector3) -> Granny:
 	return g
 
 
-func on_granny_killed(_g: Granny) -> void:
-	if arena_active:
+func on_granny_killed(g: Granny) -> void:
+	if arena_active and (not _front_stage or g.raider):
 		arena_kills += 1
 
 
@@ -1122,6 +1307,8 @@ func _forest_ambush() -> void:
 # ------------------------------------------------------------------ button / escape
 
 func on_interact() -> void:
+	if (_front_stage or phase == Phase.BUTTON) and raid and raid.interact():
+		return
 	if phase == Phase.ROUTE and mission and mission.interact():
 		return
 	if phase == Phase.ROUTE and _scooter_interact():
@@ -1229,6 +1416,7 @@ func _escape_trickle(delta: float) -> void:
 
 func _enter_car() -> void:
 	phase = Phase.DRIVE
+	player.weapons.set_holstered(true)
 	Game.set_state(Game.State.DRIVE)
 	Game.hud.set_prompt("")
 	player.controls_enabled = false
