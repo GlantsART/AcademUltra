@@ -8,6 +8,17 @@ const BLAST_DURATION := 7.5
 const BLAST_SOUND := "explosion_finale"  # Stereo mix includes the front passing the camera at +4.53 s.
 const BLAST_DB := 0.0  # mastered to -1 dBTP; the wind at -20 dB still fits under full scale
 const FOOT_DB := -8.0  # on foot the death sounds and music_death play on top of the blast
+## The volumetric cloud is rendered once (tools/blast/bake_blast.py runs res://tools/bake_blast.tscn) into a
+## VRAM-compressed texture array, so the shot no longer ray-marches it every frame. The JSON lists the crop
+## and the bake frame of each layer: dense while the fireball grows, sparse once the mushroom only drifts.
+const BAKED_ATLAS := "res://assets/blast/ending_blast.webp"
+const BAKED_INFO := "res://assets/blast/ending_blast.json"
+const BAKE_FPS := 30
+const BAKE_FRAMES := 229  # rendered frames 0 .. 7.6 s; the shot holds its last pose from 7.5 s
+const BAKE_SIZE := Vector2i(1600, 900)
+
+## Set by the bake tool before the ending starts: 1 renders the cloud colour, 2 its opacity.
+static var bake_pass := 0
 
 var map: MapBuilder
 var car: GetawayCar
@@ -21,6 +32,7 @@ var _trees: ShaderMaterial
 var _boomed := false
 var destroyed_count := 0
 var _impacts: Array[Vector2] = []  # distance (m), index in map.buildings
+var _bake_ages := PackedFloat32Array()  # age of every baked layer, increasing
 
 
 static func play(world: Node3D, m: MapBuilder, c: GetawayCar, did_win: bool) -> void:
@@ -154,37 +166,121 @@ func _prepare_blast() -> void:
 	mi.position = Vector3(0, 0, -5)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cam.add_child(mi)
+	if bake_pass > 0:
+		blast.set_shader_parameter("bake_pass", bake_pass)
+	elif map is AkademMap:
+		_prepare_baked()
+
+
+## Start loading the baked cloud (~60 MB of VRAM) when the countdown starts, so the ending does not wait for it.
+static func request_bake() -> void:
+	if ResourceLoader.exists(BAKED_ATLAS) and ResourceLoader.load_threaded_get_status(BAKED_ATLAS) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		ResourceLoader.load_threaded_request(BAKED_ATLAS)
+
+
+## Collect an unused request (no ending, or death on foot): the loader would otherwise keep it until exit.
+static func release_bake() -> void:
+	# Only a finished request: waiting for one still in flight would stall the restart, so the loader keeps that one.
+	var status := ResourceLoader.load_threaded_get_status(BAKED_ATLAS)
+	if status == ResourceLoader.THREAD_LOAD_LOADED or status == ResourceLoader.THREAD_LOAD_FAILED:
+		ResourceLoader.load_threaded_get(BAKED_ATLAS)
+
+
+## The baked layers only fit the district they were rendered for; the old test map, or a missing or
+## mismatched bake, keeps the live ray-march.
+func _prepare_baked() -> void:
+	# BAKED_INFO is plain data, exported through include_filter in export_presets.cfg, not as a resource.
+	if not ResourceLoader.exists(BAKED_ATLAS) or not FileAccess.file_exists(BAKED_INFO):
+		push_warning("EndingSequence: no baked cloud, ray-marching it live")
+		return
+	var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(BAKED_INFO))
+	var atlas: TextureLayered
+	if ResourceLoader.load_threaded_get_status(BAKED_ATLAS) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		atlas = load(BAKED_ATLAS) as TextureLayered
+	else:
+		atlas = ResourceLoader.load_threaded_get(BAKED_ATLAS) as TextureLayered
+	if not info is Dictionary or atlas == null:
+		push_warning("EndingSequence: no baked cloud, ray-marching it live")
+		return
+	var frames: Array = info.get("frames", [])
+	var crop: Array = info.get("crop", [])
+	var baked_size: Array = info.get("size", [0, 0])
+	if frames.is_empty() or frames.size() != atlas.get_layers() or crop.size() != 4 or Vector2i(int(baked_size[0]), int(baked_size[1])) != BAKE_SIZE:
+		push_warning("EndingSequence: the baked cloud does not match this build, ray-marching it live")
+		return
+	var poses := Image.create_empty(frames.size(), 4, false, Image.FORMAT_RGBAF)
+	for k in frames.size():
+		var age := minf(float(frames[k]) / BAKE_FPS, BLAST_DURATION)
+		_bake_ages.append(float(frames[k]) / BAKE_FPS)
+		var pose := _pose_at(age, Vector3.ZERO, 1.0)
+		poses.set_pixel(k, 0, Color(pose.basis.x.x, pose.basis.x.y, pose.basis.x.z))
+		poses.set_pixel(k, 1, Color(pose.basis.y.x, pose.basis.y.y, pose.basis.y.z))
+		poses.set_pixel(k, 2, Color(pose.basis.z.x, pose.basis.z.y, pose.basis.z.z))
+		var o := pose.origin
+		poses.set_pixel(k, 3, Color(o.x, o.y, o.z, tan(deg_to_rad(_fov_at(age)) * 0.5)))
+	var size := Vector2(BAKE_SIZE)
+	blast.set_shader_parameter("use_baked", true)
+	blast.set_shader_parameter("bake_atlas", atlas)
+	blast.set_shader_parameter("bake_poses", ImageTexture.create_from_image(poses))
+	blast.set_shader_parameter("bake_crop", Vector4(crop[0] / size.x, crop[1] / size.y, crop[2] / size.x, crop[3] / size.y))
+	blast.set_shader_parameter("bake_aspect", size.x / size.y)
+
+
+## The two baked layers around `age` and how far it is between them.
+func _bake_blend(age: float) -> void:
+	var hi := _bake_ages.bsearch(age, false)  # first layer later than age
+	var lo := clampi(hi - 1, 0, _bake_ages.size() - 1)
+	hi = mini(hi, _bake_ages.size() - 1)
+	var span := _bake_ages[hi] - _bake_ages[lo]
+	blast.set_shader_parameter("bake_layers", Vector2i(lo, hi))
+	blast.set_shader_parameter("bake_mix", clampf((age - _bake_ages[lo]) / span, 0.0, 1.0) if span > 0.0 else 0.0)
 
 
 ## All distances here are relative to the size of the town. The same moving front
 ## lights the snow, hits each block, then briefly buffets the retreating camera.
 func _frame_shot(age: float) -> void:
+	var p := _plume_at(age)
+	blast.set_shader_parameter("plume", Vector3(p.y, p.z, p.w))
+	blast.set_shader_parameter("wave", p.x)
+	blast.set_shader_parameter("age", age)
+	if not _bake_ages.is_empty():
+		_bake_blend(age)
+	if _trees:
+		_trees.set_shader_parameter("wave", p.x)
+	if age > 0.0 and destroyed_count < _impacts.size():
+		_destroy_buildings(radius * p.x)
+	cam.fov = _fov_at(age)
+	cam.global_transform = _pose_at(age, center, radius)
+
+
+## Front radius, height of the core, its horizontal size and the ball-to-vortex roll, in town radii.
+static func _plume_at(age: float) -> Vector4:
 	var seconds := maxf(age, 0.0)
 	var expansion := 1.0 - exp(-seconds * 3.25)
 	var wave := 0.33 * expansion + 0.585 * seconds
 	var lift := 0.19 * (1.0 - exp(-seconds * 2.0)) + 0.15 * seconds
 	var size := 0.037 + 0.315 * expansion + 0.066 * seconds
-	var roll := smoothstep(0.65, 3.9, seconds)
-	blast.set_shader_parameter("plume", Vector3(lift, size, roll))
-	blast.set_shader_parameter("wave", wave)
-	blast.set_shader_parameter("age", age)
-	if _trees:
-		_trees.set_shader_parameter("wave", wave)
-	if age > 0.0 and destroyed_count < _impacts.size():
-		_destroy_buildings(radius * wave)
+	return Vector4(wave, lift, size, smoothstep(0.65, 3.9, seconds))
 
+
+static func _fov_at(age: float) -> float:
+	return 55.0 - 4.0 * smoothstep(0.0, BLAST_DURATION, maxf(age, 0.0))
+
+
+## Camera pose at `age`; with at = 0 and scale = 1 it is in town radii from the epicentre.
+static func _pose_at(age: float, at: Vector3, scale: float) -> Transform3D:
+	var seconds := maxf(age, 0.0)
+	var p := _plume_at(age)
 	var approach := 1.0 - smoothstep(-COUNTDOWN, 0.0, age)
 	var pullback := smoothstep(0.0, BLAST_DURATION, seconds)
 	var distance := 2.38 + 0.26 * approach + 0.92 * pullback
 	var angle := -0.27 + age * 0.056
 	var height := 1.13 + 0.15 * approach - 0.17 * pullback
 	var orbit := Vector3(sin(angle) * distance, height, cos(angle) * distance)
-	var aim := Vector3(0.045 * roll, 0.02 + 0.65 * lift, 0.0)
-	var tremor := 0.008 * exp(-seconds * 2.1) + 0.015 * exp(-absf(wave - distance) * 9.0)
+	var aim := Vector3(0.045 * p.w, 0.02 + 0.65 * p.y, 0.0)
+	var tremor := 0.008 * exp(-seconds * 2.1) + 0.015 * exp(-absf(p.x - distance) * 9.0)
 	aim += Vector3(sin(seconds * 51.0), sin(seconds * 38.0), 0.0) * tremor
-	cam.fov = 55.0 - 4.0 * pullback
-	cam.global_position = center + orbit * radius
-	cam.look_at(center + aim * radius, Vector3.UP)
+	return Transform3D(Basis.IDENTITY, at + orbit * scale).looking_at(at + aim * scale, Vector3.UP)
 
 
 ## Queue impacts once, in metres from the epicentre. The building list stays fixed during the shot.
@@ -228,16 +324,21 @@ func _destroy_buildings(wave_r: float) -> void:
 func _sink(b: Node3D, dir: Vector3, depth: float, debris: bool) -> void:
 	if debris:
 		_shards(b, dir)
-	var dur := randf_range(2.2, 3.4)
+	# Seeded by the block's place, not randf(): the baked cloud is cut by these blocks while they sink,
+	# so every playthrough must sink them exactly as the bake did.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(b.global_position.round()))
+	var dur := rng.randf_range(2.2, 3.4)
+	var tilt := Vector3(rng.randf_range(-0.12, 0.12), 0.0, rng.randf_range(-0.12, 0.12))
 	var tw := b.create_tween().set_parallel(true)
 	tw.tween_property(b, "position", b.position + Vector3(0, -depth, 0) + dir * 6.0, dur).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(b, "rotation", b.rotation + Vector3(randf_range(-0.12, 0.12), 0.0, randf_range(-0.12, 0.12)), dur)
+	tw.tween_property(b, "rotation", b.rotation + tilt, dur)
 
 
 ## A single timer clears the fragments from each block after they fall through the snow.
 func _shards(b: Node3D, dir: Vector3) -> void:
 	var box := Models.local_aabb(b)
-	if box.size == Vector3.ZERO:
+	if box.size == Vector3.ZERO or bake_pass > 0:  # random fragments would differ between the bake passes
 		return
 	var grp := Node3D.new()
 	add_child(grp)

@@ -719,6 +719,8 @@ func _press_button() -> void:
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y - 0.06, 0.08)
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y, 0.2)
 	timer_left = ESCAPE_TIME
+	if map is AkademMap:
+		EndingSequence.request_bake()  # the baked cloud loads in the background while the clock runs
 	Audio.start_loop("siren_loop", -14.0)
 	Audio.play_music("music_drive_loop", true, -9.0)
 	Game.hud.show_timer(true)

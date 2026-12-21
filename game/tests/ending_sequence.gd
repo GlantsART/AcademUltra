@@ -126,6 +126,15 @@ func _foot_loss(d: Director) -> void:
 	await get_tree().create_timer(3.1).timeout
 	_check_cue(Audio.get_stream("music_death"), -12.0, -5.0)   # взрыв: -7 dB
 	_expect(String(Game.hud._big.text) == Game.TEXT_TIMEOUT, "надпись смерти: «%s»" % String(Game.hud._big.text))
+	# атлас облака грузится в фоне с нажатия кнопки, сам, без load_threaded_get (в тесте до смерти проходят
+	# считаные мс реального времени, в игре — десятки секунд); незабранный запрос на выходе Godot считает утечкой.
+	# Ждём без кадров: иначе игра успеет сама перезапуститься после экрана смерти.
+	var waited := Time.get_ticks_msec()
+	while ResourceLoader.load_threaded_get_status(EndingSequence.BAKED_ATLAS) == ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+			and Time.get_ticks_msec() - waited < 10000:
+		OS.delay_msec(10)
+	_expect(ResourceLoader.load_threaded_get_status(EndingSequence.BAKED_ATLAS) == ResourceLoader.THREAD_LOAD_LOADED,
+		"атлас облака догрузился в фоне за %d мс" % (Time.get_ticks_msec() - waited))
 	_finish(0)
 
 
@@ -251,6 +260,13 @@ func _loop(map: MapBuilder) -> void:
 	var wave := float(ending.blast.get_shader_parameter("wave"))
 	_expect(plume.x > 1.2 and plume.y > 0.75, "plume в конце: высота %.2f, радиус %.2f" % [plume.x, plume.y])
 	_expect(wave > 4.0, "wave в конце: %.2f" % wave)
+	# облако берётся из запечённого атласа (tools/blast/bake_blast.py), а не рэймарчится каждый кадр
+	var atlas := ending.blast.get_shader_parameter("bake_atlas") as TextureLayered
+	var layers_v: Variant = ending.blast.get_shader_parameter("bake_layers")
+	var layers: Vector2i = layers_v if layers_v is Vector2i else Vector2i(-1, -1)
+	_expect(ending.blast.get_shader_parameter("use_baked") == true and atlas != null, "облако из запечённого атласа: use_baked и bake_atlas заданы")
+	_expect(atlas != null and layers.y == atlas.get_layers() - 1 and layers.x == layers.y - 1,
+		"к концу финала смешиваются два последних слоя атласа: %s из %d" % [layers, atlas.get_layers() if atlas else 0])
 	# лес, снег и дороги — узлы под Landscape (AkademMap — единственная карта, её панорама всегда строится)
 	var land := ending.get_node_or_null("Landscape")
 	var forest := ending.find_children("EndingForest_*", "MultiMeshInstance3D", true, false)

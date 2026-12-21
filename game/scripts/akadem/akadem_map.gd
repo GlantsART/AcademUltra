@@ -78,6 +78,7 @@ func _wait_for_panorama() -> void:
 
 func _exit_tree() -> void:
 	_wait_for_panorama()
+	EndingSequence.release_bake()
 
 
 ## The debug shortcut can go straight to the ending without entering the car: then the panorama is built here.

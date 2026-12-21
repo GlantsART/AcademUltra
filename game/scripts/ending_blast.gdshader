@@ -12,6 +12,17 @@ uniform float radius;
 uniform float age = -3.0;
 uniform float wave;
 uniform vec3 plume; // height of the core, horizontal radius, transition from ball to vortex
+// Baked plume (EndingSequence.BAKED_ATLAS): each layer holds colour c / (1 + c) in RGB and opacity in A,
+// cropped to bake_crop of a frame rendered from the pose of that layer (bake_poses, one column per layer).
+// The script blends layers bake_layers.x and .y by bake_mix. bake_pass > 0 renders the layers instead: 1 colour, 2 opacity.
+uniform int bake_pass = 0;
+uniform bool use_baked = false;
+uniform sampler2DArray bake_atlas : filter_linear, repeat_disable;
+uniform sampler2D bake_poses : filter_nearest, repeat_disable;
+uniform vec4 bake_crop = vec4(0.0, 0.0, 1.0, 1.0);
+uniform ivec2 bake_layers;
+uniform float bake_mix;
+uniform float bake_aspect = 1.7777778;
 
 const vec3 SUN = vec3(0.587, 0.407, -0.700);
 const vec3 AMBER = vec3(1.0, 0.31, 0.062);
@@ -116,13 +127,14 @@ vec3 radiance(vec3 p, vec3 field, float light) {
 
 // Intersect a finite cylinder first. March only the interval between the
 // entrance and the nearest building or hillside, integrating front to back.
-vec3 draw_plume(vec3 scene, vec3 eye, vec3 ray, float limit, float jitter) {
+// Returns the emitted light and the remaining transmittance.
+vec4 march_plume(vec3 eye, vec3 ray, float limit, float jitter) {
 	float bound = 1.57 * plume.y + 0.13 * plume.z;
 	float a = dot(ray.xz, ray.xz);
 	float b = dot(eye.xz, ray.xz);
 	float det = b * b - a * (dot(eye.xz, eye.xz) - bound * bound);
 	if (det <= 0.0) {
-		return scene;
+		return vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	float t = max(0.0, (-b - sqrt(det)) / a);
 	float end = min(limit, (-b + sqrt(det)) / a);
@@ -154,7 +166,50 @@ vec3 draw_plume(vec3 scene, vec3 eye, vec3 ray, float limit, float jitter) {
 		// Skip empty space away from the turbulent boundary.
 		t += max(dt, (-field.x - 0.12) * 0.19 * plume.y);
 	}
-	return sum + scene * transmittance;
+	return vec4(sum, transmittance);
+}
+
+float to_linear(float c) {
+	return c * (c * (c * 0.305306 + 0.682171) + 0.012523);
+}
+
+// One baked layer, rendered from the pose stored in its column. Rays are reprojected through the point
+// where they pass the plume axis, so the camera shake and any screen aspect line up with the bake.
+vec4 baked_layer(int k, vec3 eye, vec3 ray) {
+	vec3 bx = texelFetch(bake_poses, ivec2(k, 0), 0).xyz;
+	vec3 by = texelFetch(bake_poses, ivec2(k, 1), 0).xyz;
+	vec3 bz = texelFetch(bake_poses, ivec2(k, 2), 0).xyz;
+	vec4 from = texelFetch(bake_poses, ivec2(k, 3), 0);
+	float a = dot(ray.xz, ray.xz);
+	float along = a > 1e-6 ? max(-dot(eye.xz, ray.xz) / a, 0.05) : 1.0;
+	vec3 d = eye + ray * along - from.xyz;
+	vec3 c = vec3(dot(d, bx), dot(d, by), dot(d, bz));
+	if (c.z > -1e-4) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	}
+	vec2 ndc = c.xy / (-c.z * from.w);
+	vec2 uv = (vec2(0.5 + 0.5 * ndc.x / bake_aspect, 0.5 - 0.5 * ndc.y) - bake_crop.xy) / bake_crop.zw;
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return vec4(0.0, 0.0, 0.0, 1.0);  // the crop has an empty margin, so this edge is invisible
+	}
+	vec4 code = textureLod(bake_atlas, vec3(uv, float(k)), 0.0);
+	vec3 glow = vec3(to_linear(code.r), to_linear(code.g), to_linear(code.b));
+	return vec4(glow / max(1.0 - glow, vec3(0.02)), 1.0 - clamp(to_linear(code.a), 0.0, 1.0));
+}
+
+vec4 baked_plume(vec3 eye, vec3 ray) {
+	vec4 a = baked_layer(bake_layers.x, eye, ray);
+	return bake_mix > 0.0 ? mix(a, baked_layer(bake_layers.y, eye, ray), bake_mix) : a;
+}
+
+// Offline: four jittered marches per pixel, so the bake carries no dither noise.
+vec4 bake_layer(vec3 eye, vec3 ray, float limit) {
+	vec4 m = vec4(0.0);
+	for (int i = 0; i < 4; i++) {
+		m += march_plume(eye, ray, limit, (float(i) + 0.5) / 4.0);
+	}
+	m *= 0.25;
+	return bake_pass == 1 ? vec4(m.rgb / (1.0 + m.rgb), 1.0) : vec4(vec3(1.0 - m.a), 1.0);
 }
 
 // The pressure front sweeps snow off the surface and leaves a slower, dirty
@@ -237,7 +292,13 @@ void fragment() {
 		float flash = exp(-age * 12.0);
 		float exposure = 0.78 - 0.68 * exp(-age * 0.43);
 		scene *= exposure;
-		scene = draw_plume(scene, eye, ray, distance_m / radius, jitter);
+		vec4 cloud = vec4(0.0, 0.0, 0.0, 1.0);
+		if (use_baked) {
+			cloud = baked_plume(eye, ray);
+		} else if (bake_pass == 0) {
+			cloud = march_plume(eye, ray, distance_m / radius, jitter);
+		}
+		scene = cloud.rgb + scene * cloud.a;
 		vec3 core = vec3(0.0, plume.x, 0.0) - eye;
 		float halo = length(cross(ray, core)) / (plume.y + 0.09);
 		scene += AMBER * exp(-1.35 * halo * halo) * 2.4 * exp(-age * 1.1);
@@ -252,5 +313,8 @@ void fragment() {
 		scene = max(1.055 * pow(max(scene, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, vec3(0.0));
 	}
 	ALBEDO = scene;
+	if (bake_pass > 0) {
+		ALBEDO = age > 0.0 ? bake_layer(eye, ray, distance_m / radius).rgb : vec3(0.0);
+	}
 	ALPHA = 1.0;
 }
