@@ -562,6 +562,12 @@ func _exit_tree() -> void:
 		_pending = null
 
 
+## A street-sized flanking offset can put the destination across a classroom wall or outside.
+func _school_route(goal: Vector3) -> bool:
+	var m := Game.map as AkademMap
+	return m != null and (m.in_school(goal) or m.in_school(global_position))
+
+
 func prepare_path() -> void:
 	if interceptor:
 		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
@@ -578,7 +584,7 @@ func prepare_path() -> void:
 	_pending = PathRequest.new()
 	_pending.map = get_world_3d().navigation_map
 	_pending.origin = global_position
-	_pending.goal = goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	_pending.goal = goal if _school_route(goal) else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
 	_pending.task = WorkerThreadPool.add_task(_pending.run, true, "Granny path")
 
 
@@ -611,6 +617,7 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	var t := Time.get_ticks_msec() / 1000.0
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
 	var nav_ok := map_b != null and map_b.is_nav_ready
+	var school := nav_ok and _school_route(goal)
 	# close and on the same level: straight at him (not over the bar's cellar while he is down in it)
 	var near := dist < 9.0 and absf(goal.y - global_position.y) < 1.5
 	if not near or not nav_ok:
@@ -625,12 +632,15 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 			if _detour and not is_on_wall():
 				_detour = false   # free again: the detour ends with this path timer
 			else:
-				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+				var sub_goal := goal if _detour or school else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
 				_path = _query_path(sub_goal)
 				_path_i = 0
 	if not nav_ok or (near and not _detour):
 		return (dn + weave).normalized() + _separation()
-	var reach := 0.35 if _detour else 1.2  # a tight detour must hug the corner
+	# Cutting corners by a metre catches the capsule on the stair divider and the glass vestibule.
+	var reach := 0.35 if _detour or school else 1.2
+	if school:
+		weave *= 0.2
 	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < reach:
 		_path_i += 1
 	if _path_i < _path.size():

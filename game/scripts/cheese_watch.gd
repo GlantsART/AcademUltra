@@ -1,9 +1,9 @@
 class_name CheeseWatch
 extends Node
 ## Punishment for "cheese": shooting grannies from a roof / a height. Kills made while the player is elevated
-## (the last floor he stood on is above HEIGHT) are counted; at KILLS of them an FPV drone is sent after him.
-## The counter is cleared after RESET_TIME seconds clearly away from high ground: standing on a floor at or below
-## HEIGHT, or in the air with the feet below HEIGHT (ground hops, dashes, a jump off a roof once it has dropped low).
+## (the last floor he stood on was outdoors and above HEIGHT) are counted; at KILLS of them an FPV drone is sent.
+## The counter is cleared after RESET_TIME seconds clearly away from high ground: on an indoor floor, on a floor
+## at or below HEIGHT, or in the air with the feet below HEIGHT (ground hops, dashes, a jump off a roof).
 ## The clock stands still while the feet are above HEIGHT without a high floor under them (jumping towards a roof)
 ## and restarts from zero on every touch of a high floor.
 
@@ -29,7 +29,7 @@ func _physics_process(delta: float) -> void:
 	_refresh_floor(p)
 	var feet := p.global_position.y
 	if p.is_on_floor():
-		if feet > HEIGHT:
+		if elevated:
 			_low_t = 0.0
 		else:
 			_tick_reset(delta)
@@ -44,7 +44,9 @@ func _physics_process(delta: float) -> void:
 ## The elevation follows the floor touched in the current tick; in the air the last touch stays.
 func _refresh_floor(p: Player) -> void:
 	if p.is_on_floor():
-		elevated = p.global_position.y > HEIGHT
+		# Upstairs in the school, enemies can reach the same floor by the stairs.
+		var map := Game.map as MapBuilder
+		elevated = p.global_position.y > HEIGHT and not (map and map.indoors(p.global_position))
 
 
 func _tick_reset(delta: float) -> void:

@@ -1,6 +1,6 @@
 extends Node
 ## Command-line test hooks (after "--"):
-##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
+##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|sunc|car|grannies|forest|store|bench|door
 ##   --shots=45,67,112  additional frames saved next to --shot with a frame number
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
 ##   --stuck=under|building|wedge (skips the intro and exercises the stuck detector)
@@ -770,6 +770,12 @@ func _apply_view(view: String) -> void:
 			dir = dir.normalized()
 			p.global_position = door + dir * 22.0
 			p.set_look(atan2(dir.x, dir.z), 0.08)
+		"sunc":
+			if m is AkademMap and m.world.sunc:
+				var k: Dictionary = m.world.sunc.keypoint()
+				p.global_position = MapBuilder.v3(k.p) + Vector3.UP * 0.2
+				var to := MapBuilder.v3(k.look) - p.global_position
+				p.set_look(atan2(-to.x, -to.z), 0.15)
 		"store":
 			var dir2 := (m.yarche_door - m.yarche.global_position)
 			dir2.y = 0

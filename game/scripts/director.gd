@@ -938,7 +938,7 @@ func _snap_nav(p: Vector3) -> Vector3:
 		if c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
 			return Vector3.INF
 		s = c + Vector3(0, 0.1, 0)
-	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) else s
+	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) or map.indoors(s) else s
 
 
 func _visible_from_player(p: Vector3) -> bool:
@@ -1012,7 +1012,7 @@ func _ride_prompt() -> void:
 		Game.hud.set_prompt("")
 		return
 	var d := _flat_dist(player.global_position, scooter.global_position)
-	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.in_cellar(player.global_position):
+	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.indoors(player.global_position):
 		var side := player.global_basis.x
 		side.y = 0.0
 		var s := _snap_nav(player.global_position + side.normalized() * 2.2)

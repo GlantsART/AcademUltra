@@ -117,12 +117,17 @@ func in_yarche(pos: Vector3, margin := 0.0) -> bool:
 		and l.z > yarche_box.position.z - margin and l.z < yarche_box.end.z + margin
 
 
-## Does a capsule of this radius at `p` overlap a house (not the "Ярче!" store)? The old map has no such houses.
 ## Below the street (a story set's cellar: AkademMap).
 func in_cellar(_p: Vector3) -> bool:
 	return false
 
 
+## Walkable interiors sheltered from snowfall.
+func indoors(p: Vector3) -> bool:
+	return in_cellar(p)
+
+
+## Does a capsule of this radius at `p` overlap a closed house? The old map has no such houses.
 func in_building(_p: Vector3, _radius: float) -> bool:
 	return false
 

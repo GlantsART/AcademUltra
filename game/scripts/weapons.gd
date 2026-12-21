@@ -305,7 +305,7 @@ func _fire() -> void:
 					pushes[gid][1] += 1
 					pushes[gid][2] += dir
 			else:
-				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
+				if res.position.y < 0.15 and not (map and map.indoors(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)

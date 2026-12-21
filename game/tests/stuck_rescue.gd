@@ -4,6 +4,7 @@ extends Node
 
 const TestExit := preload("res://tests/test_exit.gd")
 const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+const PLAYER_MASK := MASK | Game.LAYER_PROP
 const RELOAD_KEY := &"stuck_rescue_reload"
 
 var _p: Player
@@ -504,7 +505,7 @@ func _fallback_release(spawn: Vector3) -> void:
 		await get_tree().physics_frame
 		if Game.intervention != "rescue":
 			break
-	_check(Game.intervention == "" and _p.controls_enabled and _p.collision_mask == MASK and not _p.is_dead,
+	_check(Game.intervention == "" and _p.controls_enabled and _p.collision_mask == PLAYER_MASK and not _p.is_dead,
 		"recovered after the obstruction cleared")
 	_check(_p.global_position.distance_to(first) > 3.0, "relaxed replacement also avoids the car")
 	_check_spot(_p.global_position, true)
@@ -607,6 +608,11 @@ func _normal_play(house: Vector3, spawn: Vector3) -> void:
 	_place(_map.yarche_door + _map.yarche.global_basis.z * 6.0 + Vector3.UP * 0.2)
 	await _quiet(240, "inside Ярче!")
 	_check(_p.is_on_floor() and _map.in_yarche(_p.global_position), "standing inside the store")
+	var foyer := _map.world.sunc.to_global(Vector3(0, 0, 10.25))
+	_place(foyer + Vector3.UP * 0.25)
+	await _quiet(240, "inside СУНЦ")
+	_check(_p.is_on_floor() and _map.indoors(_p.global_position) and not _watch.is_safe_spot(foyer, true),
+		"walkable school lobby is excluded from aerial drop-offs")
 	var passage := _passage()
 	_check(passage != Vector3.INF, "found an open passage under a raised building")
 	if passage != Vector3.INF:
@@ -656,7 +662,7 @@ func _interrupt(mode: String) -> void:
 	if mode == "death":
 		_p.kill("granny")
 		await _step(3)
-		_check(_p.is_dead and not _p.controls_enabled and _p.collision_layer == 0 and _p.collision_mask == MASK,
+		_check(_p.is_dead and not _p.controls_enabled and _p.collision_layer == 0 and _p.collision_mask == PLAYER_MASK,
 			"death keeps fall mask and disabled controls")
 		_check(Game.intervention == "" and not is_instance_id_valid(ids[0]) and not is_instance_id_valid(ids[1]),
 			"death clears intervention and frees both nodes")
@@ -673,7 +679,7 @@ func _after_restart() -> void:
 	_check(Game.intervention == "" and not is_instance_id_valid(previous.ids[0]) and not is_instance_id_valid(previous.ids[1])
 		and _watch.get_child_count() == 0, "reload after %s: no leaked rescue or hero" % previous.stage)
 	_check(not _p.is_dead and _p.controls_enabled and _p.is_physics_processing() and _p.collision_layer == Game.LAYER_PLAYER
-		and _p.collision_mask == MASK, "reload restored normal player state")
+		and _p.collision_mask == PLAYER_MASK, "reload restored normal player state")
 	_d.skip_intro()
 	if previous.stage == "restart":
 		await _interrupt("death")
