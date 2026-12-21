@@ -5,6 +5,7 @@ extends Node
 ##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --escape-win
 ##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --timeout-loss
 ##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --foot-loss
+##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --foot-win   (победа пешком: во время катсцены игрок заморожен, выстрел не проходит)
 ##   godot --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --escape-win --capture-dir=D:/shots/ending
 ## Снимки (JPG, качество 0.96) делаются только с --capture-dir, через frame_post_draw: тогда без --headless.
 
@@ -33,6 +34,8 @@ var _done := false
 var _failed := PackedStringArray()
 var _route_stamp := 0
 var _foot := false
+var _foot_win := false
+var _frozen_checked := false
 var _death := ""
 
 
@@ -47,8 +50,9 @@ func _ready() -> void:
 	var repo := ProjectSettings.globalize_path("res://").replace("\\", "/").path_join("..").simplify_path().to_lower()
 	var cap := _capture_dir.to_lower()
 	_foot = args.has("--foot-loss")
-	if not (args.has("--escape-win") or args.has("--timeout-loss") or _foot) or (_capture_dir != "" and (not _capture_dir.is_absolute_path() or cap == repo or cap.begins_with(repo + "/"))):
-		_failed.append("нужен «-- --escape-win», «--timeout-loss» или «--foot-loss»; --capture-dir — абсолютный путь вне репозитория")
+	_foot_win = args.has("--foot-win")
+	if not (args.has("--escape-win") or args.has("--timeout-loss") or _foot or _foot_win) or (_capture_dir != "" and (not _capture_dir.is_absolute_path() or cap == repo or cap.begins_with(repo + "/"))):
+		_failed.append("нужен «-- --escape-win», «--timeout-loss», «--foot-loss» или «--foot-win»; --capture-dir — абсолютный путь вне репозитория")
 		_finish(1)
 		return
 	if _capture_dir != "":
@@ -86,6 +90,9 @@ func _run() -> void:
 	if _foot:
 		await _foot_loss(d)
 		return
+	if _foot_win:
+		await _foot_win_run(d, map)
+		return
 	_p.global_position = car.global_position + car.global_basis.x * 2.0
 	d.on_interact()                                    # в «Ниву»
 	if d.phase != Director.Phase.DRIVE or not car.active:
@@ -120,6 +127,55 @@ func _foot_loss(d: Director) -> void:
 	_check_cue(Audio.get_stream("music_death"), -12.0, -5.0)   # взрыв: -7 dB
 	_expect(String(Game.hud._big.text) == Game.TEXT_TIMEOUT, "надпись смерти: «%s»" % String(Game.hud._big.text))
 	_finish(0)
+
+
+## --foot-win: победа без машины, как debug_tools --win (Director._finish(true) с игроком на ногах).
+## Сначала тот же ввод в обычной игре должен менять патроны (иначе проверка заморозки пуста). Затем финал:
+## _check_frozen идёт параллельно _loop и не сдвигает её отсчёт времени; _loop проверяет финал как --escape-win.
+func _foot_win_run(d: Director, map: MapBuilder) -> void:
+	var w := _p.weapons
+	await _wait_weapon_ready(w)
+	_expect(_p.controls_enabled and not _p.is_dead and d.phase == Director.Phase.ESCAPE_FOOT, "до финала игрок пешком и управляем (фаза %d)" % d.phase)
+	var before: int = w.mags[w.current]
+	await _press_fire()
+	_expect(w.mags[w.current] == before - 1, "контроль в обычной игре: выстрел меняет патроны %d -> %d" % [before, w.mags[w.current]])
+	await _wait_weapon_ready(w)                      # кулдаун после контрольного выстрела не должен закрыть проверку ниже
+	d._finish(true)                                  # Director._finish(true) без машины, как debug_tools
+	_check_frozen(w)                                 # не ждём: идёт параллельно _loop
+	await _loop(map)
+
+
+## Во время катсцены: игрок жив, заморожен, невидим, и выстрел не меняет патроны. Вызывать без await.
+func _check_frozen(w: Weapons) -> void:
+	var ending := _main.get_node_or_null("Ending") as EndingSequence
+	_expect(ending != null and Game.state == Game.State.ENDING, "катсцена идёт: есть EndingSequence, состояние ENDING")
+	_expect(Game.intervention == "", "до катсцены не было спасения StuckWatch: «%s»" % Game.intervention)
+	_expect(not _p._slide_loop.playing, "во время катсцены нет звука скольжения")
+	_expect(not _p.is_dead and not _p.controls_enabled and not _p.visible and _p.process_mode == Node.PROCESS_MODE_DISABLED,
+		"во время катсцены игрок жив, controls_enabled=false, visible=false, process_mode=DISABLED: dead=%s controls=%s visible=%s mode=%d" % [_p.is_dead, _p.controls_enabled, _p.visible, _p.process_mode])
+	# без этого условия «выстрела нет» ничего не доказывает: оружие должно быть готово к выстрелу
+	_expect(w._cooldown <= 0.0 and w._switch_t <= 0.0 and w._reload_t < 0.0, "к моменту катсцены дробовик готов: кулдаун %.2f" % w._cooldown)
+	var mag: int = w.mags[w.current]
+	await _press_fire()
+	_expect(w.mags[w.current] == mag, "во время катсцены выстрела нет: патроны %d -> %d" % [mag, w.mags[w.current]])
+	_expect(ending != null and ending.t < EndingSequence.COUNTDOWN, "проверка уложилась в отсчёт: t=%.2f" % (ending.t if ending else -1.0))
+	_frozen_checked = true
+
+
+## Ждём, пока дробовик снова готов (кулдаун, смена, перезарядка), но не дольше 120 физических кадров.
+func _wait_weapon_ready(w: Weapons) -> void:
+	for i in 120:
+		if w._cooldown <= 0.0 and w._switch_t <= 0.0 and w._reload_t < 0.0:
+			return
+		await get_tree().physics_frame
+
+
+## Клик «огонь» на 20 физических кадров; Input.action_release идёт сразу после цикла, он ограничен и не может прерваться.
+func _press_fire() -> void:
+	Input.action_press("fire")
+	for i in 20:
+		await get_tree().physics_frame
+	Input.action_release("fire")
 
 
 ## Одна петля до результата: отсчёт, время по кадрам, кадры назначаются по событиям.
@@ -302,6 +358,9 @@ func _finish(code: int) -> void:
 	if _done:
 		return
 	_done = true
+	Input.action_release("fire")   # на случай незавершённого клика
+	if _foot_win and not _frozen_checked:
+		_failed.append("проверка заморозки во время катсцены не завершилась")
 	# route.json не должен меняться: режим задан аргументами, поэтому Director._save_route молчит
 	if _route_mtime() != _route_stamp:
 		_failed.append("user://route.json изменён тестом")

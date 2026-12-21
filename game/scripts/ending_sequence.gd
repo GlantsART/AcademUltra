@@ -6,7 +6,8 @@ const Panorama := preload("res://scripts/ending_panorama.gd")
 const COUNTDOWN := 3.0
 const BLAST_DURATION := 7.5
 const BLAST_SOUND := "explosion_finale"  # Stereo mix includes the front passing the camera at +4.53 s.
-const BLAST_DB := -1.0
+const BLAST_DB := 0.0  # mastered to -1 dBTP; the wind at -20 dB still fits under full scale
+const FOOT_DB := -8.0  # on foot the death sounds and music_death play on top of the blast
 
 var map: MapBuilder
 var car: GetawayCar
@@ -38,12 +39,13 @@ func _begin() -> void:
 	radius = maxf(r.size.x, r.size.y) * 0.55
 	if not won and Game.player and not Game.player.is_dead and car == null:
 		# caught on foot: show the blast from where the player stands, then die
-		Audio.play(BLAST_SOUND, BLAST_DB - 2.0, 0.0)
+		Audio.play(BLAST_SOUND, BLAST_DB + FOOT_DB, 0.0)
 		Game.hud.white_flash(2.5)
 		Game.player.kill("explosion", null)
 		return
 	if car:
 		car.active = false
+	_freeze_player()
 	cam = Camera3D.new()
 	cam.near = 2.0
 	cam.far = 10000.0
@@ -59,6 +61,19 @@ func _begin() -> void:
 	Audio.stop_loop("car_engine_loop")
 	Audio.stop_loop("granny_mutter_loop")
 	Game.hud.flash_message("3…", COUNTDOWN, true)
+
+
+## An alive player stays where they are, with no input, weapons, sounds or damage: the switches of
+## Director._enter_car, which the drone and granny checks read too (process_mode, is_invulnerable()).
+func _freeze_player() -> void:
+	if not is_instance_valid(Game.player):
+		return
+	var p := Game.player as Player
+	if p == null or p.is_dead:
+		return
+	p.controls_enabled = false  # also stops slide, slam and piss; is_invulnerable() is true from now on
+	p.visible = false  # hides the whole subtree: viewmodel, muzzle flash and its light, snow
+	p.process_mode = Node.PROCESS_MODE_DISABLED  # no input, no Weapons._physics_process, no drone hits
 
 
 func _process(delta: float) -> void:

@@ -698,7 +698,7 @@ func _forest_ambush() -> void:
 	Audio.play("granny_scream_1", 4.0, 0.0)
 	player.controls_enabled = false
 	get_tree().create_timer(0.35).timeout.connect(func():
-		if is_instance_valid(player) and not player.is_dead:
+		if is_instance_valid(player) and not player.is_dead and phase != Phase.ENDED:
 			player.kill("forest", g))
 
 
