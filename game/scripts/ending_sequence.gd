@@ -9,12 +9,11 @@ const BLAST_SOUND := "explosion_finale"  # Stereo mix includes the front passing
 const BLAST_DB := 0.0  # mastered to -1 dBTP; the wind at -20 dB still fits under full scale
 const FOOT_DB := -8.0  # on foot the death sounds and music_death play on top of the blast
 ## The volumetric cloud is rendered once (tools/blast/bake_blast.py runs res://tools/bake_blast.tscn) into a
-## VRAM-compressed texture array, so the shot no longer ray-marches it every frame. The JSON lists the crop
-## and the bake frame of each layer: dense while the fireball grows, sparse once the mushroom only drifts.
+## VRAM-compressed texture array. The JSON locates each individually cropped frame in the array.
 const BAKED_ATLAS := "res://assets/blast/ending_blast.webp"
 const BAKED_INFO := "res://assets/blast/ending_blast.json"
-const BAKE_FPS := 30
-const BAKE_FRAMES := 229  # rendered frames 0 .. 7.6 s; the shot holds its last pose from 7.5 s
+const BAKE_FPS := 60
+const BAKE_FRAMES := int(BLAST_DURATION * BAKE_FPS) + 1  # includes both endpoints
 const BAKE_SIZE := Vector2i(1600, 900)
 
 ## Set by the bake tool before the ending starts: 1 renders the cloud colour, 2 its opacity.
@@ -32,7 +31,7 @@ var _trees: ShaderMaterial
 var _boomed := false
 var destroyed_count := 0
 var _impacts: Array[Vector2] = []  # distance (m), index in map.buildings
-var _bake_ages := PackedFloat32Array()  # age of every baked layer, increasing
+var _baked := false
 
 
 static func play(world: Node3D, m: MapBuilder, c: GetawayCar, did_win: bool) -> void:
@@ -172,7 +171,7 @@ func _prepare_blast() -> void:
 		_prepare_baked()
 
 
-## Start loading the baked cloud (~60 MB of VRAM) when the countdown starts, so the ending does not wait for it.
+## Start loading the baked cloud when the countdown starts, so the ending does not wait for it.
 static func request_bake() -> void:
 	if ResourceLoader.exists(BAKED_ATLAS) and ResourceLoader.load_threaded_get_status(BAKED_ATLAS) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		ResourceLoader.load_threaded_request(BAKED_ATLAS)
@@ -202,38 +201,45 @@ func _prepare_baked() -> void:
 	if not info is Dictionary or atlas == null:
 		push_warning("EndingSequence: no baked cloud, ray-marching it live")
 		return
-	var frames: Array = info.get("frames", [])
-	var crop: Array = info.get("crop", [])
-	var baked_size: Array = info.get("size", [0, 0])
-	if frames.is_empty() or frames.size() != atlas.get_layers() or crop.size() != 4 or Vector2i(int(baked_size[0]), int(baked_size[1])) != BAKE_SIZE:
+	var frames: Variant = info.get("frames")
+	var page := Vector2i(atlas.get_width(), atlas.get_height())
+	if not frames is Array or frames.size() != BAKE_FRAMES or info.get("fps") != BAKE_FPS \
+			or info.get("size") != [float(BAKE_SIZE.x), float(BAKE_SIZE.y)] \
+			or info.get("page_size") != [float(page.x), float(page.y)]:
 		push_warning("EndingSequence: the baked cloud does not match this build, ray-marching it live")
 		return
-	var poses := Image.create_empty(frames.size(), 4, false, Image.FORMAT_RGBAF)
-	for k in frames.size():
-		var age := minf(float(frames[k]) / BAKE_FPS, BLAST_DURATION)
-		_bake_ages.append(float(frames[k]) / BAKE_FPS)
+	# One column per frame: camera basis and origin, then source crop and destination in the array.
+	var poses := Image.create_empty(BAKE_FRAMES, 6, false, Image.FORMAT_RGBAF)
+	for k in BAKE_FRAMES:
+		var f: Variant = frames[k]  # x, y, width, height, page, u, v (pixels)
+		if not f is Array or f.size() != 7 or f[4] < 0 or f[4] >= atlas.get_layers() \
+				or f[0] < 0 or f[1] < 0 or f[0] + f[2] > BAKE_SIZE.x or f[1] + f[3] > BAKE_SIZE.y \
+				or f[2] <= 0 or f[3] <= 0 or f[5] < 0 or f[6] < 0 \
+				or f[5] + f[2] > page.x or f[6] + f[3] > page.y:
+			push_warning("EndingSequence: invalid baked frame %d, ray-marching live" % k)
+			return
+		var age := float(k) / BAKE_FPS
 		var pose := _pose_at(age, Vector3.ZERO, 1.0)
 		poses.set_pixel(k, 0, Color(pose.basis.x.x, pose.basis.x.y, pose.basis.x.z))
 		poses.set_pixel(k, 1, Color(pose.basis.y.x, pose.basis.y.y, pose.basis.y.z))
 		poses.set_pixel(k, 2, Color(pose.basis.z.x, pose.basis.z.y, pose.basis.z.z))
 		var o := pose.origin
 		poses.set_pixel(k, 3, Color(o.x, o.y, o.z, tan(deg_to_rad(_fov_at(age)) * 0.5)))
-	var size := Vector2(BAKE_SIZE)
+		poses.set_pixel(k, 4, Color(f[0], f[1], f[2], f[3]))
+		poses.set_pixel(k, 5, Color(f[5], f[6], f[4]))
+	_baked = true
 	blast.set_shader_parameter("use_baked", true)
 	blast.set_shader_parameter("bake_atlas", atlas)
 	blast.set_shader_parameter("bake_poses", ImageTexture.create_from_image(poses))
-	blast.set_shader_parameter("bake_crop", Vector4(crop[0] / size.x, crop[1] / size.y, crop[2] / size.x, crop[3] / size.y))
-	blast.set_shader_parameter("bake_aspect", size.x / size.y)
+	blast.set_shader_parameter("bake_dims", Vector4(BAKE_SIZE.x, BAKE_SIZE.y, 1.0 / page.x, 1.0 / page.y))
 
 
-## The two baked layers around `age` and how far it is between them.
+## Interpolate at presentation time, including on displays faster than the 60 Hz bake.
 func _bake_blend(age: float) -> void:
-	var hi := _bake_ages.bsearch(age, false)  # first layer later than age
-	var lo := clampi(hi - 1, 0, _bake_ages.size() - 1)
-	hi = mini(hi, _bake_ages.size() - 1)
-	var span := _bake_ages[hi] - _bake_ages[lo]
-	blast.set_shader_parameter("bake_layers", Vector2i(lo, hi))
-	blast.set_shader_parameter("bake_mix", clampf((age - _bake_ages[lo]) / span, 0.0, 1.0) if span > 0.0 else 0.0)
+	var frame := clampf(age * BAKE_FPS, 0.0, BAKE_FRAMES - 1)
+	var lo := int(frame)
+	blast.set_shader_parameter("bake_frames", Vector2i(lo, mini(lo + 1, BAKE_FRAMES - 1)))
+	blast.set_shader_parameter("bake_mix", frame - lo)
 
 
 ## All distances here are relative to the size of the town. The same moving front
@@ -243,7 +249,7 @@ func _frame_shot(age: float) -> void:
 	blast.set_shader_parameter("plume", Vector3(p.y, p.z, p.w))
 	blast.set_shader_parameter("wave", p.x)
 	blast.set_shader_parameter("age", age)
-	if not _bake_ages.is_empty():
+	if _baked:
 		_bake_blend(age)
 	if _trees:
 		_trees.set_shader_parameter("wave", p.x)

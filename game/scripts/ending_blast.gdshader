@@ -12,17 +12,15 @@ uniform float radius;
 uniform float age = -3.0;
 uniform float wave;
 uniform vec3 plume; // height of the core, horizontal radius, transition from ball to vortex
-// Baked plume (EndingSequence.BAKED_ATLAS): each layer holds colour c / (1 + c) in RGB and opacity in A,
-// cropped to bake_crop of a frame rendered from the pose of that layer (bake_poses, one column per layer).
-// The script blends layers bake_layers.x and .y by bake_mix. bake_pass > 0 renders the layers instead: 1 colour, 2 opacity.
+// Each cropped frame holds colour c / (1 + c) in RGB and opacity in A.
+// bake_poses stores camera and atlas coordinates by frame. Offline passes: 1 colour, 2 opacity.
 uniform int bake_pass = 0;
 uniform bool use_baked = false;
 uniform sampler2DArray bake_atlas : filter_linear, repeat_disable;
 uniform sampler2D bake_poses : filter_nearest, repeat_disable;
-uniform vec4 bake_crop = vec4(0.0, 0.0, 1.0, 1.0);
-uniform ivec2 bake_layers;
+uniform vec4 bake_dims; // frame width and height, inverse page width and height
+uniform ivec2 bake_frames;
 uniform float bake_mix;
-uniform float bake_aspect = 1.7777778;
 
 const vec3 SUN = vec3(0.587, 0.407, -0.700);
 const vec3 AMBER = vec3(1.0, 0.31, 0.062);
@@ -173,9 +171,9 @@ float to_linear(float c) {
 	return c * (c * (c * 0.305306 + 0.682171) + 0.012523);
 }
 
-// One baked layer, rendered from the pose stored in its column. Rays are reprojected through the point
+// One baked frame, rendered from the pose stored in its column. Rays are reprojected through the point
 // where they pass the plume axis, so the camera shake and any screen aspect line up with the bake.
-vec4 baked_layer(int k, vec3 eye, vec3 ray) {
+vec4 baked_frame(int k, vec3 eye, vec3 ray) {
 	vec3 bx = texelFetch(bake_poses, ivec2(k, 0), 0).xyz;
 	vec3 by = texelFetch(bake_poses, ivec2(k, 1), 0).xyz;
 	vec3 bz = texelFetch(bake_poses, ivec2(k, 2), 0).xyz;
@@ -188,18 +186,21 @@ vec4 baked_layer(int k, vec3 eye, vec3 ray) {
 		return vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	vec2 ndc = c.xy / (-c.z * from.w);
-	vec2 uv = (vec2(0.5 + 0.5 * ndc.x / bake_aspect, 0.5 - 0.5 * ndc.y) - bake_crop.xy) / bake_crop.zw;
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-		return vec4(0.0, 0.0, 0.0, 1.0);  // the crop has an empty margin, so this edge is invisible
+	vec4 crop = texelFetch(bake_poses, ivec2(k, 4), 0);
+	vec2 pixel = 0.5 * (bake_dims.xy + vec2(ndc.x, -ndc.y) * bake_dims.y) - crop.xy;
+	// Keep the bilinear footprint inside this frame's transparent margin.
+	if (pixel.x < 0.5 || pixel.y < 0.5 || pixel.x > crop.z - 0.5 || pixel.y > crop.w - 0.5) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
 	}
-	vec4 code = textureLod(bake_atlas, vec3(uv, float(k)), 0.0);
+	vec3 tile = texelFetch(bake_poses, ivec2(k, 5), 0).xyz;
+	vec4 code = textureLod(bake_atlas, vec3((tile.xy + pixel) * bake_dims.zw, tile.z), 0.0);
 	vec3 glow = vec3(to_linear(code.r), to_linear(code.g), to_linear(code.b));
 	return vec4(glow / max(1.0 - glow, vec3(0.02)), 1.0 - clamp(to_linear(code.a), 0.0, 1.0));
 }
 
 vec4 baked_plume(vec3 eye, vec3 ray) {
-	vec4 a = baked_layer(bake_layers.x, eye, ray);
-	return bake_mix > 0.0 ? mix(a, baked_layer(bake_layers.y, eye, ray), bake_mix) : a;
+	vec4 a = baked_frame(bake_frames.x, eye, ray);
+	return bake_mix > 0.0 ? mix(a, baked_frame(bake_frames.y, eye, ray), bake_mix) : a;
 }
 
 // Offline: four jittered marches per pixel, so the bake carries no dither noise.

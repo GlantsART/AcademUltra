@@ -1,7 +1,8 @@
 extends Node
-## Renders the ending blast cloud once for EndingSequence.BAKED_ATLAS, at EndingSequence.BAKE_SIZE and 30 fps.
+## Renders the ending blast cloud once for EndingSequence.BAKED_ATLAS, at EndingSequence.BAKE_SIZE and 60 fps (BAKE_FRAMES frames, 0 .. 450, i.e. 7.5 s).
 ## Needs a GPU (Forward+, not --headless). Run through tools/blast/bake_blast.py, which builds the atlas:
-##   godot --path game --fixed-fps 30 --disable-vsync res://tools/bake_blast.tscn -- --pass=1 --out=<dir>
+##   godot --path game --fixed-fps 60 --disable-vsync --quit-after 600 res://tools/bake_blast.tscn -- --pass=1 --out=<dir>
+## --quit-after 600 is only a safety cap; the bake quits itself after the last frame (BAKE_FRAMES - 1).
 ## Pass 1 writes the cloud colour (c / (1 + c)), pass 2 its opacity.
 
 const MAIN := "res://scenes/main.tscn"
@@ -13,7 +14,6 @@ var _main: Node
 var _vp: SubViewport
 var _ending: EndingSequence
 var _next := 0
-var _last: Image
 var _t0 := 0
 
 
@@ -81,7 +81,8 @@ func _process(_delta: float) -> void:
 		_fail("лимит времени")
 
 
-## Called after each drawn frame; the ending advanced by exactly 1/30 s before it.
+## Called after each drawn frame; the ending advanced by exactly 1/60 s before it (--fixed-fps 60).
+## k = roundi(age * 60): rounding absorbs float error in _ending.t, so frame k is never shifted by 1/60.
 func _grab() -> void:
 	if _ending == null or not is_instance_valid(_ending):
 		return
@@ -90,24 +91,24 @@ func _grab() -> void:
 	if k < _next:
 		return
 	if k > _next:
-		_fail("пропущен кадр: ждали %d, пришёл %d (нужен --fixed-fps 30)" % [_next, k])
+		_fail("пропущен кадр: ждали %d, пришёл %d (нужен --fixed-fps 60)" % [_next, k])
 		return
 	var img := _vp.get_texture().get_image()
 	img.convert(Image.FORMAT_RGB8)
-	_last = img
-	# After 7.5 s the shot holds still, so the tail frames repeat the last pose.
-	while _next <= k or (not _ending.is_processing() and _next < EndingSequence.BAKE_FRAMES):
-		_save(_last, _next)
-		_next += 1
+	if _save(img, k) != OK:
+		_fail("не записался PNG кадра %d в %s" % [k, _out])
+		return
+	_next += 1
 	if _next >= EndingSequence.BAKE_FRAMES:
 		RenderingServer.frame_post_draw.disconnect(_grab)
 		print("BAKE_DONE pass=%d frames=%d out=%s" % [_pass, _next, _out])
 		_quit(0)
 
 
-func _save(img: Image, k: int) -> void:
+## Writes frame k (color_%03d.png in pass 1, opacity_%03d.png in pass 2); returns save_png's Error.
+func _save(img: Image, k: int) -> Error:
 	var prefix := "color" if _pass == 1 else "opacity"
-	img.save_png(_out.path_join("%s_%03d.png" % [prefix, k]))
+	return img.save_png(_out.path_join("%s_%03d.png" % [prefix, k]))
 
 
 func _fail(msg: String) -> void:

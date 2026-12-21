@@ -14,6 +14,7 @@ const MAX_WALL_MS := 180000
 const TOL := 0.25
 const BOOM_AT := 3.0
 const BLAST_AT := 7.5
+const BAKE_LAST := 450       # последний кадр облака: 7.5 с × 60 fps
 const CAPTURE_TIMES := [0.08, 0.32, 0.75, 1.3, 2.2, 3.4, 4.8, 6.3, 7.35]
 const RESULT_DELAY := 2.0
 const CLOUD_TOP := 1.95
@@ -260,13 +261,7 @@ func _loop(map: MapBuilder) -> void:
 	var wave := float(ending.blast.get_shader_parameter("wave"))
 	_expect(plume.x > 1.2 and plume.y > 0.75, "plume в конце: высота %.2f, радиус %.2f" % [plume.x, plume.y])
 	_expect(wave > 4.0, "wave в конце: %.2f" % wave)
-	# облако берётся из запечённого атласа (tools/blast/bake_blast.py), а не рэймарчится каждый кадр
-	var atlas := ending.blast.get_shader_parameter("bake_atlas") as TextureLayered
-	var layers_v: Variant = ending.blast.get_shader_parameter("bake_layers")
-	var layers: Vector2i = layers_v if layers_v is Vector2i else Vector2i(-1, -1)
-	_expect(ending.blast.get_shader_parameter("use_baked") == true and atlas != null, "облако из запечённого атласа: use_baked и bake_atlas заданы")
-	_expect(atlas != null and layers.y == atlas.get_layers() - 1 and layers.x == layers.y - 1,
-		"к концу финала смешиваются два последних слоя атласа: %s из %d" % [layers, atlas.get_layers() if atlas else 0])
+	_check_bake_frames(ending)
 	# лес, снег и дороги — узлы под Landscape (AkademMap — единственная карта, её панорама всегда строится)
 	var land := ending.get_node_or_null("Landscape")
 	var forest := ending.find_children("EndingForest_*", "MultiMeshInstance3D", true, false)
@@ -324,6 +319,31 @@ func _has_geometry(root: Node, node_name: String) -> bool:
 func _vis(root: Node, node_name: String, want: bool) -> bool:
 	var n := root.find_child(node_name, true, false) as Node3D
 	return n != null and n.visible == want
+
+
+## Проверяем реальный последний кадр до вызовов _bake_blend, затем дробные моменты по всей сцене.
+func _check_bake_frames(ending: EndingSequence) -> void:
+	var mat := ending.blast
+	var atlas := mat.get_shader_parameter("bake_atlas") as TextureLayered
+	var poses := mat.get_shader_parameter("bake_poses") as ImageTexture
+	if mat.get_shader_parameter("use_baked") != true or atlas == null or poses == null:
+		_expect(false, "облако должно использовать запечённый атлас")
+		return
+	_expect(poses.get_width() == BAKE_LAST + 1, "в атласе есть все 451 кадр облака")
+	_expect(mat.get_shader_parameter("bake_frames") == Vector2i(BAKE_LAST, BAKE_LAST)
+		and mat.get_shader_parameter("bake_mix") == 0.0, "в конце показан последний кадр без смешивания")
+	var cases := [
+		[1.0 / 120.0, Vector2i(0, 1), 0.5],
+		[3.0 + 0.25 / 60.0, Vector2i(180, 181), 0.25],
+		[6.0 + 0.5 / 60.0, Vector2i(360, 361), 0.5],
+	]
+	for c in cases:
+		ending._bake_blend(c[0])
+		var frames: Variant = mat.get_shader_parameter("bake_frames")
+		var mix: Variant = mat.get_shader_parameter("bake_mix")
+		_expect(frames == c[1] and mix is float and is_equal_approx(mix, c[2]),
+			"при %.4f с нужны кадры %s с долей %.2f" % [c[0], c[1], c[2]])
+	ending._bake_blend(BLAST_AT)
 
 
 ## Звук взрыва: WAV грузится независимо от Audio, затем проверяется назначение.
