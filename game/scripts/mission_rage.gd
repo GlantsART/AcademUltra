@@ -82,7 +82,7 @@ func tick(dt: float, farewell_over: bool) -> void:
 		return
 	spawn_t -= dt
 	if spawn_t <= 0:
-		spawn_t = 0.62
+		spawn_t = 1.8
 		_reinforce()
 	if not hud.completed[1] and Director._flat_dist(player.global_position, wreck.global_position) > 29:
 		Game.hud.set_prompt("Вернитесь к горящей машине")
@@ -91,26 +91,33 @@ func tick(dt: float, farewell_over: bool) -> void:
 
 
 func _reinforce() -> void:
-	var intact := 0
 	var at := player.global_position
 	for g: Granny in candidates.duplicate():
 		if not is_instance_valid(g) or not g.is_alive():
 			candidates.erase(g)
 			continue
-		var replace := candidates.size() >= 8 and g != shot_target and (not g.lost.is_empty() or g.blinded) and intact < 2
-		if g.global_position.distance_to(at) > 36 or replace:
+		if g.global_position.distance_to(at) > 36:
 			director._retire(g)
 			candidates.erase(g)
-		elif g.lost.is_empty() and not g.blinded:
-			intact += 1
-	if intact >= 4 or candidates.size() >= 8:
-		return
+	if candidates.size() >= 2:
+		# Keep a target with valid shooting progress. Replace a spoiled target
+		# only if both slots are occupied and neither can be used for the grab.
+		for g in candidates:
+			if g.lost.is_empty() and not g.blinded:
+				return
+		for g in candidates:
+			if g != shot_target or hud.shot_progress == 0:
+				director._retire(g)
+				candidates.erase(g)
+				break
+		if candidates.size() >= 2:
+			return
 	# A loose arc across the road, biased towards the flames for the kick.
 	var toward := ((wreck.global_position-at)*FLAT).normalized()
 	if toward.length_squared() < 0.5 or at.distance_to(wreck.global_position) < 7:
 		toward = player.forward()
 	for attempt in 12:
-		var angle := randf_range(-1.25, 1.25) if attempt > 0 or intact > 0 else 0.0
+		var angle := randf_range(-1.25, 1.25) if attempt > 0 or not candidates.is_empty() else 0.0
 		var pos := at*FLAT + toward.rotated(Vector3.UP, angle)*randf_range(8, 14)
 		var spot := director._snap_nav(pos)
 		if spot == Vector3.INF or not director.map.in_town(spot) or spot.distance_to(wreck.global_position) < 2.8:

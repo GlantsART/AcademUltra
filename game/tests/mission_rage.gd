@@ -71,9 +71,9 @@ func run() -> void:
 	Debug.start_rage(d)
 	m = p.rage
 	await wait_frames(280)
-	check(m.candidates.size() >= 4 and not d._marker.visible and not p.is_dead, "fresh targets and hidden marker")
+	check(m.candidates.size() == 2 and d.alive_count() == 2 and not d._marker.visible and not p.is_dead, "only two targets at the wreck")
 	check(m.hud.panel.position.x > m.hud.size.x*0.5 and m.hud.panel.get_rect().end.x <= m.hud.size.x, "checklist in top right")
-	if m.candidates.size() < 4:
+	if m.candidates.size() != 2:
 		TestExit.quit(get_tree(), 1, p)
 		return
 	await shot("start")
@@ -81,19 +81,18 @@ func run() -> void:
 	var yaw := p._yaw
 	var side := p.global_basis.x
 	var origin := p.global_position
+	var road := m.wreck.global_basis.z
+	if road.dot(direction) < 0:
+		road = -road
 	var reverse := "--throw" in OS.get_cmdline_user_args()
 	var prev := p.head.position.y
 	await wait_frames(16)
 	check(absf(p.head.position.y-prev) > 0.005, "stationary breathing")
-	# Place deterministic targets here so both the throw and kick branches are tested.
-	var group := m.candidates.duplicate()
-	m.spawn_t = INF
-	for i in group.size():
-		var g: Granny = group[i]
-		g.set_physics_process(false)
-		g.global_position = origin + direction*5 + side*(i*2.6-4.0)
-		g.look_at(origin)
-	var wrong: Granny = group[0]
+	var wrong: Granny = m.candidates[0]
+	var victim: Granny = m.candidates[1]
+	wrong.set_physics_process(false)
+	victim.set_physics_process(false)
+	victim.global_position = origin + side*6
 	for part in ["Arm_L", "Leg_L", "Leg_R", "Arm_R"]:
 		damage(wrong, part)
 		await wait_frames(2)
@@ -101,15 +100,18 @@ func run() -> void:
 	wrong.global_position = origin + direction*1.1
 	p._dash_dir = direction
 	check(not m.try_grab(true), "missing limbs prevent dash capture")
-	wrong.global_position = origin - direction*4
-	var victim: Granny = group[1]
+	wrong.take_hit("Head", 34, direction, wrong.parts.Head.global_position)
 	victim.global_position = origin + direction*3
 	victim.look_at(origin)
-	victim.set_physics_process(true)
+	victim._animate(0.0, 0.0)
 	p.weapons.switch_to(1)
 	await wait_frames(25)
 	await shoot(victim, "Leg_L")
 	await shoot(victim, "Leg_R")
+	if not victim.is_alive() or victim.legs_left() != 0:
+		TestExit.quit(get_tree(), 1, p)
+		return
+	victim.set_physics_process(true)
 	await wait_frames(42)
 	p.set_look(yaw, -0.4)
 	await shot("crawl")
@@ -122,7 +124,16 @@ func run() -> void:
 		check(hit.get("collider") == victim.hitboxes[arm], "exposed crawling hitbox " + arm)
 		await shoot(victim, arm)
 	check(m.hud.completed[0] and not victim.is_alive() and not d._marker.visible, "ordered limb shots count once")
-	var fire: Granny = group[2]
+	await wait_frames(230)
+	check(m.candidates.size() == 2 and d.alive_count() == 2, "targets replenished within the cap")
+	if m.candidates.size() != 2:
+		TestExit.quit(get_tree(), 1, p)
+		return
+	var fire: Granny = m.candidates[0]
+	var target: Granny = m.candidates[1]
+	fire.set_physics_process(false)
+	target.set_physics_process(false)
+	target.global_position = origin - direction*6
 	fire.global_position = origin + direction*2.6 + (side*1.8 if reverse else Vector3.ZERO)
 	fire.look_at(origin)
 	p.set_look(yaw, -0.16)
@@ -137,7 +148,6 @@ func run() -> void:
 	await shot("burn")
 	await wait_frames(100)
 	check(m.hud.completed[1] and not d._marker.visible and p.controls_enabled, "burn complete, gate stays locked")
-	var target: Granny = group[3]
 	target.global_position = origin + p.forward()*(7.3 if reverse else 4.1)
 	target.look_at(origin)
 	p.dash_charges = 3.0
@@ -174,15 +184,27 @@ func run() -> void:
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
 	await wait_frames(65)
 	check(d.wp_index == 7 and d.mission == null and d._marker.visible and Game.hud._arrow.visible and not p.rage, "Yarche unlocked")
-	var to_goal := d._front_point() - p.global_position
-	p.set_look(atan2(-to_goal.x,-to_goal.z), -0.05)
-	await wait_frames(165)
-	check(d.alive_count() >= 10 and d._living.all(func(g): return g.on_avenue and (g.global_position-p.global_position).dot(p.forward()) > 0), "dense groups from ahead")
-	await shot("avenue")
+	p.set_look(atan2(-road.x, -road.z), -0.05)
+	await wait_frames(260)
+	check(d.alive_count() == 0, "waiting after tasks does not spawn a crowd")
 	Input.action_press("move_forward")
-	await wait_frames(206)
+	var seen := 0
+	var peak := 0
+	for i in 570:
+		await wait_frames(1)
+		peak = maxi(peak, d.alive_count())
+		if d._avenue_group == seen:
+			continue
+		seen = d._avenue_group
+		var flank := road.cross(Vector3.UP) * (-1.0 if seen % 2 == 1 else 1.0)
+		check(d._living.all(func(g): return g.on_avenue and (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
+		if seen == 1:
+			check(Director._flat_dist(origin, p.global_position) >= 20.0, "first group only after running down the road")
+			await shot("avenue")
+		if seen == 2:
+			break
 	Input.action_release("move_forward")
-	check(not p.is_dead and (p.global_position-origin).dot(p.forward()) > 20, "can run through the crowd")
+	check(seen >= 2 and peak <= 4 and not p.is_dead, "can run past successive small groups")
 	p.global_position = d._front_point() + Vector3.UP*0.1
 	await wait_frames(4)
 	check(d.arena_active and d.arena_target == Director.FRONT_EXTRA and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")

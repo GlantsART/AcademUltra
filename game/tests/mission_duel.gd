@@ -240,5 +240,5 @@ func run() -> void:
 	check(p.rage != null and Game.hud.rage.panel.visible and not d._marker.visible, "tasks appear immediately after launcher dies")
 	await wait_frames(560)
 	check(d.mission == m and m.stage == Encounter.Stage.RAGE and d.wp_index == 6 and not d._marker.visible and not Game.hud._arrow.visible, "farewell alone cannot unlock Yarche")
-	check(m.rage.candidates.size() >= 3 and not p.is_dead and is_instance_valid(m.rage.wreck), "fresh targets close in at the wreck")
+	check(m.rage.candidates.size() == 2 and not p.is_dead and is_instance_valid(m.rage.wreck), "only two targets close in at the wreck")
 	TestExit.quit(get_tree(), errors, p)

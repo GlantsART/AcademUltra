@@ -19,6 +19,9 @@ const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it sta
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
 const FRONT_RADIUS := 15.0
+const AVENUE_GROUPS := [3, 2, 4, 1]
+const AVENUE_FIRST_DISTANCE := 22.0
+const AVENUE_GROUP_DISTANCE := 28.0
 const CROWD_SIZE := 32           # waiting outside when the player leaves the store
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
@@ -64,6 +67,10 @@ var _despawn_t := 1.0
 var timer_left := ESCAPE_TIME
 var elapsed := 0.0          # time since the call ended
 var _spawn_t := 3.0
+var _avenue_anchor := Vector3.ZERO
+var _avenue_distance := AVENUE_FIRST_DISTANCE
+var _avenue_group := 0
+var _avenue_retry := 0.0
 var _outside_t := 0.0
 var _ambush_done := false
 var _marker: MeshInstance3D
@@ -542,7 +549,10 @@ func _show_waypoint() -> void:
 		scooter = map.mission_props["bar"]["scooter"]   # (continuing from a save past the bar)
 	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
-		_spawn_t = 0.0
+		_avenue_anchor = player.global_position
+		_avenue_distance = AVENUE_FIRST_DISTANCE
+		_avenue_group = 0
+		_avenue_retry = 0.0
 		player.fury = 0.78
 		Game.hud.start_rage(false)
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
@@ -720,31 +730,42 @@ func _retire(g: Granny) -> void:
 	g.queue_free()
 
 
-## Staggered ranks coming down the street. Leave a running lane down the middle.
+## As Anton advances, one group at a time comes in from a side of his path.
 func _avenue_spawn(delta: float) -> void:
 	var at := player.global_position
-	var ahead := player.forward()
-	var goal := (_front_point() - at).slide(Vector3.UP)
+	var travel := player.velocity.slide(Vector3.UP)
+	var ahead := travel.normalized()
+	var active := 0
 	for g: Granny in _living.duplicate():
 		if not g.on_avenue:
 			continue
 		var offset := g.global_position - at
-		if offset.dot(ahead) < -1.2 or offset.length_squared() > 65*65:
+		if offset.dot(ahead) < -9.0 or offset.length_squared() > 65*65:
 			_retire(g)
-	_spawn_t -= delta
-	if _spawn_t > 0 or alive_count() >= 22 or goal.length() < 44 or ahead.dot(goal.normalized()) < -0.1:
+		else:
+			active += 1
+	_avenue_retry -= delta
+	if not player.controls_enabled or travel.length_squared() < 9.0 or active > 0 or _avenue_retry > 0:
 		return
-	_spawn_t = randf_range(0.65, 0.94)
-	var forward := (ahead + goal.normalized() * 0.35).normalized()
-	var side := forward.cross(Vector3.UP)
-	var depth := randf_range(26, 39)
-	var lane := randf_range(-2.0, 2.0)
-	for i in mini(6, 22 - alive_count()):
-		var x := lane + (1 if i%2 else -1) * (2.4 + floorf(i*0.5)*3.3)
-		var pos := at + forward * (depth + randf_range(-3, 4)) + side*x
+	if _flat_dist(at, _avenue_anchor) < _avenue_distance or _flat_dist(at, _front_point()) < 32:
+		return
+	_avenue_retry = 0.4
+	var side := ahead.cross(Vector3.UP) * (-1.0 if _avenue_group % 2 == 0 else 1.0)
+	if _spawn_avenue_group(at, ahead, side, AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]):
+		_avenue_anchor = at
+		_avenue_distance = AVENUE_GROUP_DISTANCE
+		_avenue_group += 1
+
+
+func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) -> bool:
+	var spawned := 0
+	for attempt in 18:
+		var pos := at + ahead * randf_range(11, 23) + side * randf_range(7, 15)
 		pos.y = 0
 		var spot := _snap_nav(pos)
-		if spot == Vector3.INF or (spot-at).dot(ahead) < 15 or not map.in_town(spot) or map.in_yarche(spot, 4):
+		if spot == Vector3.INF or (spot-at).dot(ahead) < 8 or (spot-at).dot(side) < 5:
+			continue
+		if not map.in_town(spot) or map.in_yarche(spot, 4) or not nearby_grannies(spot, 2.4).is_empty():
 			continue
 		var g := spawn_granny(spot)
 		g.on_avenue = true
@@ -754,6 +775,10 @@ func _avenue_spawn(delta: float) -> void:
 		g._flank = 0.0
 		g._flank_t = INF
 		g.look_at(Vector3(at.x, spot.y, at.z))
+		spawned += 1
+		if spawned == size:
+			break
+	return spawned > 0
 
 
 ## Strays that fell far behind and are out of sight disappear instead of trailing along.
