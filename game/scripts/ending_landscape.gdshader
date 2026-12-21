@@ -1,17 +1,15 @@
 shader_type spatial;
 
-// COLOR.r = forest_at (0..1). COLOR.g = полоса у края: 0 до 150 м (чистый белый как GroundMap), 1 от 450 м.
+// Red carries the stand density used to plant the trees. Green replaces
+// progressively smaller crowns with filtered canopy colour on the hills.
 
 uniform vec4 snow_color : source_color = vec4(0.925, 0.941, 0.965, 1.0);  // #ecf0f6
-uniform vec4 taiga_color : source_color = vec4(0.045, 0.075, 0.068, 1.0);
-uniform vec4 shrub_color : source_color = vec4(0.42, 0.50, 0.50, 1.0);
+uniform vec4 taiga_color : source_color = vec4(0.165, 0.265, 0.238, 1.0);
 uniform vec4 rock_color : source_color = vec4(0.30, 0.32, 0.36, 1.0);
 uniform vec4 hollow_tint : source_color = vec4(0.72, 0.80, 0.92, 1.0);
-uniform float crown_size = 7.0;       // м, шаг сетки крон (гаснет на дальнем плане)
-uniform float crown_contrast = 0.6;
 
 varying float v_forest;
-varying float v_band;
+varying float v_canopy_lod;
 varying vec3 v_pos;
 varying vec3 v_nrm;
 
@@ -31,38 +29,24 @@ float vnoise(vec2 p) {
 
 void vertex() {
 	v_forest = COLOR.r;
-	v_band = COLOR.g;
+	v_canopy_lod = COLOR.g;
 	v_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_nrm = mat3(MODEL_MATRIX) * NORMAL;
 }
 
 void fragment() {
 	vec2 xz = v_pos.xz;
-	float broad = 0.5 * vnoise(xz / 260.0) + 0.5 * vnoise(xz / 70.0);   // ветровые полосы
-	float fine = vnoise(xz / 4.0);
-	vec3 snow = snow_color.rgb * (0.975 + 0.025 * broad);
-
-	// подлесок (0.30..0.45) и тайга (0.45..1)
-	float shrub_w = smoothstep(0.30, 0.45, v_forest) * (1.0 - smoothstep(0.45, 0.60, v_forest));
-	vec3 shrub = mix(snow, shrub_color.rgb, smoothstep(0.35, 0.75, fine) * 0.75);
-	float dense_w = smoothstep(0.45, 0.60, v_forest);
-
-	// кроны: одна случайная на клетку сетки, с пропусками; гаснут, когда пиксель крупнее кроны
-	vec2 cell = floor(xz / crown_size);
-	vec2 local = fract(xz / crown_size) - 0.5;
-	vec2 off = vec2(hash21(cell), hash21(cell + 7.3)) * 0.5 - 0.25;
-	float present = step(0.2, hash21(cell + 3.7));
-	float vis = 1.0 - smoothstep(crown_size * 0.12, crown_size * 0.30, fwidth(xz.x));
-	float rr = length(local - off);
-	float crown = (1.0 - smoothstep(0.22, 0.38, rr)) * present * vis;
-	float cap = (1.0 - smoothstep(0.0, 0.16, rr)) * present * vis;
-	vec3 taiga = taiga_color.rgb * (0.8 + 0.4 * fine);
-	taiga = mix(taiga, taiga * 0.5, crown * crown_contrast * 0.5);
-	taiga = mix(taiga, snow * 0.92, cap * 0.55);
-	taiga = mix(taiga, snow, smoothstep(0.66, 0.80, broad) * 0.45);
-
-	vec3 col = mix(snow, shrub, shrub_w);
-	col = mix(col, taiga, dense_w);
+	// Keep the average shade as individual trees become smaller than a pixel.
+	// Rotate the smaller patterns so they don't follow the terrain grid.
+	float footprint = length(fwidth(xz));
+	float broad = vnoise(xz / 135.0) - 0.5;
+	vec2 uv = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * xz;
+	float clump = (vnoise(uv / 23.0) - 0.5) * (1.0 - smoothstep(12.0, 54.0, footprint));
+	float tips = (vnoise(xz / 5.0) - 0.5) * (1.0 - smoothstep(3.0, 15.0, footprint));
+	float density = v_forest + 0.27 * broad + 0.48 * clump + 0.82 * tips;
+	float trees = clamp(density, 0.0, 1.0) * smoothstep(0.0, 0.3, v_forest);
+	vec3 snow = snow_color.rgb * (0.985 + 0.03 * broad);
+	vec3 col = mix(snow, taiga_color.rgb, 0.92 * trees * v_canopy_lod);
 
 	// обнажения на крутых склонах и синева в лощинах
 	float steep = 1.0 - clamp(normalize(v_nrm).y, 0.0, 1.0);
@@ -70,7 +54,6 @@ void fragment() {
 	float low = 1.0 - smoothstep(-30.0, -8.0, v_pos.y);
 	col = mix(col, col * hollow_tint.rgb, low * 0.35);
 
-	col = mix(snow, col, v_band);   // у края карты — белый, палитра проявляется к 450 м
 	ALBEDO = col;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.3;

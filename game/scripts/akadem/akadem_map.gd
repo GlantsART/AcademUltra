@@ -20,6 +20,7 @@ var _panorama_task := -1
 
 
 func build() -> void:
+	set_process(false)
 	Panorama.warm_shaders()
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
@@ -57,6 +58,16 @@ func open_exit() -> void:
 		_panorama = Panorama.new()
 		var prepare := _panorama.build.bind(world.ground_rect(), world.data.get("roads", []))
 		_panorama_task = WorkerThreadPool.add_task(prepare, false, "Aerial landscape")
+		set_process(true)
+
+
+func _process(_delta: float) -> void:
+	if _panorama_task != -1:
+		if not WorkerThreadPool.is_task_completed(_panorama_task):
+			return
+		_wait_for_panorama()
+	if _panorama == null or _panorama.upload_forest():
+		set_process(false)
 
 
 func _wait_for_panorama() -> void:
@@ -71,6 +82,7 @@ func _exit_tree() -> void:
 
 ## The debug shortcut can go straight to the ending without entering the car: then the panorama is built here.
 func take_panorama() -> Panorama:
+	set_process(false)
 	if _panorama == null:
 		_panorama = Panorama.new()
 		_panorama.build(world.ground_rect(), world.data.get("roads", []))

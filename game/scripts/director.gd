@@ -824,7 +824,7 @@ func _escape_logic(delta: float) -> void:
 	timer_left -= delta
 	Game.hud.set_timer(timer_left)
 	_beep_t -= delta
-	if _beep_t <= 0.0:
+	if _beep_t <= 0.0 and timer_left > 0.0:   # no beep on top of the blast
 		_beep_t = 1.0 if timer_left > 15.0 else 0.4
 		Audio.play("timer_beep", -10.0 if timer_left > 15.0 else -4.0, 0.0)
 	if phase == Phase.ESCAPE_FOOT:

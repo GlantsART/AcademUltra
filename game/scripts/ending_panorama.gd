@@ -42,6 +42,11 @@ func _build_clouds() -> void:
 	_billows = lobes.get_seamless_image_3d(64, 64, 64)
 
 
+## Called on the main thread after the worker finishes. No scene nodes until the cut.
+func upload_forest() -> bool:
+	return _forest.upload(1000)  # ~1 ms per frame
+
+
 func attach(parent: Node3D, trees: ShaderMaterial) -> void:
 	_terrain.attach(parent)
 	_roads.attach(parent)

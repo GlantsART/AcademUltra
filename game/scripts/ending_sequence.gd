@@ -5,7 +5,8 @@ extends Node
 const Panorama := preload("res://scripts/ending_panorama.gd")
 const COUNTDOWN := 3.0
 const BLAST_DURATION := 7.5
-const BLAST_DB := -3.0  # Leave headroom for the echo and wind when the two blast recordings overlap.
+const BLAST_SOUND := "explosion_finale"  # Stereo mix includes the front passing the camera at +4.53 s.
+const BLAST_DB := -1.0
 
 var map: MapBuilder
 var car: GetawayCar
@@ -37,7 +38,7 @@ func _begin() -> void:
 	radius = maxf(r.size.x, r.size.y) * 0.55
 	if not won and Game.player and not Game.player.is_dead and car == null:
 		# caught on foot: show the blast from where the player stands, then die
-		Audio.play("explosion_big", BLAST_DB, 0.0)
+		Audio.play(BLAST_SOUND, BLAST_DB - 2.0, 0.0)
 		Game.hud.white_flash(2.5)
 		Game.player.kill("explosion", null)
 		return
@@ -48,6 +49,7 @@ func _begin() -> void:
 	cam.far = 10000.0
 	add_child(cam)
 	cam.make_current()
+	Audio.get_stream(BLAST_SOUND)  # Cache the sample before detonation.
 	_prepare_blast()
 	_prepare_aerial_view()
 	_queue_impacts()
@@ -86,8 +88,7 @@ func _process(delta: float) -> void:
 func _boom() -> void:
 	_boomed = true
 	Game.hud.flash_message("", 0.0, true)
-	Audio.play("explosion_big", BLAST_DB, 0.0)
-	get_tree().create_timer(0.6, false).timeout.connect(func(): Audio.play("explosion_far", -8.0, 0.0))
+	Audio.play(BLAST_SOUND, BLAST_DB, 0.0)
 
 
 func _prepare_aerial_view() -> void:

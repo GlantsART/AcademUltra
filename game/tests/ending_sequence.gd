@@ -16,7 +16,10 @@ const BLAST_AT := 7.5
 const CAPTURE_TIMES := [0.08, 0.32, 0.75, 1.3, 2.2, 3.4, 4.8, 6.3, 7.35]
 const RESULT_DELAY := 2.0
 const CLOUD_TOP := 1.95
-const MIN_TREES := 10000
+const MIN_TREES := 120000  # всего деревьев в лесу (сейчас ~200k)
+const MAX_TREES := 300000
+const MIN_SECTOR := 3000   # деревьев за картой в каждом из 4 секторов
+const BLAST_PATH := "res://assets/audio/explosion_finale.wav"
 const JPG_QUALITY := 0.96
 const COUNTDOWN := ["3…", "2…", "1…"]
 
@@ -108,8 +111,14 @@ func _foot_loss(d: Director) -> void:
 		await get_tree().process_frame
 	var ending := _main.get_node_or_null("Ending") as EndingSequence
 	_expect(_p.is_dead and _death == "explosion", "игрок погиб от взрыва: «%s»" % _death)
+	_check_blast_sound()
+	_check_cue(Audio.get_stream("player_death"), -21.0, -12.0)   # взрыв: 2 - 17 = -15 dB
 	_expect(ending != null and ending.cam == null and ending.get_node_or_null("Landscape") == null, "пешком нет камеры и панорамы финала")
 	_expect(get_viewport().get_camera_3d() == cam, "камера не сменилась")
+	# музыка смерти и надпись выходят через 2.8 с после смерти
+	await get_tree().create_timer(3.1).timeout
+	_check_cue(Audio.get_stream("music_death"), -12.0, -5.0)   # взрыв: -7 dB
+	_expect(String(Game.hud._big.text) == Game.TEXT_TIMEOUT, "надпись смерти: «%s»" % String(Game.hud._big.text))
 	_finish(0)
 
 
@@ -141,6 +150,7 @@ func _loop(map: MapBuilder) -> void:
 				_plan(pending, "00_before_detonation", clock)
 		if boom < 0.0 and ending._boomed:
 			boom = clock
+			_check_blast_sound()   # сразу после _boom
 			for i in CAPTURE_TIMES.size():
 				_plan(pending, "%02d_detonation_plus_%.2fs" % [i + 1, CAPTURE_TIMES[i]], clock + CAPTURE_TIMES[i])
 		if mid < 0 and boom >= 0.0 and clock - boom >= 1.0:
@@ -188,11 +198,26 @@ func _loop(map: MapBuilder) -> void:
 	# лес, снег и дороги — узлы под Landscape (AkademMap — единственная карта, её панорама всегда строится)
 	var land := ending.get_node_or_null("Landscape")
 	var forest := ending.find_children("EndingForest_*", "MultiMeshInstance3D", true, false)
-	var trees := 0
-	for f in forest:
-		trees += (f as MultiMeshInstance3D).multimesh.instance_count
 	_expect(land != null and not forest.is_empty() and forest[0].get_parent() == land, "лес — MultiMeshInstance3D в узле Landscape")
-	_expect(trees >= MIN_TREES, "экземпляров деревьев всего %d (нужно ≥ %d)" % [trees, MIN_TREES])
+	# один проход по чанкам: всего, сектора за картой, средняя зона 1650–2300 м
+	var trees := 0
+	var ring := 0
+	var sectors := {"E": 0, "W": 0, "N": 0, "S": 0}
+	for f in forest:
+		var mmi := f as MultiMeshInstance3D
+		var c := mmi.position
+		var cnt := mmi.multimesh.instance_count
+		trees += cnt
+		var r := Vector2(c.x, c.z).length()
+		if r >= 1650.0 and r <= 2300.0:
+			ring += cnt
+		if r > 3000.0:
+			var key := ("E" if c.x > 0.0 else "W") if absf(c.x) >= absf(c.z) else ("S" if c.z > 0.0 else "N")
+			sectors[key] += cnt
+	_expect(trees >= MIN_TREES and trees <= MAX_TREES, "экземпляров деревьев всего %d (нужно %d…%d)" % [trees, MIN_TREES, MAX_TREES])
+	for k in sectors:
+		_expect(sectors[k] >= MIN_SECTOR, "лес за картой, сектор %s: %d деревьев (нужно ≥ %d)" % [k, sectors[k], MIN_SECTOR])
+	_expect(ring >= 35000, "средняя зона 1650–2300 м от начала: %d деревьев (нужно ≥ 35000)" % ring)
 	_expect(_has_geometry(ending, "EndingSnow"), "MeshInstance3D EndingSnow с непустой геометрией")
 	_expect(_has_geometry(ending, "EndingRoads"), "MeshInstance3D EndingRoads с непустой геометрией")
 	# после леса: старый снег и горизонт скрыты; новые деревья и TreeFar_* — один ShaderMaterial с тем же wave, что у взрыва
@@ -227,6 +252,33 @@ func _has_geometry(root: Node, node_name: String) -> bool:
 func _vis(root: Node, node_name: String, want: bool) -> bool:
 	var n := root.find_child(node_name, true, false) as Node3D
 	return n != null and n.visible == want
+
+
+## Звук взрыва: WAV грузится независимо от Audio, затем проверяется назначение.
+func _check_blast_sound() -> void:
+	var want := load(BLAST_PATH) as AudioStreamWAV
+	if want == null:
+		_expect(false, "нет файла %s: звук взрыва не проверен" % BLAST_PATH)
+		return
+	_expect(want.stereo and want.format == AudioStreamWAV.FORMAT_16_BITS, "WAV взрыва: стерео, PCM16")
+	_expect(absf(want.get_length() - BLAST_AT) <= 0.05 and want.loop_mode == AudioStreamWAV.LOOP_DISABLED, "WAV взрыва: длина 7.5 с ± 0.05, без петли")
+	_check_cue(want, -9.0, 0.0)
+
+
+## Проверяем назначенный звук, а не воспроизведение: в ускоренном тесте микшер работает по своим часам.
+func _check_cue(stream: AudioStream, min_db: float, max_db: float) -> void:
+	if stream == null:
+		_expect(false, "не удалось загрузить звук")
+		return
+	var label := stream.resource_path
+	var matches := 0
+	for p: AudioStreamPlayer in Audio._pool2d:
+		if p.stream != stream:
+			continue
+		matches += 1
+		_expect(p.pitch_scale == 1.0, "%s: pitch %.3f, нужен 1" % [label, p.pitch_scale])
+		_expect(p.volume_db >= min_db and p.volume_db <= max_db, "%s: громкость %.1f dB вне [%.1f, %.1f]" % [label, p.volume_db, min_db, max_db])
+	_expect(matches == 1, "%s: найдено проигрывателей: %d, нужен один" % [label, matches])
 
 
 func _save_shot(shot_name: String) -> void:

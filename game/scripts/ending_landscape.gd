@@ -5,7 +5,7 @@ extends RefCounted
 
 const FLOOR_Y := -0.04
 const PLATEAU := 40.0
-const BAND := Vector2(150.0, 450.0)   # м от границы: цвет почвы от белого к палитре леса
+const TREELINE := 145.0
 const SEED := 20260714
 const SHADER := preload("res://scripts/ending_landscape.gdshader")
 const RING_CELL := [40.0, 80.0, 160.0, 320.0]
@@ -32,8 +32,7 @@ var _n_big: FastNoiseLite
 var _n_mtn: FastNoiseLite
 var _n_var: FastNoiseLite
 var _n_forest: FastNoiseLite
-var _f_mu := 0.0
-var _f_sigma := 0.2
+var _n_grove: FastNoiseLite
 
 
 func _init() -> void:
@@ -41,13 +40,13 @@ func _init() -> void:
 	_n_big = _noise(1.0 / 3000.0, 3, 2)
 	_n_mtn = _noise(1.0 / 1600.0, 3, 3)
 	_n_var = _noise(1.0 / 4000.0, 2, 4)
-	_n_forest = _noise(1.0 / 1500.0, 4, 5)
+	_n_forest = _noise(1.0 / 1650.0, 4, 5)
+	_n_grove = _noise(1.0 / 310.0, 3, 6)
 
 
 ## Фон: буферы меша. Узлов, ArrayMesh и ресурсов рендера не создаёт.
 func build(ground_rect: Rect2) -> void:
 	_rect = ground_rect
-	_calibrate()
 	_rings.clear()
 	_idx = PackedInt32Array()
 	var total := 0
@@ -101,9 +100,25 @@ func height_at(p: Vector2) -> float:
 	return _raw_height(p)
 
 
-## У границы 0.78–0.86, с 100 до 450 м плавно к обычному шуму (~60% площади >= 0.45).
+## Одни и те же массивы и поляны управляют посадкой и цветом дальних склонов.
+## Вблизи посёлка лес гуще, дальше рощи распадаются на отдельные группы.
 func forest_at(p: Vector2) -> float:
-	return _forest(p, _dist(p))
+	var woods := _n_forest.get_noise_2d(p.x, p.y)
+	var grove := _n_grove.get_noise_2d(p.x, p.y)
+	var density := clampf(0.9 + 0.22 * woods + 0.46 * grove, 0.45, 1.0)
+	var canopy := smoothstep(-0.39, -0.09, woods + 0.55 * grove)
+	var gaps := smoothstep(1080.0, 1900.0, p.length() - 420.0 * grove)
+	return density * lerpf(1.0, canopy, gaps)
+
+
+## По мере удаления часть крон переходит из геометрии в материал рельефа.
+static func canopy_lod(distance_m: float) -> float:
+	return smoothstep(1340.0, 2690.0, distance_m)
+
+
+## На высоких гребнях редеют и отдельные ели, и лес на дальнем плане.
+static func tree_cover(height_m: float) -> float:
+	return 1.0 - smoothstep(TREELINE, 410.0, height_m)
 
 
 func _noise(freq: float, octaves: int, salt: int) -> FastNoiseLite:
@@ -115,19 +130,6 @@ func _noise(freq: float, octaves: int, salt: int) -> FastNoiseLite:
 	n.fractal_octaves = octaves
 	n.fractal_lacunarity = 2.0
 	return n
-
-
-## Нормировка лесного шума по выборке: распределение не зависит от параметров шума.
-func _calibrate() -> void:
-	var s := 0.0
-	var s2 := 0.0
-	for j in 40:
-		for i in 40:
-			var v := _n_forest.get_noise_2d(-12000.0 + 600.0 * i, -12000.0 + 600.0 * j)
-			s += v
-			s2 += v * v
-	_f_mu = s / 1600.0
-	_f_sigma = maxf(sqrt(maxf(s2 / 1600.0 - _f_mu * _f_mu, 0.0)), 0.01)
 
 
 func _raw_height(p: Vector2) -> float:
@@ -150,13 +152,6 @@ func _raw_height(p: Vector2) -> float:
 		var v := 0.25 + 0.75 * smoothstep(-0.2, 0.3, _n_var.get_noise_2d(p.x, p.y))
 		h += far * v * m * 650.0 * (1.0 - 0.4 * smoothstep(4000.0, 12000.0, t))
 	return FLOOR_Y + h
-
-
-func _forest(p: Vector2, d: float) -> float:
-	var z := (_n_forest.get_noise_2d(p.x, p.y) - _f_mu) / _f_sigma
-	var base := clampf(0.45 + 0.26 * (z + 0.25), 0.0, 1.0)
-	var edge := 0.82 + 0.04 * clampf(z, -1.0, 1.0)
-	return lerpf(edge, base, smoothstep(100.0, 450.0, d))
 
 
 func _dist(p: Vector2) -> float:
@@ -188,7 +183,7 @@ func _snap(r: Ring) -> void:
 		r.h[last + j * s] = 0.5 * (r.h[last + (j - 1) * s] + r.h[last + (j + 1) * s])
 
 
-## Вершины, нормали, COLOR (r = лес, g = полоса у края), треугольники. Клетка (i,j): (a, a+1, a+s+1), (a, a+s+1, a+s).
+## COLOR.r = сомкнутость крон, g = доля крон в материале. Диагональ как в _sample.
 func _emit(r: Ring) -> void:
 	var s := r.n + 1
 	var c := r.n >> 1
@@ -207,8 +202,7 @@ func _emit(r: Ring) -> void:
 			_nrms[v] = Vector3(-gx, 1.0, -gz).normalized()
 			if maxi(absi(i - c), absi(j - c)) >= r.nh:
 				var p := Vector2(x, z)
-				var d := _dist(p)
-				_cols[v] = Color(_forest(p, d), smoothstep(BAND.x, BAND.y, d), 0.0, 1.0)
+				_cols[v] = Color(forest_at(p) * tree_cover(_verts[v].y), canopy_lod(p.length()), 0.0, 1.0)
 	for j in r.n:
 		for i in r.n:
 			if i >= c - r.nh and i < c + r.nh and j >= c - r.nh and j < c + r.nh:
