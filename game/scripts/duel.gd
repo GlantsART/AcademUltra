@@ -6,6 +6,7 @@ const CHARGE_TIME := 0.72
 const COUNTER_TIME := 0.34
 const REACH := {Move.JAB: 1.97, Move.HEAVY: 2.17, Move.KICK: 2.42, Move.COUNTER: 2.85}
 const DAMAGE := {Move.JAB: 4, Move.HEAVY: 16, Move.KICK: 6, Move.COUNTER: 17}
+const ANTON_DAMAGE := {Move.JAB: 7, Move.KICK: 11}
 const RECOVERY := {Move.JAB: 0.39, Move.HEAVY: 0.72, Move.KICK: 0.62, Move.COUNTER: 0.42}
 
 class Fighter:
@@ -182,7 +183,11 @@ func contact(attacker: Fighter, target: Fighter, distance: float, facing: bool) 
 			return Result.BLOCK
 	var broken := target.action == Move.GUARD
 	var damage := int(DAMAGE[move])
-	target.hp = maxi(0, target.hp - (roundi(damage * 0.46) if target == hero else damage))
+	if attacker == hero:
+		damage = int(ANTON_DAMAGE.get(move, damage))
+	else:
+		damage = roundi(damage * 0.46)
+	target.hp = maxi(0, target.hp - damage)
 	target.start(Move.STUN, 0.35 if move == Move.HEAVY else 0.18)
 	if move == Move.COUNTER:
 		return Result.RIPOSTE

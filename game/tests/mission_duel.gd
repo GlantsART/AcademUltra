@@ -109,7 +109,10 @@ func run() -> void:
 	check(Game.hud._obj_text.text.contains("300 / 300"), "opponent health visible")
 	m.duel.hero.start(M.JAB, 0.14)
 	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
-	check(Game.hud._obj_text.text.contains("296 / 300"), "damage updates opponent health")
+	check(Game.hud._obj_text.text.contains("293 / 300"), "jab deals 7 damage and updates opponent health")
+	m.duel.hero.start(M.KICK, 0.28)
+	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
+	check(Game.hud._obj_text.text.contains("282 / 300"), "kick deals 11 damage and updates opponent health")
 	check(m.ring.all(func(g): return absf(g.global_position.distance_to(center) - (Encounter.RADIUS + 0.62)) < 0.01), "closed circle")
 	if "--lose" in OS.get_cmdline_user_args():
 		m.duel.hero.hp = 1
