@@ -63,11 +63,12 @@ func _physics_process(delta: float) -> void:
 		_reset()
 		return
 	var pos := p.global_position
-	if pos.y < -2.0:
+	# The entire district has a solid, flat ground slab from -2 to 0, but for the bar's cellar under it.
+	var cellar := (Game.map as AkademMap).in_cellar(pos)
+	if pos.y < -2.0 and not cellar:
 		rescue_now("under")
 		return
-	# The entire district has a solid, flat ground slab from -2 to 0.
-	_sunk = _sunk + delta if pos.y < -0.5 else 0.0
+	_sunk = _sunk + delta if pos.y < -0.5 and not cellar else 0.0
 	_inside = _inside + delta if _in_house(Game.map, pos) else 0.0
 	var enclosed: bool = Game.map.world.in_solid_prop(p._cs.global_position) and not Game.map.in_yarche(pos)
 	_enclosed = _enclosed + delta if enclosed else 0.0

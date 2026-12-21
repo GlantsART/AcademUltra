@@ -20,6 +20,14 @@ const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quie
 const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
 const FRONT_RADIUS := 15.0
 const CROWD_SIZE := 32           # waiting outside when the player leaves the store
+# the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
+const RIDE_CAP := 6              # alive at once
+const RIDE_WAVE := Vector2(1.5, 2.6)   # seconds between them
+const RIDE_AHEAD := Vector2(34.0, 56.0)
+const RIDE_SIDE := Vector2(6.0, 15.0)
+const RIDE_LEASH := 45.0
+const SCOOTER_R := 2.3           # E gets on from this close
+const SCOOTER_FETCH := 45.0      # left further than this (and out of sight), it is brought to him
 
 var map: MapBuilder
 var player: Player
@@ -45,7 +53,8 @@ var arena_first := 5            # the pack that comes at once when the arena sta
 var arena_hurry := 2            # this few alive or fewer: the next pack comes soon
 var arena_hold := 0.0           # seconds before the packs start coming (INF: until the stage says so)
 var arena_spawner := Callable() # (angle: float) -> bool: puts one granny of the arena on that side
-var mission: Node = null        # MissionAltar / MissionDorm while the route point is a story stage
+var mission: Node = null        # MissionAltar / MissionDorm / MissionBar while the route point is a story stage
+var scooter: Scooter = null     # the yellow scooter, once the bar stage has given it to him
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
 var _front_cleared := false
@@ -66,6 +75,7 @@ var _spot_used := {}        # bench spot index -> msec when grannies were last s
 var _meeting: Array = []    # grannies of the meeting at the current route point, until the fight starts
 var _meeting_wp := -1       # route point whose meeting has been placed
 var _meeting_shot := false  # he fired in sight of the meeting
+var _ride_t := 2.0
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -237,6 +247,9 @@ func _process(delta: float) -> void:
 				mission.tick(delta)
 			if arena_active:
 				_arena_spawn(delta)
+			elif player.vehicle and mission == null and _is_ride_wp():
+				_ride_spawn(delta)
+				_despawn_strays(delta)
 			elif mission == null or mission.wants_ambient():
 				_ambient_spawn(delta)
 				_despawn_strays(delta)
@@ -283,6 +296,8 @@ func _route_logic() -> void:
 	if mission:
 		return   # the story stage runs the point itself
 	var wp: Dictionary = map.waypoints[wp_index]
+	if bool(wp.get("ride", false)):
+		_ride_prompt()
 	var pos := MapBuilder.v3(wp["pos"])
 	var radius := float(wp.get("radius", 12.0))
 	if _is_store_wp() and not _front_cleared:
@@ -305,6 +320,9 @@ func _route_logic() -> void:
 			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
 			return
 		if k > 0:
+			if player.vehicle:
+				player.dismount()   # he jumps off to fight
+				Game.hud.set_prompt("")
 			_start_arena(pos, k, false)
 			_show_clear_objective()
 			Game.hud.flash_message("ЗАСАДА!")
@@ -487,6 +505,8 @@ func _show_waypoint() -> void:
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
 	_marker.visible = true
+	if bool(wp.get("ride", false)) and scooter == null and map.mission_props.has("bar"):
+		scooter = map.mission_props["bar"]["scooter"]   # (continuing from a save past the bar)
 	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
@@ -510,6 +530,8 @@ func _start_mission(wp: Dictionary) -> void:
 			mission = MissionAltar.new()
 		"dorm":
 			mission = MissionDorm.new()
+		"bar":
+			mission = MissionBar.new()
 		_:
 			return
 	mission.setup(self, wp, map.mission_props[kind])
@@ -519,6 +541,10 @@ func _start_mission(wp: Dictionary) -> void:
 func objective_position() -> Vector3:
 	match phase:
 		Phase.ROUTE:
+			if mission and mission.has_method("goal"):
+				var g: Vector3 = mission.goal()
+				if g != Vector3.INF:
+					return g
 			if _is_store_wp() and not _front_cleared:
 				return _front_point()
 			if wp_index < map.waypoints.size():
@@ -536,7 +562,8 @@ func objective_position() -> Vector3:
 
 func _update_hud_arrow() -> void:
 	var target := objective_position()
-	if target == Vector3.INF or (phase == Phase.ROUTE and arena_active):
+	if target == Vector3.INF or (phase == Phase.ROUTE and (arena_active
+			or (mission and mission.has_method("arrow_hidden") and mission.arrow_hidden()))):
 		Game.hud.set_arrow(false, 0.0, 0.0)
 		return
 	var from := player.global_position
@@ -663,7 +690,9 @@ func _despawn_strays(delta: float) -> void:
 			continue
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
-		if far and not _visible_from_player(g.global_position):
+		# on the scooter the street runs straight: those left behind stay in plain sight but he rides away from them
+		var left_behind: bool = player.vehicle != null and d > RIDE_LEASH + 10.0 and _is_behind(g.global_position)
+		if left_behind or (far and not _visible_from_player(g.global_position)):
 			_remove_granny(g)
 			g.queue_free()
 			return   # one per tick is plenty
@@ -875,12 +904,13 @@ func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
 
 
 ## Nearest walkable point to `p` (the point itself until the navmesh is ready); INF if none or inside a house.
+## Only on p's level: a street point does not snap down into the bar's cellar.
 func _snap_nav(p: Vector3) -> Vector3:
 	var s := Vector3(p.x, 0.1, p.z)
 	if map.is_nav_ready:
 		var nav_map := map.get_world_3d().navigation_map
 		var c := NavigationServer3D.map_get_closest_point(nav_map, p)
-		if c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0:
+		if c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
 			return Vector3.INF
 		s = c + Vector3(0, 0.1, 0)
 	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) else s
@@ -924,6 +954,92 @@ func spawn_arena_granny(pos: Vector3) -> Granny:
 func on_granny_killed(_g: Granny) -> void:
 	if arena_active:
 		arena_kills += 1
+
+
+# ------------------------------------------------------------------ the scooter ride
+
+func _is_ride_wp() -> bool:
+	return wp_index < map.waypoints.size() and bool(map.waypoints[wp_index].get("ride", false))
+
+
+## E: on the scooter (close to it, once the bar has given it to him) or off it (anywhere).
+func _scooter_interact() -> bool:
+	if player.vehicle:
+		player.dismount()
+		return true
+	if scooter and _flat_dist(player.global_position, scooter.global_position) < SCOOTER_R and player.global_position.y > -0.5:
+		player.ride(scooter)
+		Game.hud.set_prompt("")
+		return true
+	return false
+
+
+static func _flat_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+## On a ride point and on foot: the prompt by the scooter; left far behind (a fall, a rescue flight), it is
+## brought to his side.
+func _ride_prompt() -> void:
+	if scooter == null or player.vehicle:
+		return
+	var d := _flat_dist(player.global_position, scooter.global_position)
+	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.in_cellar(player.global_position):
+		var side := player.global_basis.x
+		side.y = 0.0
+		var s := _snap_nav(player.global_position + side.normalized() * 2.2)
+		if s != Vector3.INF:
+			scooter.global_transform = Transform3D(Basis(Vector3.UP, player.rotation.y), s - Vector3(0, 0.1, 0))
+			d = _flat_dist(player.global_position, scooter.global_position)
+	Game.hud.set_prompt("[E] Сесть на самокат" if d < SCOOTER_R else "")
+
+
+## While he rides: grannies wait ahead by the road (out of house doors, off benches, out of the yards), one
+## every couple of seconds, and pounce at him from further than usual, aiming where he will be.
+func _ride_spawn(delta: float) -> void:
+	_ride_t -= delta
+	if _ride_t > 0.0:
+		return
+	_ride_t = randf_range(RIDE_WAVE.x, RIDE_WAVE.y)
+	if alive_count() >= RIDE_CAP:
+		return
+	var pp := player.global_position
+	var dir := Vector3(player.velocity.x, 0.0, player.velocity.z)
+	if dir.length() < 3.0:
+		var obj := objective_position()
+		dir = (obj - pp) if obj != Vector3.INF else player.forward()
+		dir.y = 0.0
+	dir = dir.normalized()
+	var side := dir.cross(Vector3.UP)
+	var best := Vector3.INF
+	# a door or a bench ahead, out of his sight, is best
+	for i in _spots_near(pp, RIDE_AHEAD.x, RIDE_AHEAD.y + 10.0):
+		var p: Vector3 = map.spots[i][0]
+		var to := p - pp
+		to.y = 0.0
+		if to.normalized().dot(dir) > 0.75 and absf(to.dot(side)) < RIDE_SIDE.y + 6.0 and not _visible_from_player(p):
+			best = _snap_nav(p)
+			if best != Vector3.INF:
+				break
+	if best == Vector3.INF:
+		for attempt in 6:
+			var p := pp + dir * randf_range(RIDE_AHEAD.x, RIDE_AHEAD.y) \
+				+ side * randf_range(RIDE_SIDE.x, RIDE_SIDE.y) * (1.0 if randf() < 0.5 else -1.0)
+			if not map.in_town(p) or map.in_yarche(p, 2.0):
+				continue
+			var s := _snap_nav(p)
+			if s == Vector3.INF or (attempt < 4 and _visible_from_player(s)):
+				continue
+			best = s
+			break
+	if best == Vector3.INF:
+		return
+	var g := spawn_granny(best, 0, Granny.S.CHASE)
+	g.pounce()
+	g.leash = RIDE_LEASH
+	var to_p := pp - best
+	g.rotation.y = atan2(to_p.x, to_p.z) + PI
+	Audio.play_at(Audio.pick("granny_cackle", 2), best + Vector3.UP, -2.0, 0.15)
 
 
 # ------------------------------------------------------------------ forest
@@ -970,6 +1086,8 @@ func _forest_ambush() -> void:
 
 func on_interact() -> void:
 	if phase == Phase.ROUTE and mission and mission.interact():
+		return
+	if phase == Phase.ROUTE and _scooter_interact():
 		return
 	if phase == Phase.BUTTON and player.global_position.distance_to(map.red_button.global_position) < 2.8:
 		_press_button()

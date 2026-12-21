@@ -1,0 +1,259 @@
+class_name MissionBar
+extends Node3D
+## Stage 5, the Co.Mein bar (the set: BarSet). Anton opens the door (E), goes down to the bar and drinks a glass
+## of cider at the counter (E). It goes to his head (Player.get_drunk: the edges of the view swim, now and then he
+## lurches aside, his shots go wide) and right then the grannies raid the bar: a middling crowd from the street,
+## down the stairs; the hard part is fighting drunk. When the raid is beaten he sobers up in waves
+## (Player.sober_up), comes out and gets on the yellow scooter by the porch (E): the stage is over and the route
+## goes on along улица Ильича (route points with "ride", see Director).
+## The director hands the route point to this node (route "mission": "bar") and calls tick() every frame.
+
+const OPEN_R := 2.6          # the door opens from this close (from the street in front of it)
+const DRINK_R := 1.6         # the glass is in reach (horizontally, from the glass)
+const SCOOTER_R := 2.3
+const NEAR_R := 70.0         # closer than this to the door no stray grannies spawn (before the raid)
+const RAID_CAP := 9          # alive at once
+const RAID_PACK := Vector2i(2, 4)
+const RAID_WAVE := Vector2(1.8, 3.0)
+const RAID_DELAY := 3.4      # seconds from the last gulp to the raid
+const SPAWN_DIST := Vector2(24.0, 44.0)   # from the door
+const SPAWN_ANG := 80.0      # degrees either side of straight out of the door
+const SOBER_TIME := 26.0
+const DRINK_TIME := 2.4
+const DOOR_OPEN := -1.66     # rad: the door swings out into the street
+
+enum St { APPROACH, INSIDE, DRINK, TIPSY, RAID, SOBER, DONE }
+
+var director: Director
+var state := St.APPROACH
+var total := 22
+var scooter: Scooter
+var _kit: Dictionary
+var _t := 0.0
+var _glass: Node3D           # the glass in his hand while he drinks (first person)
+var _liquid: Node3D
+var _gulps := 0
+
+
+func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
+	director = d
+	_kit = kit
+	scooter = kit["scooter"]
+	total = int(wp.get("arena_kills", total))
+
+
+func _ready() -> void:
+	name = "MissionBar"
+	_point_marker(_kit["door_out"])
+
+
+func wants_ambient() -> bool:
+	return state == St.APPROACH and _flat(director.player.global_position, _kit["door_out"]) > NEAR_R
+
+
+## Where the HUD arrow and the marker point (INF: nowhere, the director's own point).
+func goal() -> Vector3:
+	match state:
+		St.APPROACH:
+			return _kit["door_out"]
+		St.INSIDE:
+			return _kit["cider_pos"]
+		St.SOBER:
+			return scooter.global_position
+	return Vector3.INF
+
+
+## No arrow while he drinks and the cider goes to his head.
+func arrow_hidden() -> bool:
+	return state == St.DRINK or state == St.TIPSY
+
+
+func _point_marker(p: Vector3) -> void:
+	director._marker.visible = true
+	director._marker.global_position = Vector3(p.x, 40.0, p.z)
+
+
+static func _flat(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+func tick(delta: float) -> void:
+	var p := director.player
+	var pos := p.global_position
+	match state:
+		St.APPROACH:
+			var d := _flat(pos, _kit["door_out"])
+			Game.hud.set_objective_sub("%d м" % int(d))
+			Game.hud.set_prompt("[E] Открыть дверь" if d < OPEN_R and pos.y > -0.5 else "")
+		St.INSIDE:
+			var cellar := director.map.in_cellar(pos)
+			director._marker.visible = not cellar
+			var near := cellar and _flat(pos, _kit["cider_pos"]) < DRINK_R
+			Game.hud.set_prompt("[E] Выпить сидра" if near else "")
+			Game.hud.set_objective_sub("" if cellar else "%d м" % int(_flat(pos, _kit["cider_pos"])))
+		St.DRINK:
+			_drink_anim(delta)
+		St.TIPSY:
+			_t += delta
+			if _t >= RAID_DELAY:
+				_start_raid()
+		St.SOBER:
+			var d := _flat(pos, scooter.global_position)
+			director._marker.visible = not director.map.in_cellar(pos)
+			Game.hud.set_objective_sub("%d м" % int(d) if d > SCOOTER_R else "")
+			Game.hud.set_prompt("[E] Сесть на самокат" if d < SCOOTER_R and pos.y > -0.5 else "")
+
+
+## E: the door, the glass, the scooter.
+func interact() -> bool:
+	var pos := director.player.global_position
+	match state:
+		St.APPROACH:
+			if _flat(pos, _kit["door_out"]) < OPEN_R:
+				_open_door()
+				return true
+		St.INSIDE:
+			if director.map.in_cellar(pos) and _flat(pos, _kit["cider_pos"]) < DRINK_R:
+				_drink()
+				return true
+		St.SOBER:
+			if _flat(pos, scooter.global_position) < SCOOTER_R:
+				_ride()
+				return true
+	return false
+
+
+func _open_door() -> void:
+	state = St.INSIDE
+	var hinge: Node3D = _kit["door"]
+	for c in hinge.find_children("*", "CollisionShape3D", true, false):
+		(c as CollisionShape3D).set_deferred("disabled", true)
+	var tw := hinge.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(hinge, "rotation:y", DOOR_OPEN, 0.7)
+	Audio.play_at("door_open", hinge.global_position + Vector3.UP, 0.0, 0.05)
+	Game.hud.set_prompt("")
+	Game.hud.set_objective("Спустись в бар и подойди к стойке")
+	_point_marker(_kit["cider_pos"])
+
+
+## He takes the glass off the counter and drinks it down in a few gulps, the guns put away.
+func _drink() -> void:
+	state = St.DRINK
+	_t = 0.0
+	_gulps = 0
+	(_kit["cider"] as Node3D).visible = false
+	var p := director.player
+	p.weapons.set_holstered(true)
+	Game.hud.set_prompt("")
+	Game.hud.set_objective("Сидр…")
+	Game.hud.set_objective_sub("")
+	director._marker.visible = false
+	_glass = Node3D.new()
+	_glass.name = "CiderView"
+	p.camera.add_child(_glass)
+	var mi := MeshInstance3D.new()
+	mi.mesh = BarSet.cider_mesh(true)
+	mi.material_override = _view_mat()
+	(mi.material_override as ShaderMaterial).set_shader_parameter("glow", 0.45)   # the cellar is dim: keep the cider amber
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = Vector3.ONE * 1.15
+	_glass.add_child(mi)
+	_liquid = mi
+	_glass_pose(0.0)
+
+
+static func _view_mat() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://scripts/viewmodel_vc.gdshader")
+	return m
+
+
+## The glass in his hand: comes up from below the view, tips to his mouth, the cider goes, back down.
+func _glass_pose(t: float) -> void:
+	var up := smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(DRINK_TIME - 0.45, DRINK_TIME, t))
+	var tip := smoothstep(0.35, 0.8, t) * (1.0 - smoothstep(DRINK_TIME - 0.6, DRINK_TIME - 0.25, t))
+	_glass.position = Vector3(0.1 - 0.07 * tip, -0.5 + 0.3 * up + 0.06 * tip, -0.42 + 0.08 * tip)
+	_glass.rotation = Vector3(1.0 * tip, 0.0, 0.2 * tip)
+
+
+func _drink_anim(delta: float) -> void:
+	_t += delta
+	_glass_pose(_t)
+	# three gulps while it is tipped up
+	var gulp_at := [0.75, 1.15, 1.55]
+	if _gulps < gulp_at.size() and _t >= float(gulp_at[_gulps]):
+		_gulps += 1
+		Audio.play("cider_gulp", -3.0, 0.08)
+		director.player.add_trauma(0.05)
+		if _gulps == gulp_at.size() and is_instance_valid(_liquid):
+			_liquid.mesh = BarSet.cider_mesh(false)
+	if _t >= DRINK_TIME:
+		_glass.queue_free()
+		_glass = null
+		(_kit["cider_empty"] as Node3D).visible = true
+		var p := director.player
+		p.weapons.set_holstered(false)
+		p.get_drunk(5.0)
+		Audio.play("hiccup", -4.0, 0.05)
+		state = St.TIPSY
+		_t = 0.0
+		Game.hud.set_objective("Ох, крепкий…")
+
+
+## The grannies come for the bar: a bang on the door upstairs, screams, then the packs from the street.
+func _start_raid() -> void:
+	state = St.RAID
+	var door: Node3D = _kit["door"]
+	Audio.play("door_bang", 2.0, 0.0)
+	Audio.play_at(Audio.pick("granny_cackle", 2), door.global_position + Vector3.UP, 4.0)
+	director.player.add_trauma(0.25)
+	var opts := {"cap": RAID_CAP, "pack": RAID_PACK, "wave": RAID_WAVE, "first": 3, "hurry": 1, "spawner": _spawn_one}
+	director.start_arena(_kit["center"], total, opts)
+	Game.hud.flash_message("РЕЙД БАБОК НА CO.MEIN!", 3.0)
+	Game.hud.set_objective("Отбейся от бабок (ты пьян)")
+	Game.hud.set_objective_sub("")
+
+
+## One granny of the raid: out in the street in front of the porch, the pack from about the same side.
+func _spawn_one(base: float) -> bool:
+	var out: Vector3 = _kit["out"]
+	var from: Vector3 = _kit["door_out"]
+	var t := fposmod(base, TAU) / TAU
+	for attempt in 8:
+		var ang := deg_to_rad(lerpf(-SPAWN_ANG, SPAWN_ANG, t) + randf_range(-8.0, 8.0) * (attempt + 1))
+		var p := from + out.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y)
+		if not director.map.in_town(p):
+			t = randf()
+			continue
+		var s := director._snap_nav(p)
+		if s == Vector3.INF or s.y < -0.5:
+			t = randf()
+			continue
+		var g := director.spawn_granny(s)
+		g.arena = true
+		var to := from - s
+		g.rotation.y = atan2(to.x, to.z) + PI
+		return true
+	return false
+
+
+## The director's arena is over: the raid is beaten. He sobers up slowly, in waves.
+func arena_cleared() -> void:
+	state = St.SOBER
+	director.player.sober_up(SOBER_TIME)
+	director.scooter = scooter
+	Game.hud.flash_message("РЕЙД ОТБИТ!", 3.0)
+	Game.hud.set_objective("Выйди на улицу: у входа жёлтый самокат")
+	_point_marker(scooter.global_position)
+
+
+func _ride() -> void:
+	state = St.DONE
+	Game.hud.set_prompt("")
+	director.player.ride(scooter)
+	director.finish_mission()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_glass):
+		_glass.queue_free()

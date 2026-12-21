@@ -58,6 +58,12 @@ func in_building(p: Vector3, radius: float) -> bool:
 	return world != null and world.in_building(p, radius)
 
 
+## Below the street, in the Co.Mein bar's cellar.
+func in_cellar(p: Vector3) -> bool:
+	var kit: Dictionary = mission_props.get("bar", {})
+	return not kit.is_empty() and BarSet.in_cellar(kit, p)
+
+
 ## The store model's front goes on the front wall of the OSM building, its door in the middle.
 func _place_store(y: Dictionary) -> void:
 	var door := v3(y.get("door", [0, 0]))
@@ -81,8 +87,12 @@ func _place_missions() -> void:
 				mission_props["altar"] = MissionAltar.build_set(world, wp)
 			"dorm":
 				mission_props["dorm"] = MissionDorm.build_set(world, wp)
+			"bar":
+				mission_props["bar"] = BarSet.build_set(world, wp)
 	for kit: Dictionary in mission_props.values():
 		for c in (kit["root"] as Node).find_children("*", "CollisionObject3D", true, false):
+			if c.has_meta("no_nav"):
+				continue   # a door, a ceiling: the paths go through them or never reach them
 			if (c as CollisionObject3D).collision_layer & Game.LAYER_WORLD:
 				(c as CollisionObject3D).collision_layer |= Game.LAYER_NAV
 
@@ -114,8 +124,9 @@ func _bake_nav() -> void:
 		for j in nz:
 			var nm := _nav_settings()
 			nm.border_size = NAV_BORDER
-			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, -2, area.position.y + j * NAV_TILE - NAV_BORDER),
-				Vector3(NAV_TILE + 2 * NAV_BORDER, 14, NAV_TILE + 2 * NAV_BORDER))
+			# from below the bar's cellar floor (BarSet.F) to above the roofs' reach
+			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, -4.5, area.position.y + j * NAV_TILE - NAV_BORDER),
+				Vector3(NAV_TILE + 2 * NAV_BORDER, 16.5, NAV_TILE + 2 * NAV_BORDER))
 			var region := NavigationRegion3D.new()
 			region.name = "NavTile_%d_%d" % [i, j]
 			add_child(region)

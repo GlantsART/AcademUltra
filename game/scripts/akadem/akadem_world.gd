@@ -6,6 +6,7 @@ extends Node3D
 
 const DATA_PATH := "res://data/akadem/akadem_proto.json"
 const FACADE_SHADER := preload("res://scripts/akadem/facade.gdshader")
+const GROUND_SHADER := preload("res://scripts/akadem/ground.gdshader")
 
 const KEY_COLOR := {
 	"ngu_new": Color(0.2, 0.45, 0.9),
@@ -63,6 +64,8 @@ var _foot := {}                         # game mode: chunk (Vector2i) -> footpri
 var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
 var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free of trees and props (story sets)
 var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
+var _ground_cs: CollisionShape3D        # the one box the whole ground stands on (until a cellar cuts it)
+var _ground_mats: Array[ShaderMaterial] = []
 
 const FOREST_BAND := 60.0   # game mode: forest strip between the town outline and the outer wall
 const WALL_HEIGHT := 40.0
@@ -461,16 +464,17 @@ func _build_ground() -> void:
 	map.name = "GroundMap"
 	var pm := PlaneMesh.new()
 	pm.size = size
-	var m := StandardMaterial3D.new()
+	var m := ShaderMaterial.new()
+	m.shader = GROUND_SHADER
 	var tex_path := String(g.get("texture", ""))
 	if ResourceLoader.exists(tex_path):
-		m.albedo_texture = load(tex_path)
+		m.set_shader_parameter("albedo_tex", load(tex_path))
 	else:
 		push_warning("Ground texture not imported yet: run Godot --import once")
 		var c: Array = g.get("color", [233, 237, 242])
-		m.albedo_color = Color8(int(c[0]), int(c[1]), int(c[2]))
-	m.roughness = 0.95
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		m.set_shader_parameter("use_tex", false)
+		m.set_shader_parameter("albedo", Color8(int(c[0]), int(c[1]), int(c[2])))
+	_ground_mats.append(m)
 	pm.material = m
 	map.mesh = pm
 	map.position = centre
@@ -482,7 +486,12 @@ func _build_ground() -> void:
 	var om := PlaneMesh.new()
 	om.size = size + Vector2(6000, 6000)
 	var c2: Array = g.get("color", [233, 237, 242])
-	om.material = _mat(Color8(int(c2[0]) - 8, int(c2[1]) - 6, int(c2[2]) - 3), 0.95)
+	var omat := ShaderMaterial.new()
+	omat.shader = GROUND_SHADER
+	omat.set_shader_parameter("use_tex", false)
+	omat.set_shader_parameter("albedo", Color8(int(c2[0]) - 8, int(c2[1]) - 6, int(c2[2]) - 3))
+	_ground_mats.append(omat)
+	om.material = omat
 	outer.mesh = om
 	outer.position = centre + Vector3(0, -0.03, 0)
 	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -493,6 +502,60 @@ func _build_ground() -> void:
 	box.size = Vector3(size.x + 4000, 2, size.y + 4000)
 	cs.shape = box
 	cs.position = centre + Vector3(0, -1, 0)
+	_body.add_child(cs)
+	_ground_cs = cs
+
+
+## Game mode: a cellar under the street (the Co.Mein bar). The ground box gives way over `cut` (a rectangle in
+## `frame`'s x, z): boxes round it keep the rest of the ground as it was, and over the cut a slab from `slab_y`
+## to 0 is left, open over `hole` (the stairwell), where the ground is not drawn either. All of them are boxes
+## of the ground body, so everything that tells the ground by its BoxShape3D (StuckWatch) still does.
+func cut_ground(frame: Transform3D, cut: Rect2, hole: Rect2, slab_y: float) -> void:
+	if _ground_cs == null:
+		return
+	var box := _ground_cs.shape as BoxShape3D
+	var c := _ground_cs.position
+	var full := Rect2(c.x - box.size.x * 0.5, c.z - box.size.z * 0.5, box.size.x, box.size.z)
+	_body.remove_child(_ground_cs)
+	_ground_cs.free()
+	_ground_cs = null
+	var h := Rect2()
+	for k in 4:
+		var q := frame * Vector3(cut.position.x + cut.size.x * (k % 2), 0.0, cut.position.y + cut.size.y * (k / 2))
+		h = Rect2(q.x, q.z, 0, 0) if k == 0 else h.expand(Vector2(q.x, q.z))
+	h = h.grow(0.5)
+	# the rest of the ground: four axis-aligned boxes round the cut's bounds
+	for r: Rect2 in [Rect2(full.position.x, full.position.y, h.position.x - full.position.x, full.size.y),
+			Rect2(h.end.x, full.position.y, full.end.x - h.end.x, full.size.y),
+			Rect2(h.position.x, full.position.y, h.size.x, h.position.y - full.position.y),
+			Rect2(h.position.x, h.end.y, h.size.x, full.end.y - h.end.y)]:
+		_ground_piece(Transform3D.IDENTITY, r, -2.0, 0.0)
+	# between those bounds and the cut: four boxes along its sides in its own frame, reaching past the bounds
+	var L := h.size.length()
+	for r: Rect2 in [Rect2(cut.position.x - L, cut.end.y, cut.size.x + 2.0 * L, L),
+			Rect2(cut.position.x - L, cut.position.y - L, cut.size.x + 2.0 * L, L),
+			Rect2(cut.end.x, cut.position.y, L, cut.size.y), Rect2(cut.position.x - L, cut.position.y, L, cut.size.y)]:
+		_ground_piece(frame, r, -2.0, 0.0)
+	# the slab over the cellar, round the stairwell
+	for r: Rect2 in [Rect2(cut.position.x, cut.position.y, cut.size.x, hole.position.y - cut.position.y),
+			Rect2(cut.position.x, hole.end.y, cut.size.x, cut.end.y - hole.end.y),
+			Rect2(cut.position.x, hole.position.y, hole.position.x - cut.position.x, hole.size.y),
+			Rect2(hole.end.x, hole.position.y, cut.end.x - hole.end.x, hole.size.y)]:
+		_ground_piece(frame, r, slab_y, 0.0)
+	for m in _ground_mats:
+		m.set_shader_parameter("hole_o", Vector2(frame.origin.x, frame.origin.z))
+		m.set_shader_parameter("hole_t", Vector2(frame.basis.x.x, frame.basis.x.z).normalized())
+		m.set_shader_parameter("hole_r", Vector4(hole.position.x, hole.position.y, hole.end.x, hole.end.y))
+
+
+func _ground_piece(frame: Transform3D, r: Rect2, y0: float, y1: float) -> void:
+	if r.size.x <= 0.01 or r.size.y <= 0.01:
+		return
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(r.size.x, y1 - y0, r.size.y)
+	cs.shape = box
+	cs.transform = frame * Transform3D(Basis.IDENTITY, Vector3(r.get_center().x, (y0 + y1) * 0.5, r.get_center().y))
 	_body.add_child(cs)
 
 

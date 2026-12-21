@@ -43,6 +43,7 @@ var _released := false
 func start(player: Player, watch: StuckWatch) -> void:
 	_player = player
 	_watch = watch
+	player.dismount()   # off the scooter first (it stays where it was)
 	_from = player.global_position
 	_layer = player.collision_layer
 	_mask = player.collision_mask

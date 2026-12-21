@@ -39,6 +39,11 @@ var seated := false           # sits on a bench (her body stands in front of it)
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
+# her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
+var leap_range := LEAP_RANGE
+var leap_lead := 0.25
+var leap_speed := LEAP_SPEED
+var leap_up := 5.5
 var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
 var torso_hp := TORSO_HP
@@ -315,6 +320,15 @@ func knockback(dir: Vector3, force: float) -> void:
 		_leap_cd = maxf(_leap_cd, 0.8)
 
 
+## A granny that lies in wait by the road for him on the scooter: pounces from further, aiming well ahead.
+func pounce() -> void:
+	leap_range = 10.5
+	leap_lead = 0.5
+	leap_speed = 17.0
+	leap_up = 6.0
+	_leap_cd = 0.0
+
+
 func start_chase(alarm := false) -> void:
 	if blinded or not is_alive() or state == S.AMBUSH:
 		return
@@ -410,8 +424,8 @@ func _physics_process(delta: float) -> void:
 			hspeed = Vector2(velocity.x, velocity.z).length()
 			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable() and not _wall_between():
 				target.kill("granny", self)
-			elif dist < LEAP_RANGE and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
-					and goal_override == Vector3.INF:
+			elif dist < leap_range and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
+					and goal_override == Vector3.INF and absf(goal.y - global_position.y) < 1.5:
 				state = S.WINDUP
 				_state_t = 0.0
 				Audio.play_at("granny_jump", global_position, 2.0, 0.1)
@@ -422,13 +436,13 @@ func _physics_process(delta: float) -> void:
 			if _state_t > 0.32:
 				state = S.LEAP
 				_state_t = 0.0
-				var lead := target.velocity * 0.25
+				var lead := target.velocity * leap_lead
 				lead.y = 0.0
 				var aim := (goal + lead - global_position)
 				aim.y = 0.0
-				var power := LEAP_SPEED * (1.0 if legs_left() == 2 else 0.65)
+				var power := leap_speed * (1.0 if legs_left() == 2 else 0.65)
 				velocity = aim.normalized() * minf(power, aim.length() * 2.6 + 4.0)
-				velocity.y = 5.5
+				velocity.y = leap_up
 		S.LEAP:
 			hspeed = 0.0
 			if not target.is_dead and not target.is_invulnerable():
@@ -567,7 +581,8 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	var t := Time.get_ticks_msec() / 1000.0
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
 	var nav_ok := map_b != null and map_b.is_nav_ready
-	var near := dist < 9.0
+	# close and on the same level: straight at him (not over the bar's cellar while he is down in it)
+	var near := dist < 9.0 and absf(goal.y - global_position.y) < 1.5
 	if not near or not nav_ok:
 		_detour = false
 	elif not _detour and is_on_wall():

@@ -1101,6 +1101,21 @@ def dorm4_at(u, v):
     return (round(DORM4_DOOR[0] + f[0] * u + r[0] * v, 2), round(DORM4_DOOR[1] + f[1] * u + r[1] * v, 2))
 
 
+# Bar Co.Mein: the basement of the dormitory tower Ильича, 21. Its frame: origin at the tower's west corner, x along
+# the south-west wall (towards the low annex), z out of that wall. The entrance porch stands on this wall, where
+# the service road ends; the rooms lie underground (game/scripts/bar_set.gd).
+COMEIN_CORNER = (-169.83, -187.38)
+COMEIN_ALONG = (0.6349, 0.7719)
+ILYICH_CROSS = (-291.0, -161.5)    # улица Ильича just past its crossing with Университетский проспект
+
+
+def comein_at(x, z):
+    """Point x metres along the bar's wall from the corner and z metres out of it."""
+    t = COMEIN_ALONG
+    o = (-t[1], t[0])   # out of the wall (the tower is on the other side)
+    return (round(COMEIN_CORNER[0] + t[0] * x + o[0] * z, 2), round(COMEIN_CORNER[1] + t[1] * x + o[1] * z, 2))
+
+
 # The story route (IDEAS.md, "СЮЖЕТ"): granny clearing at each point, then the store. Extras go into the
 # route point as they are: "meeting": N grannies stand in a circle at the point (the director's meeting);
 # "mission": a story set the director hands the point to (game/scripts/mission_*.gd), with "face" (where its
@@ -1116,7 +1131,13 @@ ROUTE = [
      {'mission': 'dorm', 'at': dorm4_at(3.0, -1.0), 'door': DORM4_DOOR, 'face': DORM4_OUT,
       'bus': [dorm4_at(130.0, -49.0), dorm4_at(55.3, -1.5)],
       'clear': [(*dorm4_at(14.0, 1.0), 17.0), (*dorm4_at(30.0, 0.0), 10.0), (*dorm4_at(55.3, -1.5), 7.0)]}),
-    ('dom_uchenyh', 'Иди по Ильича к Дому учёных', 40, {}),
+    # the bar: in at the door, a cider at the counter, the raid; then the yellow e-scooter outside the porch
+    ('comein', 'Иди в бар Co.Mein', 22,
+     {'mission': 'bar', 'at': comein_at(5.7, 3.4), 'corner': COMEIN_CORNER, 'along': COMEIN_ALONG,
+      'clear': [(*comein_at(4.5, 1.6), 5.2), (*comein_at(2.0, 3.8), 2.2), (*comein_at(-1.2, 2.9), 1.8)]}),
+    # "ride": the e-scooter's stretch (the director sends grannies leaping at him from the roadsides)
+    ('ilyich', 'Езжай на самокате к улице Ильича', 0, {'at': ILYICH_CROSS, 'ride': True}),
+    ('dom_uchenyh', 'Езжай по Ильича к Дому учёных', 40, {'ride': True}),
 ]
 
 
@@ -1151,13 +1172,16 @@ def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sbound
 
     route = []
     for key, hint, kills, extra in ROUTE:
-        if key not in kp:
-            print(f'WARNING: route point {key} missing')
-            continue
         extra = dict(extra)
         at = extra.pop('at', None)
-        p = kp[key]['p'] if key != 'tsvetnoy' else (centre_of('tsvetnoy') or kp[key]['p'])
-        q = at if at else open_point(p, 2.5)
+        if key not in kp and at is None:   # a point of its own ("at") needs no landmark
+            print(f'WARNING: route point {key} missing')
+            continue
+        if at:
+            q = at
+        else:
+            p = kp[key]['p'] if key != 'tsvetnoy' else (centre_of('tsvetnoy') or kp[key]['p'])
+            q = open_point(p, 2.5)
         route.append({'id': key, 'pos': r2(q), 'radius': 14, 'hint': hint, 'arena_kills': kills, **extra})
 
     # the store: the game's "Ярче!" model replaces the OSM box; its front goes on the OSM front wall

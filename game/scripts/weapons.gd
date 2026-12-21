@@ -37,6 +37,10 @@ var _flash_light: OmniLight3D
 var _flash_t := 0.0
 var _pump_t := -1.0
 var _first_shot_seen := {}   # weapon id -> true once its first shot was logged this scene
+## Riding the scooter: the left hand is on the handlebar. Shotgun only, no blast jumps, reloading takes twice as
+## long (no animation for a one-handed reload yet).
+var one_handed := false
+var _hand_l: Node3D
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
@@ -78,6 +82,7 @@ func _ready() -> void:
 		info["muzzle"] = muzzle
 		_parts.append(info)
 	models[current].visible = true
+	_hand_l = Models.find_prefix(models[0], "Hand_L")
 
 	_flash = MeshInstance3D.new()
 	var qm := QuadMesh.new()
@@ -141,7 +146,7 @@ func set_holstered(value: bool) -> void:
 
 
 func switch_to(i: int) -> void:
-	if _holstered or i == current or _switch_t > 0.0:
+	if _holstered or i == current or _switch_t > 0.0 or (one_handed and i != 0):
 		return
 	_cancel_animation()
 	models[current].visible = false
@@ -151,6 +156,24 @@ func switch_to(i: int) -> void:
 	_cooldown = maxf(_cooldown, 0.25)
 	Audio.play("weapon_switch", -6.0)
 	_emit_ammo()
+
+
+## The left hand goes to the handlebar (on) or back to the pump (off); the shotgun comes out if the AK was in hand.
+func set_one_handed(on: bool) -> void:
+	one_handed = on
+	if on and current != 0:
+		_cancel_animation()
+		models[current].visible = false
+		current = 0
+		models[current].visible = true
+		_switch_t = 0.25
+		_emit_ammo()
+	if _hand_l:
+		_hand_l.visible = not on
+
+
+func _reload_time() -> float:
+	return float(def()["reload"]) * (2.0 if one_handed else 1.0)
 
 
 func reload() -> void:
@@ -173,7 +196,7 @@ func _physics_process(delta: float) -> void:
 
 	if _reload_t >= 0.0:
 		_reload_t += delta
-		if _reload_t >= float(d["reload"]):
+		if _reload_t >= _reload_time():
 			_reload_t = -1.0
 			mags[current] = int(d["mag"])
 			_reset_parts()
@@ -248,11 +271,16 @@ func _fire() -> void:
 	var cam := player.camera
 	var from := cam.global_position
 	var space := get_world_3d().direct_space_state
-	var spread := deg_to_rad(float(d["spread_deg"]) + _spread_bloom)
+	var spread := deg_to_rad(float(d["spread_deg"]) + _spread_bloom) * (1.0 + player.drunk * 0.8)
 	var hits := {}
 	var pushes := {}   # granny id -> [granny, pellet count, summed direction]
+	var aim_dir := -cam.global_basis.z
+	var off := player.drunk_aim()   # drunk: the shot goes off the sight
+	if off != Vector2.ZERO:
+		aim_dir = aim_dir.rotated(cam.global_basis.y, off.x).rotated(cam.global_basis.x, off.y)
+	var map := Game.map as MapBuilder
 	for i in int(d["pellets"]):
-		var dir := -cam.global_basis.z
+		var dir := aim_dir
 		var a := randf() * TAU
 		var r := sqrt(randf()) * spread
 		dir = dir.rotated(cam.global_basis.x, sin(a) * r).rotated(cam.global_basis.y, cos(a) * r)
@@ -277,7 +305,7 @@ func _fire() -> void:
 					pushes[gid][1] += 1
 					pushes[gid][2] += dir
 			else:
-				if res.position.y < 0.15:
+				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)
@@ -303,7 +331,7 @@ func _fire() -> void:
 				p[0].knockback((p[2] as Vector3).normalized(), minf(float(p[1]) * kb * falloff, 17.0))
 	if any_hit and Game.hud:
 		Game.hud.hit_marker()
-	if d["id"] == "shotgun":
+	if d["id"] == "shotgun" and not one_handed:
 		_shotgun_jump(cam, space)
 	if d["id"] == "ak74":
 		_spread_bloom = minf(_spread_bloom + 0.35, 3.0)
@@ -392,7 +420,7 @@ func _animate(delta: float) -> void:
 			_pump_t = -1.0
 
 	if _reload_t >= 0.0:
-		var total := float(d["reload"])
+		var total := _reload_time()
 		var p := _reload_t / total
 		var tilt := sin(clampf(p, 0, 1) * PI)
 		rot += Vector3(-0.25 * tilt, 0.25 * tilt, 0.55 * tilt)

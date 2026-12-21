@@ -7,7 +7,14 @@ extends Node
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
-##   --fight  with --mission=3 / --mission=4: straight into the altar ambush / the dormitory raid at the minigun
+##   --fight  with --mission=3 / --mission=4 / --mission=5: straight into the altar ambush / the dormitory raid at
+##     the minigun / the cider at the Co.Mein bar (the raid follows)
+##   --ride  (a route point past the bar, e.g. --mission=6) on the scooter at once, the throttle held
+##   --drunk  drunk at once (the cider's effect)
+##   --clearraid=N  with --mission=5 --fight: the raid dies at frame N, then the scooter is taken and ridden on
+##   --walkin  with --mission=5: opens the bar's door and walks down to the counter by himself, drinks
+##   --god  grannies cannot kill him (route and ride tests)
+##   --navprobe=N  at frame N: the navigation round the bar's door and stairs, and a path from the street to the bar
 ##   --mission=1..N|yarche|button|escape|drive  start right before that part of the story (skips the intro;
 ##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
@@ -125,6 +132,61 @@ func _process(_delta: float) -> void:
 			print("AMBIENT teleported towards objective")
 	if args.has("fight") and frame == 12:
 		_start_fight(d, p)
+	if args.has("fight") and frame > 12 and frame % int(args.get("every", "120")) == 0:
+		var near: Node3D = null
+		for g in d.grannies:
+			if is_instance_valid(g) and g.is_alive() and (near == null
+					or g.global_position.distance_to(p.global_position) < near.global_position.distance_to(p.global_position)):
+				near = g
+		print("FIGHT frame=%d drunk=%.2f alive=%d kills=%d/%d dead=%s nearest=%s" % [frame, p.drunk, d.alive_count(), d.arena_kills,
+			d.arena_target, p.is_dead, "-" if near == null else "%.1fm y=%.1f" % [near.global_position.distance_to(p.global_position), near.global_position.y]])
+	if args.has("navprobe") and frame == int(args["navprobe"]) and Game.map.mission_props.has("bar"):
+		var kit: Dictionary = Game.map.mission_props["bar"]
+		var nm := p.get_world_3d().navigation_map
+		var xf: Transform3D = kit["xf"]
+		for lp: Vector3 in [Vector3(5.8, 0, 3.4), Vector3(5.8, 0, 1.2), Vector3(4.0, -1.3, 1.2), Vector3(0.3, BarSet.V, 1.0),
+				Vector3(0.3, BarSet.V, -0.5), Vector3(3.0, BarSet.F, -3.0), BarSet.DRINK_AT]:
+			var wp3: Vector3 = xf * lp
+			var cp := NavigationServer3D.map_get_closest_point(nm, wp3)
+			print("NAVPROBE local=%s closest_off=%.2f closest=%s" % [lp, cp.distance_to(wp3), xf.affine_inverse() * cp])
+		var path := NavigationServer3D.map_get_path(nm, xf * Vector3(5.8, 0, 6.0), kit["drink_at"], true)
+		var pts := []
+		for q in path:
+			pts.append(xf.affine_inverse() * q)
+		print("NAVPROBE path(local)=", pts)
+	if args.has("drunk") and frame == 12:
+		p.get_drunk(0.5)
+	if args.has("ride") and frame == 14:
+		if d.scooter == null and Game.map.mission_props.has("bar"):
+			d.scooter = Game.map.mission_props["bar"]["scooter"]
+		if d.scooter:
+			d.scooter.global_transform = Transform3D(Basis(Vector3.UP, p.rotation.y), p.global_position * Vector3(1, 0, 1))
+			p.ride(d.scooter)
+	if args.has("clearraid") and d.mission is MissionBar:
+		_clear_raid(d, p, frame - int(args["clearraid"]))
+	if (args.has("ride") or args.has("clearraid")) and frame > 14 and frame % 60 == 0 and p.vehicle:
+		var hit := p.get_last_slide_collision()
+		print("RIDE frame=%d pos=%s speed=%.1f alive=%d wp=%d hit=%s" % [frame, p.global_position, p._ride_speed, d.alive_count(), d.wp_index,
+			"-" if hit == null else "%s n=%s" % [(hit.get_collider() as Node).get_path() if hit.get_collider() is Node else "?", hit.get_normal()]])
+		if hit and hit.get_collider() is CollisionObject3D:
+			var co := hit.get_collider() as CollisionObject3D
+			var sh := co.shape_find_owner(hit.get_collider_shape_index())
+			var own := co.shape_owner_get_owner(sh) as Node3D
+			print("RIDE hit shape owner=%s pos=%s shape=%s" % [own.name, own.global_position, co.shape_owner_get_shape(sh, 0)])
+	if args.has("walkin") and d.mission is MissionBar:
+		_walk_in(d, p)
+	if args.has("god"):
+		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 1.0
+	if (args.has("ride") or (args.has("clearraid") and p.vehicle)) and frame > 20:
+		Input.action_press("move_forward")
+		if p.vehicle:   # steer at the marker (lamp posts and grannies are not dodged)
+			var to := d.objective_position() - p.global_position
+			var fwd := -Basis(Vector3.UP, p._ride_heading).z
+			var err := atan2(fwd.cross(Vector3(to.x, 0, to.z)).y, fwd.dot(Vector3(to.x, 0, to.z)))
+			Input.action_release("move_left")
+			Input.action_release("move_right")
+			if absf(err) > 0.05:
+				Input.action_press("move_left" if err > 0.0 else "move_right", clampf(absf(err) * 2.0, 0.2, 1.0))
 	if args.has("shoot") and frame > 30 and frame % 20 == 0:
 		_fire_pulse()
 	if args.has("kill") and frame == 60:
@@ -315,8 +377,74 @@ func _start_fight(d: Director, p: Player) -> void:
 		p.global_position = m.minigun.seat_position()
 		m.minigun.mount(p)
 		m._show_gun_objective()
+	elif d.mission is MissionBar:
+		var m := d.mission as MissionBar
+		m._open_door()
+		p.global_position = (m._kit["drink_at"] as Vector3) + Vector3(0, 0.1, 0)
+		p.velocity = Vector3.ZERO
+		var to: Vector3 = (m._kit["cider_pos"] as Vector3) - p.global_position
+		p.set_look(atan2(-to.x, -to.z), -0.25)
+		m._drink()
 	else:
-		push_warning("--fight: the current route point is not a story stage (use --mission=3 or --mission=4)")
+		push_warning("--fight: the current route point is not a story stage (use --mission=3, 4 or 5)")
+
+
+## --clearraid=N (with --mission=5 --fight): at frame N every granny of the raid dies, then he walks out to the
+## scooter, gets on with E and rides on with the throttle held (RIDE lines).
+func _clear_raid(d: Director, p: Player, f: int) -> void:
+	var m := d.mission as MissionBar
+	if f == 0:
+		d.arena_budget = 0
+		for g in d.grannies:
+			if is_instance_valid(g) and g.is_alive():
+				g.take_hit("Head", 1000.0, Vector3.FORWARD, g.global_position + Vector3.UP * 1.5)
+		print("CLEARRAID frame=%d state=%d" % [frame, m.state])
+	elif f == 90:
+		var s: Node3D = m._kit["scooter"]
+		p.global_position = s.global_position + (m._kit["out"] as Vector3) * 1.2 + Vector3.UP * 0.1
+		p.velocity = Vector3.ZERO
+		print("CLEARRAID frame=%d state=%d drunk=%.2f prompt_ok=%s" % [frame, m.state, p.drunk, m.state == MissionBar.St.SOBER])
+	elif f == 100:
+		d.on_interact()
+		print("CLEARRAID frame=%d riding=%s wp=%d" % [frame, p.vehicle != null, d.wp_index])
+
+
+## --walkin (with --mission=5): from outside the door he opens it with E and walks down into the bar on his own
+## legs to the counter, then drinks with E (WALKIN lines). Checks the stairs and the doorway for the player.
+var _walk_i := 0
+const WALK_PATH := [Vector3(5.8, 0.0, 1.3), Vector3(3.0, -1.7, 1.2), Vector3(0.3, -2.6, 1.0), Vector3(0.4, -2.6, -1.6),
+	Vector3(8.95, -3.0, -2.35)]
+
+
+func _walk_in(d: Director, p: Player) -> void:
+	var m := d.mission as MissionBar
+	var kit: Dictionary = m._kit
+	var xf: Transform3D = kit["xf"]
+	if frame == 20:
+		p.global_position = (kit["door_out"] as Vector3) + (kit["out"] as Vector3) * 0.6 + Vector3.UP * 0.1
+		var to: Vector3 = (kit["door_in"] as Vector3) - p.global_position
+		p.set_look(atan2(-to.x, -to.z), 0.0)
+	elif frame == 40:
+		d.on_interact()
+		print("WALKIN frame=%d state=%d (1=inside)" % [frame, m.state])
+	elif frame > 80 and _walk_i < WALK_PATH.size():
+		var goal: Vector3 = xf * (WALK_PATH[_walk_i] as Vector3)
+		var to := goal - p.global_position
+		to.y = 0.0
+		if to.length() < 0.5:
+			_walk_i += 1
+			print("WALKIN frame=%d reached %d at %s" % [frame, _walk_i - 1, xf.affine_inverse() * p.global_position])
+			if _walk_i == WALK_PATH.size():
+				Input.action_release("move_forward")
+				var c: Vector3 = (kit["cider_pos"] as Vector3) - p.global_position
+				p.set_look(atan2(-c.x, -c.z), -0.25)
+				d.on_interact()
+				print("WALKIN drink state=%d (2=drink)" % m.state)
+			return
+		p.set_look(atan2(-to.x, -to.z), 0.0)
+		Input.action_press("move_forward")
+		if frame % 60 == 0:
+			print("WALKIN frame=%d leg=%d local=%s" % [frame, _walk_i, xf.affine_inverse() * p.global_position])
 
 
 ## --mission: puts the player right before a part of the story and brings the Director there through

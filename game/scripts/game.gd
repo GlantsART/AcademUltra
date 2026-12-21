@@ -18,6 +18,8 @@ const LAYER_VEHICLE := 32
 ## Extra bit on the static colliders that grannies' navigation is baked from (the real map leaves tree
 ## trunks out: tens of thousands of tiny holes made the navigation map take ~50 s to build).
 const LAYER_NAV := 512
+## Chairs, stools, the parked scooter: the player bumps into them, grannies run through, no navigation.
+const LAYER_PROP := 1024
 
 signal state_changed(new_state: int)
 signal kills_changed(kills: int)

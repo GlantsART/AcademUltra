@@ -60,6 +60,17 @@ const SLIDE_FX_SIDE := 0.65  # slide spray offset to each side
 const MoveFx := preload("res://scripts/movement_effects.gd")
 const Piss := preload("res://scripts/piss.gd")
 
+# Riding the scooter (Scooter, stage 5 on): W/S throttle and brake, A/D steer, the view turns with it.
+const RIDE_MAX := 12.5
+const RIDE_ACCEL := 4.5
+const RIDE_BRAKE := 11.0
+const RIDE_REVERSE := 2.5
+const RIDE_COAST := 1.2
+const RIDE_TURN := Vector2(2.1, 1.05)  # rad/s at a crawl and at full speed
+# Drunk (the cider in Co.Mein): the view swims, now and then he lurches aside, shots go wide.
+const LURCH_PUSH := 0.42  # sideways wish (x WALK) at the top of a lurch
+const SOBER_WAVE := 5.5   # seconds between the waves of sobering up
+
 var head: Node3D
 var camera: Camera3D
 var weapons: Weapons
@@ -84,6 +95,10 @@ var is_dead := false
 ## A mounted gun (Minigun) while he stands behind it: it holds his body at its seat, turns his view and
 ## takes the fire button; his own guns are put away.
 var mount: Node3D = null
+## The scooter he rides (ride / dismount): he stays this body, standing on its deck, shotgun in one hand.
+var vehicle: Scooter = null
+## 0 sober .. 1 drunk (get_drunk / sober_up).
+var drunk := 0.0
 var dash_charges := float(DASH_CHARGES)
 var invulnerable_until := 0.0
 
@@ -126,11 +141,26 @@ var _blast_carry := false  # an angled blast is in the air: its horizontal speed
 var _dash_press_at := -100.0
 var _jump_press_at := -100.0
 var _dash_paid_from := 0.0  # charges owned when the current dash was bought
+var _ride_heading := 0.0
+var _ride_speed := 0.0
+var _ride_steer := 0.0
+var _ride_view: Node3D
+var _drunk_goal := 0.0
+var _drunk_rate := 0.25
+var _sober_t := -1.0
+var _sober_len := 1.0
+var _drunk_t := 0.0
+var _lurch_wait := 3.0
+var _lurch_t := 0.0
+var _lurch_len := 1.0
+var _lurch_side := 1.0
+var _hiccup_t := 6.0
+var _drunk_fx: DrunkFx
 
 
 func _ready() -> void:
 	collision_layer = Game.LAYER_PLAYER
-	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_PROP
 	floor_snap_length = 0.4
 	_cs = CollisionShape3D.new()
 	_cap = CapsuleShape3D.new()
@@ -162,6 +192,9 @@ func _ready() -> void:
 	add_child(piss)
 	_make_snowfall()
 	_make_move_fx()
+	_drunk_fx = DrunkFx.new()
+	_drunk_fx.name = "DrunkFx"
+	add_child(_drunk_fx)
 
 
 ## Reusable emitters and the slide loop, created once. Nothing is spawned per frame.
@@ -291,7 +324,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		Game.director.on_interact()
 	# Resolve the whole batch on the physics tick: F may arrive after these events.
 	if mount == null:
-		if event.is_action_pressed("weapon_1"):
+		if vehicle:
+			pass   # one hand on the handlebar: the shotgun only
+		elif event.is_action_pressed("weapon_1"):
 			_weapon_commands.append(weapons.switch_to.bind(0))
 		elif event.is_action_pressed("weapon_2"):
 			_weapon_commands.append(weapons.switch_to.bind(1))
@@ -306,8 +341,14 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
+	_update_drunk(delta)
+	var map := Game.map as MapBuilder
+	_snow.visible = map == null or not map.in_cellar(global_position)   # no snowfall in the bar's cellar
 	if mount:
 		_mounted_step(delta)
+		return
+	if vehicle:
+		_ride_step(delta)
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	_clock += delta
@@ -333,6 +374,8 @@ func _physics_process(delta: float) -> void:
 	var wish := (basis_y * Vector3(input.x, 0, input.y))
 	if wish.length() > 1.0:
 		wish = wish.normalized()
+	if controls_enabled and _lurch_t > 0.0:
+		wish += basis_y.x * _lurch() * LURCH_PUSH   # drunk: his legs take him aside for a moment
 
 	jump_pressed = _dash_input(dash_pressed, jump_pressed, wish, basis_y, now)
 	var dash_ended := false
@@ -664,16 +707,24 @@ func _can_stand() -> bool:
 
 
 func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
+	var roll := 0.0
+	if drunk > 0.0 and controls_enabled and mount == null:
+		# the view wanders on its own and leans with the lurches
+		_yaw += (sin(_drunk_t * 0.53) * 0.16 * drunk + _lurch() * 0.22) * delta
+		_pitch = clampf(_pitch + sin(_drunk_t * 0.71 + 1.0) * 0.07 * drunk * delta, -PI * 0.5, 1.5)
+		roll = sin(_drunk_t * 0.9) * 0.045 * drunk + _lurch() * 0.07
 	rotation.y = _yaw
 	_recoil = lerpf(_recoil, 0.0, delta * 10.0)
 	head.rotation.x = clampf(_pitch + _recoil, -PI * 0.5, 1.55)
 	_land_dip = lerpf(_land_dip, 0.0, delta * 8.0)
 	var bob := sin(_bob_t * 2.0) * 0.045 * clampf(hspeed / WALK, 0.0, 1.0)
 	_eye_y = lerpf(_eye_y, EYE_CROUCH if _crouched else EYE_HEIGHT, minf(delta * 14.0, 1.0))
-	head.position.y = _eye_y + bob * (0.0 if _sliding else 1.0) - _land_dip
+	head.position.y = _eye_y + bob * (0.0 if _sliding else 1.0) - _land_dip + (Scooter.DECK_Y if vehicle else 0.0)
 	var tilt := -input.x * (0.07 if _sliding else 0.035)
-	camera.rotation.z = lerpf(camera.rotation.z, tilt, delta * 8.0)
-	var fov_goal := _fov_base + (12.0 if _slam else 7.0 if _sliding else 0.0)
+	camera.rotation.z = lerpf(camera.rotation.z, tilt + roll, delta * 8.0)
+	var fov_goal := _fov_base + (12.0 if _slam else 7.0 if _sliding else 0.0) + sin(_drunk_t * 0.8) * 2.5 * drunk
+	if vehicle:
+		fov_goal += 8.0 * clampf(_ride_speed / RIDE_MAX, 0.0, 1.0)
 	camera.fov = lerpf(camera.fov, fov_goal, delta * 6.0)
 	_trauma = maxf(_trauma - delta * 1.6, 0.0)
 	var s := _trauma * _trauma
@@ -717,6 +768,7 @@ func fail(caption: String, focus := Vector3.INF) -> void:
 		return
 	is_dead = true
 	controls_enabled = false
+	_leave_vehicle_dead()
 	if mount:
 		set_mount(null)
 	weapons.visible = false
@@ -785,8 +837,193 @@ func kill(cause: String, attacker: Node3D = null) -> void:
 		return
 	is_dead = true
 	controls_enabled = false  # the setter also stops slide/slam and their effects
+	_leave_vehicle_dead()
+	_drunk_fx.set_amount(0.0, 0.0)
 	weapons.visible = false
 	velocity = Vector3(0.0, 0.0 if is_on_floor() else minf(velocity.y, 0.0), 0.0)  # in the air the body keeps falling, see DeathSequence
 	_snow.reparent(get_parent())
 	died.emit(cause)
 	DeathSequence.play(self, cause, attacker)
+
+
+# ------------------------------------------------------------------ the scooter
+
+## Gets on the scooter: stands on its deck, looks where it points, the shotgun in the right hand only.
+func ride(s: Scooter) -> void:
+	if vehicle or s == null or is_dead:
+		return
+	if mount:
+		set_mount(null)
+	vehicle = s
+	_ride_heading = s.global_rotation.y
+	_ride_speed = 0.0
+	_ride_steer = 0.0
+	_dash_t = 0.0
+	_sliding = false
+	_slam = false
+	_slide_queued = false
+	_weapon_commands.clear()
+	_stop_move_fx()
+	if piss:
+		piss.stop()
+	if _crouched:
+		_set_crouched(false)
+	velocity = Vector3.ZERO
+	global_position = s.global_position + Basis(Vector3.UP, _ride_heading).z * Scooter.RIDER_Z + Vector3(0, 0.05, 0)
+	set_look(_ride_heading, -0.12)
+	s.mount(self)
+	s.follow(global_position, _ride_heading, 0.0, 0.0, 0.0)
+	weapons.set_one_handed(true)
+	_ride_view = Scooter.make_viewmodel()
+	camera.add_child(_ride_view)
+	Audio.play("scooter_beep", -6.0, 0.0)
+
+
+## Steps off to the left; the scooter stays where it stopped.
+func dismount() -> void:
+	if vehicle == null:
+		return
+	var s := vehicle
+	vehicle = null
+	s.dismount()
+	weapons.set_one_handed(false)
+	if _ride_view:
+		_ride_view.queue_free()
+		_ride_view = null
+	velocity = Vector3(velocity.x, 0.0, velocity.z) * 0.3
+	var left := -Basis(Vector3.UP, _ride_heading).x * 0.75
+	if not test_move(global_transform, left):
+		global_position += left
+
+
+func _leave_vehicle_dead() -> void:
+	if _ride_view:
+		_ride_view.queue_free()
+		_ride_view = null
+	if vehicle:
+		var s := vehicle
+		vehicle = null
+		s.fall_over(_ride_speed)
+		weapons.set_one_handed(false)
+
+
+func _ride_step(delta: float) -> void:
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if controls_enabled else Vector2.ZERO
+	var throttle := -input.y
+	var steer := -input.x
+	if throttle > 0.05:
+		if _ride_speed < 0.0:
+			_ride_speed = move_toward(_ride_speed, 0.0, RIDE_BRAKE * delta)
+		else:
+			_ride_speed = move_toward(_ride_speed, RIDE_MAX * throttle, RIDE_ACCEL * delta)
+	elif throttle < -0.05:
+		if _ride_speed > 0.0:
+			_ride_speed = move_toward(_ride_speed, 0.0, RIDE_BRAKE * delta)
+		else:
+			_ride_speed = move_toward(_ride_speed, -RIDE_REVERSE, RIDE_ACCEL * 0.5 * delta)
+	else:
+		_ride_speed = move_toward(_ride_speed, 0.0, RIDE_COAST * delta)
+	var k := clampf(absf(_ride_speed) / RIDE_MAX, 0.0, 1.0)
+	var turn := steer * lerpf(RIDE_TURN.x, RIDE_TURN.y, k) * clampf(0.35 + absf(_ride_speed) / 3.0, 0.0, 1.0)
+	if _ride_speed < -0.1:
+		turn = -turn
+	if drunk > 0.05:
+		turn += (sin(_drunk_t * 1.3) * 0.3 * drunk + _lurch() * 0.5) * k   # the handlebar wobbles
+	_ride_steer = lerpf(_ride_steer, steer, minf(delta * 8.0, 1.0))
+	_ride_heading += turn * delta
+	_yaw += turn * delta
+	var fwd := -Basis(Vector3.UP, _ride_heading).z
+	velocity.x = fwd.x * _ride_speed
+	velocity.z = fwd.z * _ride_speed
+	if is_on_floor():
+		velocity.y = minf(velocity.y, 0.0)
+	else:
+		velocity.y -= GRAVITY * delta
+	move_and_slide()
+	# a wall or a post takes the speed (a hard knock shakes him)
+	var along := Vector2(velocity.x, velocity.z).dot(Vector2(fwd.x, fwd.z))
+	var lost := absf(_ride_speed) - absf(along)
+	if lost > 2.5:
+		add_trauma(clampf(lost * 0.05, 0.08, 0.5))
+		Audio.play("land", -2.0, 0.1)
+	if _ride_speed > 0.0:
+		_ride_speed = minf(_ride_speed, maxf(along, 0.0))
+	elif _ride_speed < 0.0:
+		_ride_speed = maxf(_ride_speed, minf(along, 0.0))
+	_was_on_floor = is_on_floor()
+	vehicle.follow(global_position, _ride_heading, -_ride_steer * k * 0.12, _ride_speed, delta)
+	if _ride_view:
+		var bar := _ride_view.get_child(0) as Node3D
+		bar.rotation.y = lerpf(bar.rotation.y, _ride_steer * 0.3, minf(delta * 10.0, 1.0))
+		_ride_view.position = Vector3(0, sin(_drunk_t * 9.0) * 0.004 * k, 0)   # road buzz
+	_update_camera(delta, 0.0, Vector2(-_ride_steer * k, 0.0))
+	for command in _weapon_commands:
+		command.call()
+	_weapon_commands.clear()
+
+
+# ------------------------------------------------------------------ drunk
+
+## The cider goes to his head over `ramp` seconds.
+func get_drunk(ramp := 4.0) -> void:
+	_drunk_goal = 1.0
+	_drunk_rate = 1.0 / maxf(ramp, 0.1)
+	_sober_t = -1.0
+	_lurch_wait = randf_range(1.5, 3.0)
+	_hiccup_t = randf_range(3.0, 6.0)
+
+
+## It lets go over `duration` seconds, in waves: each wave of the swimming a little weaker than the last.
+func sober_up(duration := 24.0) -> void:
+	_sober_t = 0.0
+	_sober_len = maxf(duration, 1.0)
+	_drunk_goal = 0.0
+
+
+func _update_drunk(delta: float) -> void:
+	if _sober_t >= 0.0:
+		_sober_t += delta
+		var u := _sober_t / _sober_len
+		if u >= 1.0:
+			_sober_t = -1.0
+			drunk = 0.0
+		else:
+			drunk = (1.0 - u) * (0.62 + 0.38 * cos(TAU * _sober_t / SOBER_WAVE))
+	else:
+		drunk = move_toward(drunk, _drunk_goal, _drunk_rate * delta)
+	_drunk_t += delta
+	_drunk_fx.set_amount(drunk, delta)
+	if drunk < 0.05:
+		_lurch_t = 0.0
+		return
+	if _lurch_t > 0.0:
+		_lurch_t -= delta
+	else:
+		_lurch_wait -= delta
+		if _lurch_wait <= 0.0 and drunk > 0.25:
+			_lurch_len = randf_range(0.7, 1.15)
+			_lurch_t = _lurch_len
+			_lurch_side = -1.0 if randf() < 0.5 else 1.0
+			_lurch_wait = randf_range(2.5, 6.0) / (0.5 + drunk * 0.5)
+	_hiccup_t -= delta
+	if _hiccup_t <= 0.0:
+		_hiccup_t = randf_range(5.0, 11.0)
+		if drunk > 0.35 and controls_enabled:
+			Audio.play("hiccup", -8.0, 0.1)
+			add_trauma(0.08)
+
+
+## The lurch going on now: -1..1 (scaled by how drunk he is), 0 between lurches.
+func _lurch() -> float:
+	if _lurch_t <= 0.0:
+		return 0.0
+	return _lurch_side * sin(PI * (1.0 - _lurch_t / _lurch_len)) * drunk
+
+
+## How far his shot goes off the sight (yaw, pitch in radians): wide and to the side he is lurching to.
+func drunk_aim() -> Vector2:
+	if drunk <= 0.01:
+		return Vector2.ZERO
+	var yaw := (sin(_drunk_t * 1.7) * 3.5 + _lurch() * 4.0 + randf_range(-2.0, 2.0)) * drunk
+	var pitch := (sin(_drunk_t * 2.3 + 0.7) * 2.0 + randf_range(-1.5, 1.5)) * drunk
+	return Vector2(deg_to_rad(yaw), deg_to_rad(pitch))
