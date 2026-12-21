@@ -1115,7 +1115,7 @@ func _forest_ambush() -> void:
 	Audio.play("granny_jump", 6.0, 0.0)
 	Audio.play("granny_scream_1", 4.0, 0.0)
 	get_tree().create_timer(FOREST_AMBUSH_DELAY).timeout.connect(func():
-		if is_instance_valid(player) and not player.is_dead:
+		if is_instance_valid(player) and not player.is_dead and phase != Phase.ENDED:
 			player.kill("forest", g))
 
 
@@ -1140,6 +1140,8 @@ func _press_button() -> void:
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y - 0.06, 0.08)
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y, 0.2)
 	timer_left = ESCAPE_TIME
+	if map is AkademMap:
+		EndingSequence.request_bake()  # the baked cloud loads in the background while the clock runs
 	Audio.start_loop("siren_loop", -14.0)
 	Audio.play_music("music_drive_loop", true, -9.0)
 	Game.hud.show_timer(true)
@@ -1245,7 +1247,7 @@ func _escape_logic(delta: float) -> void:
 	timer_left -= delta
 	Game.hud.set_timer(timer_left)
 	_beep_t -= delta
-	if _beep_t <= 0.0:
+	if _beep_t <= 0.0 and timer_left > 0.0:   # no beep on top of the blast
 		_beep_t = 1.0 if timer_left > 15.0 else 0.4
 		Audio.play("timer_beep", -10.0 if timer_left > 15.0 else -4.0, 0.0)
 	if phase == Phase.ESCAPE_FOOT:

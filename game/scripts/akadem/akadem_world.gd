@@ -66,6 +66,9 @@ var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free
 var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
 var _ground_cs: CollisionShape3D        # the one box the whole ground stands on (until a cellar cuts it)
 var _ground_mats: Array[ShaderMaterial] = []
+var _ground_outer: MeshInstance3D       # flat snow plane past the map, hidden by prepare_aerial_view
+var _treeline: MeshInstance3D           # dark forest band on the horizon, hidden by prepare_aerial_view
+var _far_trees: Array[MultiMeshInstance3D] = []  # TreeFar_* chunks, filled in _instances by name
 
 const FOREST_BAND := 60.0   # game mode: forest strip between the town outline and the outer wall
 const WALL_HEIGHT := 40.0
@@ -258,6 +261,18 @@ func open_boundary() -> void:
 				(c as CollisionShape3D).set_deferred("disabled", true)
 
 
+## Replace the flat outskirts with the panorama, keeping the district's low-detail trees.
+func prepare_aerial_view(trees: ShaderMaterial) -> void:
+	if is_instance_valid(_ground_outer):
+		_ground_outer.visible = false
+	if is_instance_valid(_treeline):
+		_treeline.visible = false
+	for mmi in _far_trees:
+		if is_instance_valid(mmi):
+			mmi.visibility_range_end = 0.0
+			mmi.material_override = trees
+
+
 # ------------------------------------------------------------ helpers
 
 static func _mat(c: Color, rough := 0.9) -> StandardMaterial3D:
@@ -428,6 +443,7 @@ func _add_collider(parent: Node3D, faces: PackedVector3Array, layers: int, node_
 func _instances(mesh: Mesh, xfs: Array, chunk: float, vis_begin: float, vis_end: float, shadows: bool, node_name: String) -> void:
 	if xfs.is_empty() or mesh == null:
 		return
+	var far_tree := node_name.begins_with("TreeFar_")  # read from the name given here, before Godot renames duplicates
 	var groups := {}
 	for xf: Transform3D in xfs:
 		var k := Vector2i(floori(xf.origin.x / chunk), floori(xf.origin.z / chunk))
@@ -453,15 +469,24 @@ func _instances(mesh: Mesh, xfs: Array, chunk: float, vis_begin: float, vis_end:
 		mmi.visibility_range_begin = vis_begin
 		mmi.visibility_range_end = vis_end
 		details_root.add_child(mmi)
+		if far_tree:
+			_far_trees.append(mmi)
 
 
 # ------------------------------------------------------------ ground
 
-func _build_ground() -> void:
+## Map ground rect in world XZ: position is the min corner, size the extent (data.ground.rect, or a default box).
+func ground_rect() -> Rect2:
 	var g: Dictionary = data.get("ground", {})
 	var r: Array = g.get("rect", [-1000, -1000, 1000, 1000])
-	var size := Vector2(float(r[2]) - float(r[0]), float(r[3]) - float(r[1]))
-	var centre := Vector3((float(r[0]) + float(r[2])) * 0.5, 0, (float(r[1]) + float(r[3])) * 0.5)
+	return Rect2(float(r[0]), float(r[1]), float(r[2]) - float(r[0]), float(r[3]) - float(r[1]))
+
+
+func _build_ground() -> void:
+	var g: Dictionary = data.get("ground", {})
+	var rect := ground_rect()
+	var size := rect.size
+	var centre := Vector3(rect.get_center().x, 0, rect.get_center().y)
 
 	var map := MeshInstance3D.new()
 	map.name = "GroundMap"
@@ -499,6 +524,7 @@ func _build_ground() -> void:
 	outer.position = centre + Vector3(0, -0.03, 0)
 	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(outer)
+	_ground_outer = outer
 
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -1226,12 +1252,11 @@ func _build_trees() -> void:
 
 ## Dark forest edge on the horizon, so the snow plane never shows past the mapped area.
 func _build_treeline() -> void:
-	var g: Dictionary = data.get("ground", {})
-	var r: Array = g.get("rect", [-1000, -1000, 1000, 1000])
-	var x0 := float(r[0]) + 30.0
-	var z0 := float(r[1]) + 30.0
-	var x1 := float(r[2]) - 30.0
-	var z1 := float(r[3]) - 30.0
+	var rect := ground_rect()
+	var x0 := rect.position.x + 30.0
+	var z0 := rect.position.y + 30.0
+	var x1 := rect.end.x - 30.0
+	var z1 := rect.end.y - 30.0
 	var b := AkademKit.Builder.new()
 	var col := Color.html("#3E5A4C")
 	var snowcol := Color.html("#DDE6EE")
@@ -1262,6 +1287,7 @@ func _build_treeline() -> void:
 	var mi := _add_mesh(b.commit(), "Treeline", false)
 	if mi:
 		mi.extra_cull_margin = 50.0
+	_treeline = mi
 
 
 # ------------------------------------------------------------ boundary (invisible) & debug overlays

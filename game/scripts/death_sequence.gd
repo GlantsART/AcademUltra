@@ -11,6 +11,7 @@ var t := 0.0
 var _look_target := Vector3.ZERO
 var _settled_basis := Basis.IDENTITY
 var _start_basis := Basis.IDENTITY
+var _body_gain_db := 0.0
 
 
 static func play(player: Player, cause: String, attacker: Node3D) -> void:
@@ -70,13 +71,17 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 	head.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-3, 3), randf_range(-6, 6))
 	_start_basis = cam.global_basis
 
-	Audio.play("player_death", 2.0, 0.0)
+	# Keep the blast audible through the fall and the music cue on a timeout.
+	var blast := cause == "explosion"
+	if blast:
+		_body_gain_db = -17.0
+	Audio.play("player_death", 2.0 + _body_gain_db, 0.0)
 	Audio.stop_music()
 	Audio.stop_loop("siren_loop")
 	var caption := Game.TEXT_DEATH
 	if cause == "forest":
 		caption = Game.TEXT_FOREST
-	elif cause == "explosion":
+	elif blast:
 		caption = Game.TEXT_TIMEOUT
 	elif cause == "drone":
 		caption = Game.TEXT_DRONE
@@ -85,7 +90,7 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 	Game.set_state(Game.State.DEAD)
 	if Game.hud:
 		Game.hud.show_death(caption, 2.8)
-	get_tree().create_timer(2.8).timeout.connect(func(): Audio.play("music_death", -2.0, 0.0))
+	get_tree().create_timer(2.8).timeout.connect(func(): Audio.play("music_death", -7.0 if blast else -2.0, 0.0))
 
 	# on the ground the body falls after a couple of seconds, in the air right after it lands
 	if _faller == null:
@@ -98,12 +103,12 @@ func _topple(delay: float) -> void:
 	var fall_dir := -1.0 if randf() < 0.5 else 1.0
 	var tw := body.create_tween()
 	tw.tween_interval(delay)
-	tw.tween_callback(func(): Audio.play_at("land", body.global_position, 2.0))
+	tw.tween_callback(func(): Audio.play_at("land", body.global_position, 2.0 + _body_gain_db))
 	tw.tween_property(body, "rotation:x", fall_dir * 1.5, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(body, "position:y", body.position.y + 0.12, 0.55)
 	tw.tween_callback(func():
 		Effects.ground_splat(body.global_position + body.global_basis.z * -fall_dir * 0.6, 2.6)
-		Audio.play_at(Audio.pick("gore_splat", 3), body.global_position, 0.0))
+		Audio.play_at(Audio.pick("gore_splat", 3), body.global_position, _body_gain_db))
 
 
 ## A player killed in the air falls to the ground as a normal capsule; the body model follows it.
