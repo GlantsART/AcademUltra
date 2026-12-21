@@ -639,8 +639,8 @@ def granny_blind(i):
     buf = reverb(buf, 0.4, 0.1, 5000, 270 + i)
     return buf
 
-# zipper_down.wav, zipper_up.wav and piss_stream_loop.wav are NOT generated here: they are real CC0
-# recordings (processed offline). See game/assets/audio/SOURCES.md. Do not add them to registry().
+# Keep explosion_finale.wav and other offline mixes out of registry().
+# See game/assets/audio/SOURCES.md for their sources.
 
 # ------------------------------------------------------------------- player
 def footstep_snow(i):

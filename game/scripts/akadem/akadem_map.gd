@@ -7,6 +7,7 @@ extends MapBuilder
 
 const NAV_TILE := 200.0
 const NAV_BORDER := 1.0
+const Panorama := preload("res://scripts/ending_panorama.gd")
 
 var world: AkademWorld
 
@@ -14,9 +15,13 @@ var _tiles_left := 0
 var _nav_t0 := 0
 var _nav_polys := 0
 var _baked: Array = []   # [region, mesh] until every tile is done
+var _panorama: Panorama
+var _panorama_task := -1
 
 
 func build() -> void:
+	set_process(false)
+	Panorama.warm_shaders()
 	nav_region = NavigationRegion3D.new()
 	nav_region.name = "Nav"
 	add_child(nav_region)
@@ -52,6 +57,43 @@ func build() -> void:
 
 func open_exit() -> void:
 	world.open_boundary()
+	if _panorama == null:
+		_panorama = Panorama.new()
+		var prepare := _panorama.build.bind(world.ground_rect(), world.data.get("roads", []))
+		_panorama_task = WorkerThreadPool.add_task(prepare, false, "Aerial landscape")
+		set_process(true)
+
+
+func _process(_delta: float) -> void:
+	if _panorama_task != -1:
+		if not WorkerThreadPool.is_task_completed(_panorama_task):
+			return
+		_wait_for_panorama()
+	if _panorama == null or _panorama.upload_forest():
+		set_process(false)
+
+
+func _wait_for_panorama() -> void:
+	if _panorama_task != -1:
+		WorkerThreadPool.wait_for_task_completion(_panorama_task)
+		_panorama_task = -1
+
+
+func _exit_tree() -> void:
+	_wait_for_panorama()
+	EndingSequence.release_bake()
+
+
+## The debug shortcut can go straight to the ending without entering the car: then the panorama is built here.
+func take_panorama() -> Panorama:
+	set_process(false)
+	if _panorama == null:
+		_panorama = Panorama.new()
+		_panorama.build(world.ground_rect(), world.data.get("roads", []))
+	_wait_for_panorama()
+	var data := _panorama
+	_panorama = null
+	return data
 
 
 func in_building(p: Vector3, radius: float) -> bool:
