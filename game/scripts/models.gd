@@ -14,6 +14,24 @@ static func exists(model: String) -> bool:
 	return ResourceLoader.exists(DIR + model + ".glb")
 
 
+## Do the GLB readback once while loading the level, never during a wave.
+static func prepare_grannies() -> void:
+	for i in range(1, 4):
+		var model := "granny_%d" % i
+		if not _scene_cache.has(model) and exists(model):
+			var scene := load(DIR + model + ".glb") as PackedScene
+			if scene:
+				_scene_cache[model] = preload("res://scripts/granny_batch.gd").prepare(scene)
+
+
+## Recalculating the merged AABB can differ by one float unit. Keep the imported
+## bounds for gameplay as well as for culling.
+static func bounds(mesh: Mesh) -> AABB:
+	if mesh is ArrayMesh and mesh.custom_aabb != AABB():
+		return mesh.custom_aabb
+	return mesh.get_aabb()
+
+
 static func instance(model: String) -> Node3D:
 	var path := DIR + model + ".glb"
 	if not _scene_cache.has(model):
@@ -99,7 +117,7 @@ static func local_aabb(root: Node3D) -> AABB:
 	for entry in mesh_parts_of_instance(root):
 		var mesh: Mesh = entry[0]
 		var xf: Transform3D = entry[1]
-		var b: AABB = xf * mesh.get_aabb()
+		var b: AABB = xf * bounds(mesh)
 		if first:
 			box = b
 			first = false

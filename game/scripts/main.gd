@@ -11,6 +11,7 @@ var director: Director
 func _ready() -> void:
 	randomize()
 	Game.main = self
+	Models.prepare_grannies()
 	Effects.reset(self)
 	_build_environment()
 

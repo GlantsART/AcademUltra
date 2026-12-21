@@ -26,6 +26,11 @@ var player: Player
 var car: GetawayCar
 var phase := Phase.INTRO
 var grannies: Array = []
+# Corpses remain in grannies until they sink. Only live targets need a neighbourhood.
+const CROWD_CELL := 4.0
+var _living: Array[Granny] = []
+var _cells: Dictionary[Vector2i, Array] = {}
+var _spawn_order := 0
 var wp_index := 0
 var arena_active := false
 var arena_kills := 0
@@ -176,12 +181,47 @@ func _end_intro(start_index := 0) -> void:
 
 # ------------------------------------------------------------------ main loop
 
+# The player and car move before the director, the crowd after it. Dispatch searches
+# now so they can run alongside each other and the earlier enemies' movement.
+func _physics_process(delta: float) -> void:
+	if map.is_nav_ready and phase != Phase.ENDED:
+		for g in _living:
+			if g.state == Granny.S.CHASE and g._repath_t <= delta and g._flank_t > delta:
+				g.prepare_path()
+
+
+# Only pristine models are kept off-tree. Never recycle a character with missing
+# limbs, hitboxes or external references. Refill at most one slot per frame.
+var _models := [[], [], []]
+var _stock := 0
+const STOCK_PER_VARIANT := 4
+
+
+func _prepare_model() -> void:
+	if _stock == STOCK_PER_VARIANT * _models.size():
+		return
+	for i in _models.size():
+		if _models[i].size() < STOCK_PER_VARIANT:
+			_models[i].append(Models.instance("granny_%d" % (i + 1)))
+			_stock += 1
+			break
+
+
+func _exit_tree() -> void:
+	for bucket in _models:
+		for model in bucket:
+			model.free()
+		bucket.clear()
+	_stock = 0
+
+
 func _process(delta: float) -> void:
 	if player == null or Game.hud == null or Game.director != self:
 		return   # scene is being reloaded
 	if player.is_dead:
 		Game.hud.set_arrow(false, 0.0, 0.0)
 		return
+	_prepare_model()
 	if phase == Phase.INTRO:
 		_process_intro(delta)
 		_forest_check(delta)
@@ -189,7 +229,6 @@ func _process(delta: float) -> void:
 	if phase == Phase.ENDED:
 		return
 	elapsed += delta
-	grannies = grannies.filter(func(g): return is_instance_valid(g))
 	_update_mutter()
 
 	match phase:
@@ -217,10 +256,7 @@ func _process(delta: float) -> void:
 
 func _update_mutter() -> void:
 	if _mutter:
-		var alive := 0
-		for g in grannies:
-			if g.is_alive():
-				alive += 1
+		var alive := alive_count()
 		_mutter.volume_db = lerpf(_mutter.volume_db, -40.0 + clampf(alive / 30.0, 0.0, 1.0) * 26.0 if alive > 0 else -80.0, 0.02)
 
 
@@ -517,21 +553,64 @@ func _update_hud_arrow() -> void:
 
 # ------------------------------------------------------------------ spawning
 
+func _leave_cell(g: Granny) -> void:
+	var bucket := _cells[g.crowd_cell]
+	bucket.erase(g)
+	if bucket.is_empty():
+		_cells.erase(g.crowd_cell)
+
+
+func track_position(g: Granny) -> void:
+	var pos := g.global_position
+	var cell := Vector2i(floori(pos.x / CROWD_CELL), floori(pos.z / CROWD_CELL))
+	if g.crowd != null:
+		if cell == g.crowd_cell:
+			return
+		_leave_cell(g)
+	g.crowd_cell = cell
+	g.crowd = self
+	if not _cells.has(cell):
+		_cells[cell] = []
+	_cells[cell].append(g)
+
+
+func untrack_granny(g: Granny) -> void:
+	if g.crowd == self:
+		g.set_notify_local_transform(false)
+		_leave_cell(g)
+		g.crowd = null
+		_living.erase(g)
+
+
+func _remove_granny(g: Granny) -> void:
+	untrack_granny(g)
+	grannies.erase(g)
+
+
 func nearby_grannies(pos: Vector3, r: float) -> Array:
 	var out := []
 	var r2 := r * r
-	for g in grannies:
-		if is_instance_valid(g) and g.is_alive() and g.global_position.distance_squared_to(pos) < r2:
-			out.append(g)
+	# A short list (or an alarm covering many cells) is cheaper to scan directly.
+	if _living.size() < 12 or r > CROWD_CELL:
+		for g in _living:
+			if g.global_position.distance_squared_to(pos) < r2:
+				out.append(g)
+		return out
+	for x in range(floori((pos.x - r) / CROWD_CELL), floori((pos.x + r) / CROWD_CELL) + 1):
+		for z in range(floori((pos.z - r) / CROWD_CELL), floori((pos.z + r) / CROWD_CELL) + 1):
+			var cell := Vector2i(x, z)
+			if _cells.has(cell):
+				for g: Granny in _cells[cell]:
+					if g.global_position.distance_squared_to(pos) < r2:
+						out.append(g)
+	# Preserve the order of floating point sums and random choices for overlapping bodies.
+	if out.size() > 1:
+		out.sort_custom(func(a: Granny, b: Granny): return a.spawn_order < b.spawn_order)
 	return out
 
 
 func alive_count() -> int:
-	var n := 0
-	for g in grannies:
-		if is_instance_valid(g) and g.is_alive():
-			n += 1
-	return n
+	return _living.size()
 
 
 ## What grannies run at: the player on foot, the getaway car once he drives.
@@ -585,7 +664,7 @@ func _despawn_strays(delta: float) -> void:
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
 		if far and not _visible_from_player(g.global_position):
-			grannies.erase(g)
+			_remove_granny(g)
 			g.queue_free()
 			return   # one per tick is plenty
 
@@ -816,12 +895,21 @@ func _visible_from_player(p: Vector3) -> bool:
 func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> Granny:
 	var g := Granny.new()
 	g.setup(variant if variant > 0 else randi_range(1, 3), player)
+	if g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
+		g.model = _models[g.variant - 1].pop_back()
+		_stock -= 1
 	g.state = start_state
 	g.home = pos
 	get_parent().add_child(g)
 	g.global_position = pos
 	g.rotation.y = randf() * TAU
 	grannies.append(g)
+	_spawn_order += 1
+	g.spawn_order = _spawn_order
+	_living.append(g)
+	track_position(g)
+	g.set_notify_local_transform(true)
+	g.tree_exiting.connect(_remove_granny.bind(g))
 	return g
 
 

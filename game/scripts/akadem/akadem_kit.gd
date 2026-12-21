@@ -107,6 +107,8 @@ class Builder:
 					quad(pa0, pa1, pb1, pb0, n, col)
 
 	func commit() -> ArrayMesh:
+		# Keep the winding and every hard colour/normal seam, reuse identical vertices.
+		st.index()
 		var m := st.commit()
 		if m.get_surface_count() > 0:
 			m.surface_set_material(0, AkademKit.material())
@@ -310,7 +312,19 @@ static func baked(model: String) -> ArrayMesh:
 					st.set_normal((nb * norms[i]).normalized())
 				st.add_vertex(xf * verts[i])
 				any = true
-	var m: ArrayMesh = st.commit() if any else mesh("missing")
+	if not any:
+		return mesh("missing")
+	# These opaque meshes are instanced thousands of times. In the shadow pass
+	# only positions matter: weld across colour/normal seams too. Use the original
+	# triangle stream, before uploading, with no simplification or GPU readback.
+	var depth := SurfaceTool.new()
+	depth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p: Vector3 in st.commit_to_arrays()[Mesh.ARRAY_VERTEX]:
+		depth.add_vertex(p)
+	depth.index()
+	st.index()
+	var m := st.commit()
+	m.shadow_mesh = depth.commit()
 	if m.get_surface_count() > 0:
 		m.surface_set_material(0, material())
 	_cache[key] = m

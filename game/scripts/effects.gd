@@ -15,6 +15,8 @@ const PISS_META := &"piss"  # serial of the puddle living in a decal, removed wh
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
+static var _next_decal := 0
+static var _ground_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
 static var _splat_textures: Array[Texture2D] = []
 static var _piss_texture: Texture2D
 static var _piss_serial := 0
@@ -25,6 +27,9 @@ const POOL_SPARK := 12
 const POOL_BLOOD := 16
 const POOL_BLOOD_BIG := 8
 const POOL_TRACER := 6
+# Only idle slots are bounded. A busy pool expands instead of replacing a live effect.
+const SPARE_SPURTS := 32
+const SPARE_DEBRIS := 64
 const TRACER_FADE := 0.07
 static var _puff_pool: Array[CPUParticles3D] = []
 static var _spark_pool: Array[CPUParticles3D] = []
@@ -41,6 +46,8 @@ static var _tracers: _TracerPool
 ## one shared unit-length box, one material per slot, fade driven by _process
 ## (no Tween / timer per shot, so a reused slot can never be hidden by a stale tween).
 class _TracerPool extends Node3D:
+	var spurts: Array[CPUParticles3D] = []
+	var debris: Array[RigidBody3D] = []
 	var meshes: Array[MeshInstance3D] = []
 	var mats: Array[StandardMaterial3D] = []
 	var ages: Array[float] = []
@@ -49,6 +56,27 @@ class _TracerPool extends Node3D:
 
 	func _ready() -> void:
 		set_process(false)
+
+	func retire_spurt(p: CPUParticles3D) -> void:
+		if spurts.size() >= Effects.SPARE_SPURTS:
+			p.queue_free()
+			return
+		p.reparent(self, false)
+		spurts.append(p)
+
+	func retire_debris(rb: RigidBody3D, part: Node3D) -> void:
+		# Keep only the collider. A short-lived piece may still carry an active emitter.
+		if rb.get_child_count() != 2 or debris.size() >= Effects.SPARE_DEBRIS:
+			rb.queue_free()
+			return
+		part.queue_free()
+		# DISABLE_MODE_REMOVE takes the body out of the physics space entirely.
+		rb.process_mode = Node.PROCESS_MODE_DISABLED
+		# Jolt applies the initial torque before the next transform sync. Match the
+		# identity orientation and unit scale of a newly added body at that point.
+		rb.transform = Transform3D.IDENTITY
+		rb.force_update_transform()
+		debris.append(rb)
 
 	func fire(from: Vector3, to: Vector3, length: float) -> void:
 		var i := next
@@ -89,6 +117,7 @@ static func reset(new_root: Node3D) -> void:
 	_free_pools()
 	root = new_root
 	_decals.clear()
+	_next_decal = 0
 	if _splat_textures.is_empty():
 		for i in 5:
 			_splat_textures.append(_make_splat(i))
@@ -129,6 +158,8 @@ static func _build_pools() -> void:
 	_tracers = _TracerPool.new()
 	_tracers.name = "FxPool"
 	root.add_child(_tracers)
+	for i in 12:
+		_tracers.debris.append(_new_debris())
 	var spark_mat := StandardMaterial3D.new()
 	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	spark_mat.albedo_color = Color(1.0, 0.8, 0.4)
@@ -243,14 +274,10 @@ static func blood_burst(pos: Vector3, dir: Vector3, amount := 40, big := false) 
 		ground_splat(pos + off, randf_range(0.8, 1.8) * (1.5 if big else 1.0))
 
 
-## Continuous spurting from a stump for a few seconds; follows the node it is attached to.
-static func blood_spurt(attach: Node3D, local_pos: Vector3, local_dir: Vector3, duration := 2.5) -> void:
-	if root == null or attach == null:
-		return
+static func _new_spurt() -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.amount = 60
 	p.lifetime = 0.9
-	p.direction = local_dir.normalized()
 	p.spread = 14.0
 	p.initial_velocity_min = 2.5
 	p.initial_velocity_max = 5.0
@@ -260,22 +287,39 @@ static func blood_spurt(attach: Node3D, local_pos: Vector3, local_dir: Vector3, 
 	p.local_coords = false
 	p.mesh = _blood_mesh
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	attach.add_child(p)
+	return p
+
+
+## Continuous spurting from a stump for a few seconds; follows the node it is attached to.
+static func blood_spurt(attach: Node3D, local_pos: Vector3, local_dir: Vector3, duration := 2.5) -> void:
+	if not is_instance_valid(_tracers) or attach == null:
+		return
+	# Construction and restart each consume one random seed. Do exactly one of
+	# them per spurt so pooling doesn't change the game's random sequence.
+	var fresh := _tracers.spurts.is_empty()
+	var p: CPUParticles3D = _new_spurt() if fresh else _tracers.spurts.pop_back()
+	p.direction = local_dir.normalized()
+	if fresh:
+		attach.add_child(p)
+	else:
+		p.reparent(attach, false)
 	p.position = local_pos
-	p.emitting = true
+	if not fresh:
+		p.restart()
 	var tw := p.create_tween()
 	tw.tween_interval(duration)
 	tw.tween_callback(func(): p.emitting = false)
 	tw.tween_interval(1.2)
-	tw.tween_callback(p.queue_free)
+	tw.tween_callback(_tracers.retire_spurt.bind(p))
 
 
 static func ground_splat(pos: Vector3, size := 1.2) -> void:
 	if root == null or _splat_textures.is_empty():
 		return
 	var space := root.get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(pos + Vector3(0, 2.0, 0), pos + Vector3(0, -3.0, 0), 1)
-	var hit := space.intersect_ray(q)
+	_ground_ray.from = pos + Vector3(0, 2.0, 0)
+	_ground_ray.to = pos + Vector3(0, -3.0, 0)
+	var hit := space.intersect_ray(_ground_ray)
 	var at := pos
 	if hit:
 		at = hit.position
@@ -319,13 +363,16 @@ static func grow_piss(d: Decal, serial: int, age: float) -> bool:
 static func _place_splat(at: Vector3, size: float, depth: float, texture: Texture2D) -> Decal:
 	var d: Decal
 	if _decals.size() >= MAX_DECALS:
-		d = _decals.pop_front()
+		d = _decals[_next_decal]
 		if not is_instance_valid(d):
 			d = Decal.new()
 			root.add_child(d)
+			_decals[_next_decal] = d
+		_next_decal = (_next_decal + 1) % MAX_DECALS
 	else:
 		d = Decal.new()
 		root.add_child(d)
+		_decals.append(d)
 	d.remove_meta(PISS_META)  # a reused decal is no longer anyone's puddle
 	d.texture_albedo = texture
 	d.size = Vector3(size, depth, size)
@@ -335,7 +382,6 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	d.rotation = Vector3(0, randf() * TAU, 0)
 	d.upper_fade = 0.2
 	d.lower_fade = 0.3
-	_decals.append(d)
 	return d
 
 
@@ -364,29 +410,39 @@ static func tracer(from: Vector3, to: Vector3) -> void:
 	_tracers.fire(from, to, len)
 
 
-## Converts a body part into a flying physics piece.
-static func make_debris(part: Node3D, impulse: Vector3, life := 25.0) -> RigidBody3D:
-	if root == null or part == null:
-		return null
-	var xf := part.global_transform
-	var box := Models.local_aabb(part)
+static func _new_debris() -> RigidBody3D:
 	var rb := RigidBody3D.new()
+	rb.process_mode = Node.PROCESS_MODE_DISABLED
 	rb.collision_layer = Game.LAYER_DEBRIS
 	rb.collision_mask = Game.LAYER_WORLD | Game.LAYER_DEBRIS
 	rb.mass = 4.0
 	rb.angular_damp = 1.0
-	root.add_child(rb)
-	rb.global_transform = xf
-	part.reparent(rb, true)
 	var cs := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = box.size.max(Vector3.ONE * 0.08)
-	cs.shape = sh
-	cs.position = box.get_center()
+	cs.shape = BoxShape3D.new()
 	rb.add_child(cs)
+	_tracers.add_child(rb)
+	return rb
+
+
+## Converts a body part into a flying physics piece. The animated torso needs live bounds.
+static func make_debris(part: Node3D, impulse: Vector3, life := 25.0, box := AABB()) -> RigidBody3D:
+	if not is_instance_valid(_tracers) or part == null:
+		return null
+	if box.size == Vector3.ZERO:
+		box = Models.local_aabb(part)
+	var rb: RigidBody3D = _new_debris() if _tracers.debris.is_empty() else _tracers.debris.pop_back()
+	var cs := rb.get_child(0) as CollisionShape3D
+	(cs.shape as BoxShape3D).size = box.size.max(Vector3.ONE * 0.08)
+	cs.position = box.get_center()
+	rb.global_transform = part.global_transform
+	rb.linear_velocity = Vector3.ZERO
+	rb.angular_velocity = Vector3.ZERO
+	rb.sleeping = false
+	rb.process_mode = Node.PROCESS_MODE_INHERIT
+	part.reparent(rb, true)
 	rb.apply_central_impulse(impulse * rb.mass)
 	rb.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 2.0)
 	var tw := rb.create_tween()
 	tw.tween_interval(life)
-	tw.tween_callback(rb.queue_free)
+	tw.tween_callback(_tracers.retire_debris.bind(rb, part))
 	return rb

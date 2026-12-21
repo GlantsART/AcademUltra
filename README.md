@@ -235,13 +235,14 @@ godot --headless --fixed-fps 60 --path game res://tests/movement_regression.tscn
 godot --path game res://tests/combat_smoke.tscn
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
-godot --headless --fixed-fps 60 --path game res://tests/missions_ngu_dorm.tscn
+godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=drone
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=ground
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=landing
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=cleanup
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=death
 godot --headless --fixed-fps 60 --path game res://tests/stuck_rescue.tscn
+godot --headless --fixed-fps 60 --path game res://tests/crowd_regression.tscn
 ```
 
 Первая команда проверяет движение, в том числе присед на месте, замедление скольжения после
@@ -256,9 +257,27 @@ godot --headless --fixed-fps 60 --path game res://tests/stuck_rescue.tscn
 «Зачистить точку от бабок» без счётчика и собрание бабок во дворах Цветного проезда.
 Пятая проходит миссии 3 и 4: алтарь и засаду, уход из круга, потерю билета, разговор с Ильдаром,
 рейд, миниган (поворот, стрельба), проволоку, пути бабок вокруг баррикады и смерть Ильдара.
+Для неё важно оставить время на фоновую сборку навигации. С `--fixed-fps` таймер теста
+может истечь раньше, чем карта будет готова.
 
 Пять запусков `cheese_drone.tscn` (выбор сценария через `-- --case=`) проверяют наказание за «сыр»: `drone` (по умолчанию) — дрон после пятого убийства с крыши, надпись о смерти и удаление дрона; `ground` — счётчик на земле, сброс через 5 с, прыжки и короткий спуск; `landing` — убийство в тик приземления на крышу и на землю; `cleanup` — дрон взрывается безвредно, если игрок сел в машину (настоящий вход через директора); `death` — то же, если игрок погиб от другой причины (обычная надпись о смерти). Код выхода: 0 — всё прошло, 1 — есть проваленные проверки, 2 — истёк лимит времени.
 `stuck_rescue.tscn` проверяет обнаружение застревания по всем причинам и спасение на реальном районе: полёт героя без коллизий, помехи в точке посадки (машина или бабка), смерть и перезапуск сцены во время спасения, посадка по запасному пути (ослабляется только дистанция до бабок).
+
+`crowd_regression.tscn` сверяет результаты поиска соседей с полным перебором, проверяет
+границы частей тела, паузу, начало погружения тел в снег и кадр их удаления.
+
+Для замеров производительности с графикой запустите каждый сценарий отдельно.
+
+```powershell
+godot --path game --script res://tests/combat_perf.gd -- --skipintro --grannies=16
+godot --path game --script res://tests/combat_perf.gd -- --mission=4 --fight
+```
+
+Тест делает игрока неуязвимым и в четвёртой миссии автоматически наводит миниган и стреляет.
+После готовности навигации каждые пять игровых секунд выводятся строки `BENCH`.
+Для кадра и физического шага указаны среднее время, 95-й и 99-й процентили в миллисекундах.
+Сравнивайте несколько прогонов при одинаковых настройках и близкой численности толпы.
+Даже с фиксированным начальным зерном генератора ход боя зависит от времени кадров.
 
 В отладочном режиме строки `FIRST_SHOT` отмечают начало первого выстрела из каждого оружия,
 завершение его обработки и отрисовку кадра. При запуске с `--verbose` добавляются отметки

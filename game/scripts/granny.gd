@@ -21,6 +21,12 @@ const SIT_BACK := 0.55
 const SIT_LEG := 1.05         # leg swing (rad) that puts the feet forward on the ground
 const SIT_ARM := 0.55
 
+static var _capsule: CapsuleShape3D
+static var _hit_geometry := {}  # variant -> part -> local box and immutable shape
+
+var crowd: Director
+var crowd_cell: Vector2i
+var spawn_order: int
 var variant := 1
 var state := S.CHASE
 ## Set by the director before add_child.
@@ -79,19 +85,28 @@ func setup(v: int, player: Player) -> void:
 	target = player
 
 
+func _notification(what: int) -> void:
+	# Local notifications are synchronous. The next body in the same physics tick must
+	# see this one's new position, even after a teleport across a cell boundary.
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and crowd != null:
+		crowd.track_position(self)
+
+
 func _ready() -> void:
 	collision_layer = Game.LAYER_ENEMY
 	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	floor_snap_length = 0.5
 	var cs := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = BODY_RADIUS
-	cap.height = BODY_HEIGHT
-	cs.shape = cap
+	if _capsule == null:
+		_capsule = CapsuleShape3D.new()
+		_capsule.radius = BODY_RADIUS
+		_capsule.height = BODY_HEIGHT
+	cs.shape = _capsule
 	cs.position.y = BODY_HEIGHT * 0.5
 	add_child(cs)
 
-	model = Models.instance("granny_%d" % variant)
+	if model == null:
+		model = Models.instance("granny_%d" % variant)
 	add_child(model)
 	model.scale = Vector3.ONE * randf_range(0.93, 1.07)
 	speed = randf_range(5.0, 6.3)
@@ -106,30 +121,42 @@ func _ready() -> void:
 		for p in ["Head", "Arm_L", "Arm_R"]:
 			if parts.has(p) and parts[p].get_parent() != parts["Torso"]:
 				parts[p].reparent(parts["Torso"], true)
+	if not _hit_geometry.has(variant):
+		_hit_geometry[variant] = {}
 	for p in parts:
 		rest[p] = parts[p].transform
 		_make_hitbox(p)
 
 
-func _make_hitbox(p: String) -> void:
-	var node: Node3D = parts[p]
-	var box := Models.local_aabb(node)
-	if box.size == Vector3.ZERO:
-		return
+func _part_box(node: Node3D) -> AABB:
 	# only this part's own meshes (children parts were reparented under the torso)
 	var own := AABB()
 	var first := true
 	for c in node.get_children():
 		if c is MeshInstance3D:
-			var b: AABB = (c as MeshInstance3D).transform * (c as MeshInstance3D).mesh.get_aabb()
+			var b: AABB = (c as MeshInstance3D).transform * Models.bounds((c as MeshInstance3D).mesh)
 			own = b if first else own.merge(b)
 			first = false
 	if node is MeshInstance3D:
-		var b2: AABB = (node as MeshInstance3D).mesh.get_aabb()
+		var b2: AABB = Models.bounds((node as MeshInstance3D).mesh)
 		own = b2 if first else own.merge(b2)
 		first = false
-	if first:
-		own = box
+	return Models.local_aabb(node) if first else own
+
+
+func _make_hitbox(p: String) -> void:
+	var node: Node3D = parts[p]
+	# Random size and animation apply to ancestors, not to the part's local mesh.
+	var geometry: Dictionary = _hit_geometry[variant]
+	if not geometry.has(p):
+		var box := _part_box(node)
+		if box.size == Vector3.ZERO:
+			return
+		var shape := BoxShape3D.new()
+		var pad := 1.25 if p == "Head" else 1.1
+		shape.size = (box.size * pad).max(Vector3.ONE * 0.12)
+		geometry[p] = [box, shape]
+	var own: AABB = geometry[p][0]
 	boxes[p] = own
 	var a := Area3D.new()
 	a.name = "Hit_" + p
@@ -139,10 +166,7 @@ func _make_hitbox(p: String) -> void:
 	a.set_meta("granny", self)
 	a.set_meta("part", p)
 	var cs := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	var pad := 1.25 if p == "Head" else 1.1
-	sh.size = (own.size * pad).max(Vector3.ONE * 0.12)
-	cs.shape = sh
+	cs.shape = geometry[p][1]
 	cs.position = own.get_center()
 	a.add_child(cs)
 	node.add_child(a)
@@ -257,7 +281,9 @@ func _detach(part: String, impulse: Vector3) -> void:
 	if hitboxes.has(part):
 		hitboxes[part].queue_free()
 		hitboxes.erase(part)
-	var rb := Effects.make_debris(node, impulse + velocity * 0.5, 25.0)
+	# The torso may still carry animated children. Its bounds must use the current pose.
+	var box: AABB = boxes.get(part, AABB()) if part != "Torso" else AABB()
+	var rb := Effects.make_debris(node, impulse + velocity * 0.5, 25.0, box)
 	if rb:
 		Effects.blood_spurt(rb, Vector3.ZERO, Vector3.UP, 1.2)
 	parts.erase(part)
@@ -310,6 +336,8 @@ func _die(dir: Vector3, gibbed: bool) -> void:
 	if not is_alive():
 		return
 	state = S.DYING
+	if crowd:
+		crowd.untrack_granny(self)
 	_state_t = 0.0
 	collision_layer = 0
 	collision_mask = Game.LAYER_WORLD  # мёртвые тела не упираются в машину
@@ -468,6 +496,62 @@ func _touches_player(r: float) -> bool:
 	return Vector2(d.x, d.z).length() < r
 
 
+# Workers only see a map RID and a snapshot of the endpoints. No scene tree,
+# physics or random calls run on the worker. A result is used in the same tick.
+class PathRequest:
+	var tick := Engine.get_physics_frames()
+	var map: RID
+	var origin: Vector3
+	var goal: Vector3
+	var result: PackedVector3Array
+	var task := -1
+
+	func run() -> void:
+		result = NavigationServer3D.map_get_path(map, origin, goal, true)
+
+	func join() -> void:
+		WorkerThreadPool.wait_for_task_completion(task)
+
+
+var _pending: PathRequest
+
+
+func _exit_tree() -> void:
+	if _pending:
+		_pending.join()
+		_pending = null
+
+
+func prepare_path() -> void:
+	var goal := _goal_pos()
+	var direct := goal - global_position
+	direct.y = 0.0
+	var dist := direct.length()
+	if dist < 9.0 or (not arena and dist > leash):
+		return
+	var dn := direct.normalized()
+	var side := Vector3(-dn.z, 0.0, dn.x)
+	if _pending:
+		_pending.join()
+	_pending = PathRequest.new()
+	_pending.map = get_world_3d().navigation_map
+	_pending.origin = global_position
+	_pending.goal = goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	_pending.task = WorkerThreadPool.add_task(_pending.run, true, "Granny path")
+
+
+func _query_path(goal: Vector3) -> PackedVector3Array:
+	var nav_map := get_world_3d().navigation_map
+	if _pending:
+		var request := _pending
+		_pending = null
+		request.join()
+		if request.tick == Engine.get_physics_frames() and request.map == nav_map \
+				and request.origin == global_position and request.goal == goal:
+			return request.result
+	return NavigationServer3D.map_get_path(nav_map, global_position, goal, true)
+
+
 ## Each granny comes from her own side (flank), zigzags across the line to the player
 ## and follows a path to her own offset goal, so a crowd spreads out instead of forming a queue.
 func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
@@ -497,8 +581,7 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 				_detour = false   # free again: the detour ends with this path timer
 			else:
 				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
-				var nav_map := get_world_3d().navigation_map
-				_path = NavigationServer3D.map_get_path(nav_map, global_position, sub_goal, true)
+				_path = _query_path(sub_goal)
 				_path_i = 0
 	if not nav_ok or (near and not _detour):
 		return (dn + weave).normalized() + _separation()
@@ -708,8 +791,22 @@ func _process_dead(delta: float) -> void:
 			state = S.DEAD
 			_state_t = 0.0
 			Effects.ground_splat(global_position + global_basis.z * 0.6 * _flinch_dir, 2.0)
+			if delta == 1.0 / 60.0:
+				# The corpse is stationary for 1080 physics ticks. A physics timer
+				# pauses with the scene and counts this tick as its first step.
+				set_physics_process(false)
+				get_tree().create_timer(18.0, false, true).timeout.connect(_resume_sinking)
 	elif state == S.DEAD:
 		if _state_t > 18.0:
 			model.position.y -= delta * 0.4
 			if _state_t > 21.0:
 				queue_free()
+
+
+func _resume_sinking() -> void:
+	if Game.director and Game.director.phase == Director.Phase.ENDED:
+		return  # the ending deliberately froze all grannies
+	# Original repeated 60 Hz additions cross the strict > boundaries at ticks
+	# 1080 and 1260. Keep the same ticks despite floating-point roundoff.
+	_state_t = 18.0 - 1.0 / 60.0 + 1.0e-9
+	set_physics_process(true)

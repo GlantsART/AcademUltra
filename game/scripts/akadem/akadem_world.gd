@@ -272,6 +272,7 @@ static func _glow_mat(c: Color, alpha := 1.0) -> StandardMaterial3D:
 
 
 func _commit(st: SurfaceTool, material: Material, node_name: String, collide := false, shadows := true) -> MeshInstance3D:
+	st.index()
 	var mesh := st.commit()
 	if mesh.get_surface_count() == 0:
 		return null
@@ -659,9 +660,11 @@ func _build_buildings() -> void:
 		if int(g["n_far"]) > 0:
 			(g["far"] as SurfaceTool).commit(mesh)
 			mats.append(fmat)
+		(g["roof"] as SurfaceTool).index()
 		(g["roof"] as SurfaceTool).commit(mesh)
 		mats.append(snow)
 		if int(g["n_under"]) > 0:
+			(g["under"] as SurfaceTool).index()
 			(g["under"] as SurfaceTool).commit(mesh)
 			mats.append(grey)
 		for i in mats.size():
