@@ -73,9 +73,9 @@ func tick(dt: float, farewell_over: bool) -> void:
 		if farewell_over:
 			finish_t += dt
 			if finish_t >= 0.85:
-				for g in candidates:
+				for g: Granny in candidates.duplicate():
 					if is_instance_valid(g) and g.is_alive():
-						director._retire(g)
+						_release_candidate(g)
 				player.rage = null
 				view.queue_free()
 				director.finish_mission()
@@ -97,18 +97,16 @@ func _reinforce() -> void:
 			candidates.erase(g)
 			continue
 		if g.global_position.distance_to(at) > 36:
-			director._retire(g)
-			candidates.erase(g)
+			_release_candidate(g)
 	if candidates.size() >= 2:
 		# Keep a target with valid shooting progress. Replace a spoiled target
 		# only if both slots are occupied and neither can be used for the grab.
 		for g in candidates:
 			if g.lost.is_empty() and not g.blinded:
 				return
-		for g in candidates:
+		for g: Granny in candidates.duplicate():
 			if g != shot_target or hud.shot_progress == 0:
-				director._retire(g)
-				candidates.erase(g)
+				_release_candidate(g)
 				break
 		if candidates.size() >= 2:
 			return
@@ -131,6 +129,14 @@ func _reinforce() -> void:
 		g.tree_exiting.connect(_forget.bind(g))
 		candidates.append(g)
 		return
+
+
+func _release_candidate(g: Granny) -> void:
+	# Leave previous targets in the world without taking up a slot for new ones.
+	g.state = Granny.S.WANDER if not g.blinded else Granny.S.BLIND
+	g.aggro_radius = 0.0
+	g.home = g.global_position
+	candidates.erase(g)
 
 
 func _forget(g: Granny) -> void:
@@ -164,6 +170,8 @@ func _shot(_part: String, g: Granny) -> void:
 
 func _complete(task: int) -> void:
 	hud.completed[task] = true
+	if not hud.completed.has(false):
+		hud.border.hide()
 	hud.panel.queue_redraw()
 	Audio.play("hint", -2.0, 0.0)
 

@@ -100,7 +100,7 @@ func run() -> void:
 	wrong.global_position = origin + direction*1.1
 	p._dash_dir = direction
 	check(not m.try_grab(true), "missing limbs prevent dash capture")
-	wrong.take_hit("Head", 34, direction, wrong.parts.Head.global_position)
+	wrong.global_position = origin - direction*38
 	victim.global_position = origin + direction*3
 	victim.look_at(origin)
 	victim._animate(0.0, 0.0)
@@ -125,7 +125,7 @@ func run() -> void:
 		await shoot(victim, arm)
 	check(m.hud.completed[0] and not victim.is_alive() and not d._marker.visible, "ordered limb shots count once")
 	await wait_frames(230)
-	check(m.candidates.size() == 2 and d.alive_count() == 2, "targets replenished within the cap")
+	check(m.candidates.size() == 2 and is_instance_valid(wrong) and wrong.is_alive() and wrong not in m.candidates, "fresh targets replace task slots while previous grannies stay")
 	if m.candidates.size() != 2:
 		TestExit.quit(get_tree(), 1, p)
 		return
@@ -182,30 +182,40 @@ func run() -> void:
 		check(target.lost.has(Rage.PARTS[i]), "released " + Rage.PARTS[i])
 		await wait_frames(24)
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
+	check(not m.hud.border.visible, "third task ends red border immediately")
 	await wait_frames(65)
 	check(d.wp_index == 7 and d.mission == null and d._marker.visible and Game.hud._arrow.visible and not p.rage, "Yarche unlocked")
+	check(not Game.hud.rage.border.visible, "red border stays off during the run to Yarche")
 	p.set_look(atan2(-road.x, -road.z), -0.05)
 	await wait_frames(260)
-	check(d.alive_count() == 0, "waiting after tasks does not spawn a crowd")
+	check(d._living.all(func(g): return not g.on_avenue), "waiting after tasks does not spawn a crowd")
 	Input.action_press("move_forward")
 	var seen := 0
-	var peak := 0
+	var first_wave: Array = []
 	for i in 570:
 		await wait_frames(1)
-		peak = maxi(peak, d.alive_count())
 		if d._avenue_group == seen:
 			continue
 		seen = d._avenue_group
 		var flank := road.cross(Vector3.UP) * (-1.0 if seen % 2 == 1 else 1.0)
-		check(d._living.all(func(g): return g.on_avenue and (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
+		var wave := d._living.filter(func(g): return g.on_avenue and g.spawn_order >= d._avenue_group_start)
+		check(wave.size() in range(1, 5) and wave.all(func(g): return (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
 		if seen == 1:
+			first_wave = wave
 			check(Director._flat_dist(origin, p.global_position) >= 20.0, "first group only after running down the road")
+			var saved := p.velocity
+			p.velocity = (p.global_position - first_wave[0].global_position).slide(Vector3.UP).normalized() * Player.WALK
+			d._avenue_spawn(1.0/60.0)
+			p.velocity = saved
+			check(first_wave.all(func(g): return not g.is_queued_for_deletion()), "changing direction does not delete nearby enemies")
 			await shot("avenue")
 		if seen == 2:
 			break
 	Input.action_release("move_forward")
-	check(seen >= 2 and peak <= 4 and not p.is_dead, "can run past successive small groups")
+	check(seen >= 2 and not p.is_dead, "can run past successive small groups")
+	check(first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "passed enemies remain alive")
 	p.global_position = d._front_point() + Vector3.UP*0.1
 	await wait_frames(4)
 	check(d.arena_active and d.arena_target == Director.FRONT_EXTRA and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
+	check(is_instance_valid(wrong) and wrong.is_alive() and first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous tasks and waves")
 	TestExit.quit(get_tree(), errors, p)

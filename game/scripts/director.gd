@@ -70,6 +70,8 @@ var _spawn_t := 3.0
 var _avenue_anchor := Vector3.ZERO
 var _avenue_distance := AVENUE_FIRST_DISTANCE
 var _avenue_group := 0
+var _avenue_group_start := 0
+var _avenue_heading := Vector3.ZERO
 var _avenue_retry := 0.0
 var _outside_t := 0.0
 var _ambush_done := false
@@ -288,7 +290,7 @@ func _route_logic() -> void:
 		return
 	if arena_active:
 		# no granny counter: the point is clear when every one of them is dead
-		if arena_budget <= 0 and alive_count() == 0:
+		if arena_budget <= 0 and _arena_alive_count() == 0:
 			arena_active = false
 			_reset_arena_tuning()
 			Audio.play("hint", -2.0, 0.0)
@@ -328,12 +330,8 @@ func _route_logic() -> void:
 			start_duel()
 			return
 		if _is_store_wp() and not _front_cleared:
-			player.fury = 0
+			player.fury = 0.0
 			Game.hud.end_rage()
-			# The running crowd must never become mandatory kills at the store.
-			for g in _living.duplicate():
-				if g.on_avenue:
-					_retire(g)
 			_start_arena(pos, FRONT_EXTRA, true)
 			_show_clear_objective()
 			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
@@ -465,6 +463,8 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
+		if front and (g.on_avenue or g.standoff > 0.0):
+			continue
 		if keep.has(g) or g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
 			g.arena = true
 			g.start_chase(false)
@@ -552,9 +552,12 @@ func _show_waypoint() -> void:
 		_avenue_anchor = player.global_position
 		_avenue_distance = AVENUE_FIRST_DISTANCE
 		_avenue_group = 0
+		_avenue_group_start = _spawn_order + 1
+		_avenue_heading = Vector3.ZERO
 		_avenue_retry = 0.0
 		player.fury = 0.78
 		Game.hud.start_rage(false)
+		Game.hud.rage.border.hide()
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
 		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
 	else:
@@ -724,36 +727,29 @@ func _ambient_spawn(delta: float) -> void:
 			spawn_granny(s, 0, Granny.S.WANDER)
 
 
-func _retire(g: Granny) -> void:
-	untrack_granny(g)
-	g.set_physics_process(false)
-	g.queue_free()
-
-
-## As Anton advances, one group at a time comes in from a side of his path.
+## Spawn the next encounter once Anton has made room for it along the route.
 func _avenue_spawn(delta: float) -> void:
 	var at := player.global_position
 	var travel := player.velocity.slide(Vector3.UP)
-	var ahead := travel.normalized()
-	var active := 0
-	for g: Granny in _living.duplicate():
-		if not g.on_avenue:
-			continue
-		var offset := g.global_position - at
-		if offset.dot(ahead) < -9.0 or offset.length_squared() > 65*65:
-			_retire(g)
-		else:
-			active += 1
 	_avenue_retry -= delta
-	if not player.controls_enabled or travel.length_squared() < 9.0 or active > 0 or _avenue_retry > 0:
+	if not player.controls_enabled or travel.length_squared() < 9.0 or _avenue_retry > 0:
 		return
 	if _flat_dist(at, _avenue_anchor) < _avenue_distance or _flat_dist(at, _front_point()) < 32:
 		return
+	# Use the previous group's original approach direction. A sidestep or
+	# camera turn can't make the group count as passed.
+	for g: Granny in nearby_grannies(at, 32):
+		if g.on_avenue and g.spawn_order >= _avenue_group_start and (at-g.global_position).dot(_avenue_heading) < 8:
+			return
 	_avenue_retry = 0.4
+	var ahead := travel.normalized()
 	var side := ahead.cross(Vector3.UP) * (-1.0 if _avenue_group % 2 == 0 else 1.0)
+	var first := _spawn_order + 1
 	if _spawn_avenue_group(at, ahead, side, AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]):
 		_avenue_anchor = at
 		_avenue_distance = AVENUE_GROUP_DISTANCE
+		_avenue_heading = ahead
+		_avenue_group_start = first
 		_avenue_group += 1
 
 
@@ -770,6 +766,7 @@ func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) 
 		var g := spawn_granny(spot)
 		g.on_avenue = true
 		g.speed = randf_range(3.2, 4.5)
+		g.leash = 36.0
 		g.leap_range = 0.0
 		g._weave_a = 0.22
 		g._flank = 0.0
@@ -790,6 +787,8 @@ func _despawn_strays(delta: float) -> void:
 	var pp := player.global_position
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive() or g.arena or _meeting.has(g):
+			continue
+		if g.on_avenue or g.standoff > 0.0:
 			continue
 		var d: float = g.global_position.distance_to(pp)
 		var far: bool = d > DESPAWN_DIST or (g.state == Granny.S.WANDER and d > 60.0 and _is_behind(g.global_position))
@@ -812,13 +811,23 @@ func _is_behind(p: Vector3) -> bool:
 	return to_obj.normalized().dot(to_p.normalized()) < -0.2
 
 
+func _arena_alive_count() -> int:
+	if not _front_stage:
+		return alive_count()
+	var count := 0
+	for g in _living:
+		if g.arena:
+			count += 1
+	return count
+
+
 func _arena_spawn(delta: float) -> void:
 	if arena_budget <= 0:
 		return
 	if arena_hold > 0.0:
 		arena_hold -= delta
 		return
-	var alive := alive_count()
+	var alive := _arena_alive_count()
 	if alive <= arena_hurry:
 		_arena_wave_t = minf(_arena_wave_t, 0.8)   # don't leave him standing in an empty yard
 	_arena_wave_t -= delta
@@ -1054,8 +1063,8 @@ func spawn_arena_granny(pos: Vector3) -> Granny:
 	return g
 
 
-func on_granny_killed(_g: Granny) -> void:
-	if arena_active:
+func on_granny_killed(g: Granny) -> void:
+	if arena_active and (not _front_stage or g.arena):
 		arena_kills += 1
 
 

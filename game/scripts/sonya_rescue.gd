@@ -362,6 +362,8 @@ func _blast() -> void:
 		missile.hide()
 		Audio._music.volume_db = -42
 		Audio.play("explosion_big", 4, 0)
+		player.fury = 1.0
+		Game.hud.start_rage(false)
 		Game.hud.white_flash(0.41)
 	if _cue(BLAST+0.49):
 		Audio.play("explosion_far", 1.0, 0.0)
