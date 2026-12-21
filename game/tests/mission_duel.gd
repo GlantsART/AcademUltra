@@ -186,7 +186,9 @@ func run() -> void:
 	check(scene.car.door.rotation.y > 1 and not p._crouched, "passenger door opens after drift")
 	await wait_frames(181)
 	check(scene.cam.position.distance_to(scene.car.position) < 1.3 and Game.hud.subtitle_text().contains("Спасибо"), "passenger view and thanks")
-	await wait_frames(472)
+	await wait_frames(300)
+	check(scene.car.position.x > 85 and absf(scene.car.position.z + 26.5) < 0.1 and p.global_position.distance_to(scene.car.global_position) < 0.2, "driving along Morskoy during conversation")
+	await wait_frames(172)
 	check(scene.car.position.distance_to(scene.cam.position) > 3 and not p.controls_enabled, "Anton lands outside")
 	await wait_frames(18)
 	check(scene.missile.visible and scene.car.cabin.visible, "rocket in flight towards car")
@@ -195,6 +197,28 @@ func run() -> void:
 	await wait_frames(169)
 	check(p.duel == null and p.weapons.visible and p.controls_enabled and p.camera.current and m.stage == Encounter.Stage.LAUNCHER, "weapons and control restored")
 	check(d.wp_index == 6 and not Game.hud.subtitle_text().contains("ответь"), "no grief or route advance before shooter dies")
+	check(p.global_position.distance_to(center) > 160, "ejected down the avenue")
+	await wait_frames(300)
+	check(scene.round_mesh.visible and not scene.missile.visible and not p.is_dead, "slow reload before next shot")
+	await wait_frames(130)
+	check(scene.missile.visible and not p.is_dead, "shot fired at Anton")
+	if "--rocket" in OS.get_cmdline_user_args():
+		await wait_frames(80)
+		check(p.is_dead and d.wp_index == 6, "rocket kills a stationary player")
+		TestExit.quit(get_tree(), errors, p)
+		return
+	p.global_position -= scene.global_basis.x*4.5
+	await wait_frames(83)
+	check(not p.is_dead and not scene.missile.visible and scene.loading > 0, "missed rocket starts next reload")
+	var safe := p.global_position
+	p.global_position = scene.to_global(Vector3(173, 0.1, -23))
+	await wait_frames(465)
+	check(not p.is_dead and not scene.missile.visible and scene.loading >= scene.RELOAD, "wreck blocks the next launch")
+	p.global_position = safe
+	await wait_frames(4)
+	check(scene.missile.visible, "gunner fires again when Anton leaves cover")
+	p.global_position -= scene.global_basis.x*4.5
+	await wait_frames(93)
 	var at := shooter.hitboxes["Head"].get_child(0) as CollisionShape3D
 	var ray := PhysicsRayQueryParameters3D.create(p.eye_position(), at.global_position, Game.LAYER_WORLD | Game.LAYER_HITBOX)
 	ray.collide_with_areas = true

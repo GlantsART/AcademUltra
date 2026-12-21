@@ -29,12 +29,17 @@ static func launcher(g: Granny) -> Node3D:
 	return tube
 
 
-static func rocket(root: Node3D) -> Node3D:
+static func warhead(root: Node3D, fired := false) -> Node3D:
 	var b := B.new()
 	Driver.rod(b, Vector3.BACK*0.24, Vector3.ZERO, 0.075, 0.143, Color("647229"))
 	Driver.rod(b, Vector3.ZERO, Vector3.FORWARD*0.33, 0.143, 0.004, Color("728549"))
-	Driver.rod(b, Vector3.BACK*0.18, Vector3.BACK*0.86, 0.115, 0.01, Color("ff9329"))
-	var missile := Driver.mesh_on(root, b)
+	if fired:
+		Driver.rod(b, Vector3.BACK*0.18, Vector3.BACK*0.86, 0.115, 0.01, Color("ff9329"))
+	return Driver.mesh_on(root, b)
+
+
+static func rocket(root: Node3D) -> Node3D:
+	var missile := warhead(root, true)
 	var glow := OmniLight3D.new()
 	glow.omni_range = 2.9
 	glow.light_energy = 6
