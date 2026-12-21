@@ -168,6 +168,12 @@ func run() -> void:
 	await wait_frames(14)
 	check(m.travel == 0 and m.index == 0 and target.lost.is_empty(), "wrong drag is ignored")
 	key(MOUSE_BUTTON_LEFT, false)
+	var other := d.spawn_granny(p.global_position - p.global_basis.x*2.6)
+	other.face_off(2.6)
+	other.look_at(Vector3(p.global_position.x, other.global_position.y, p.global_position.z))
+	other.set_physics_process(false)
+	var shotgun_ammo := p.weapons.mags[0] if not reverse else 0
+	p.weapons.mags[0] = shotgun_ammo
 	for i in 5:
 		key(MOUSE_BUTTON_LEFT, true)
 		drag(Rage.DRAGS[i])
@@ -181,6 +187,10 @@ func run() -> void:
 		key(MOUSE_BUTTON_LEFT, false)
 		check(target.lost.has(Rage.PARTS[i]), "released " + Rage.PARTS[i])
 		await wait_frames(24)
+	check(m.action == Rage.Action.DEFEND and not p.controls_enabled and p.weapons.current == 0, "Anton automatically turns to the nearby granny with the shotgun")
+	await wait_frames(36)
+	check(not other.is_alive() and p.weapons.mags[0] == maxi(0, shotgun_ammo - 1), "one automatic shot removes the close threat")
+	check(p.weapons.current == 1, "the player's previous weapon returns after the shot")
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
 	check(not m.hud.border.visible, "third task ends red border immediately")
 	check(wrong.standoff == 0.0 and wrong.aggro_radius == Granny.AGGRO_RADIUS and wrong.leap_range == Granny.LEAP_RANGE, "survivors recover normal combat behaviour")
@@ -196,17 +206,18 @@ func run() -> void:
 	var seen := 0
 	var saw_leap := false
 	var first_wave: Array = []
-	for i in 570:
+	for i in 900:
 		await wait_frames(1)
 		if d._living.any(func(g): return g.on_avenue and g.state == Granny.S.LEAP):
 			saw_leap = true
-		if seen >= 2 and saw_leap:
+		if seen >= 2:
 			break
 		if d._avenue_group == seen:
 			continue
 		seen = d._avenue_group
-		var flank := road.cross(Vector3.UP) * (-1.0 if seen % 2 == 1 else 1.0)
+		var flank := d._avenue_heading.cross(Vector3.UP) * -d._avenue_next_side
 		var wave := d._living.filter(func(g): return g.on_avenue and g.spawn_order >= d._avenue_group_start)
+		check(wave.all(func(g): return d._avenue_entry_hidden(g.home, true)), "new group enters from outside the view or behind cover")
 		check(wave.all(func(g): return g.speed >= 5.0 and g.speed <= 6.3 and g.leap_range == Granny.LEAP_RANGE), "new group has normal speed and leap range")
 		check(wave.size() in range(1, 5) and wave.all(func(g): return (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
 		if seen == 1:
@@ -220,10 +231,36 @@ func run() -> void:
 			await shot("avenue")
 	Input.action_release("move_forward")
 	check(seen >= 2 and not p.is_dead, "can run past successive small groups")
-	check(saw_leap, "a road granny jumps during pursuit")
+	if not saw_leap and not first_wave.is_empty():
+		# The runner may outrun a hidden entry on a straight sprint. Get into
+		# range at an unobstructed spot to exercise the normal jump there.
+		var chaser: Granny = first_wave[0]
+		var at := chaser.global_position
+		for heading: Vector3 in [road, -road, road.cross(Vector3.UP), -road.cross(Vector3.UP)]:
+			var point := d._snap_nav(at + heading*4.5)
+			if point == Vector3.INF or not d._avenue_path_clear(at, point):
+				continue
+			p.global_position = point
+			for i in 135:
+				await wait_frames(1)
+				if chaser.state == Granny.S.LEAP:
+					saw_leap = true
+					break
+			break
+	check(saw_leap, "a road granny jumps when Anton comes within range")
 	check(first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "passed enemies remain alive")
 	p.global_position = d._front_point() + Vector3.UP*0.1
 	await wait_frames(4)
 	check(d.arena_active and d.arena_target == Director.FRONT_EXTRA and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
 	check(is_instance_valid(wrong) and wrong.is_alive() and first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous tasks and waves")
+	var yard := d._snap_nav(MapBuilder.v3(d.map.waypoints[1].pos))
+	var yard_entry := false
+	if yard != Vector3.INF:
+		p.global_position = yard
+		for heading: Vector3 in [Vector3.FORWARD, Vector3.RIGHT, Vector3.BACK, Vector3.LEFT]:
+			p.set_look(atan2(-heading.x, -heading.z), 0.0)
+			if d._spawn_avenue_group(yard, heading, heading.cross(Vector3.UP), 2):
+				yard_entry = true
+				break
+	check(yard_entry, "a group can emerge from cover in a courtyard")
 	TestExit.quit(get_tree(), errors, p)

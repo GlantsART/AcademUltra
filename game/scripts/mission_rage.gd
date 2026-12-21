@@ -9,7 +9,7 @@ const PARTS := ["Leg_R", "Leg_L", "Arm_R", "Arm_L", "Head"] # facing Anton, scre
 const DRAGS := [Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, -1), Vector2.UP]
 const FLAT := Vector3(1, 0, 1)
 const WALLS := Game.LAYER_WORLD | Game.LAYER_PROP | Game.LAYER_VEHICLE
-enum Action { FREE, GRAB, PULL, SNAP, THROW, KICK, FLIGHT, BURN }
+enum Action { FREE, GRAB, PULL, SNAP, THROW, KICK, FLIGHT, BURN, DEFEND }
 var action := Action.FREE
 var director: Director
 var player: Player
@@ -37,6 +37,9 @@ var launch: Transform3D
 var landing: Vector3
 var flight_time := 0.0
 var kick := false
+var counter_target: Granny
+var counter_slot := 0
+var counter_fired := false
 
 
 func begin(d: Director, car: Node3D, hands: View) -> void:
@@ -307,8 +310,7 @@ func step(dt: float) -> void:
 			if age >= 0.39:
 				index += 1
 				if index == PARTS.size():
-					_complete(2)
-					_release()
+					_defend_or_finish()
 				else:
 					_begin_pull()
 		Action.THROW, Action.KICK:
@@ -327,6 +329,53 @@ func step(dt: float) -> void:
 				held.queue_free()
 				_complete(1)
 				_release()
+		Action.DEFEND:
+			_defend(dt)
+
+
+func _defend_or_finish() -> void:
+	var best := INF
+	for g: Granny in director.nearby_grannies(player.global_position, 4.3):
+		if not g.is_alive() or g.blinded or g.legs_left() == 0:
+			continue
+		var point := _torso_centre(g)
+		var d := player.eye_position().distance_squared_to(point)
+		if d < best and _clear(player.eye_position(), point, WALLS):
+			best = d
+			counter_target = g
+	if not counter_target:
+		_complete(2)
+		_release()
+		return
+	held = null
+	view.hide()
+	counter_slot = player.weapons.current
+	counter_fired = false
+	player.weapons.draw_reaction_shotgun()
+	_change(Action.DEFEND)
+
+
+func _torso_centre(g: Granny) -> Vector3:
+	var box: AABB = g.boxes.Torso
+	return (g.parts.Torso as Node3D).to_global(box.get_center())
+
+
+func _defend(dt: float) -> void:
+	if not counter_fired and is_instance_valid(counter_target) and counter_target.is_alive():
+		var point := _torso_centre(counter_target)
+		var dir := player.eye_position().direction_to(point)
+		var turn := minf(1.0, dt * 18.0)
+		player.set_look(lerp_angle(player._yaw, atan2(-dir.x, -dir.z), turn),
+			lerpf(player._pitch, asin(dir.y), turn))
+		if age >= 0.24 and _clear(player.eye_position(), point, WALLS):
+			player.weapons.fire_reaction_shot(counter_target, point)
+			counter_fired = true
+	if age >= 0.52:
+		counter_target = null
+		_complete(2)
+		_release()
+		player.weapons._switch_t = 0.0
+		player.weapons.switch_to(counter_slot)
 
 
 func _begin_pull() -> void:

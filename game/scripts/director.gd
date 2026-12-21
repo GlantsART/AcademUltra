@@ -72,6 +72,7 @@ var _avenue_distance := AVENUE_FIRST_DISTANCE
 var _avenue_group := 0
 var _avenue_group_start := 0
 var _avenue_heading := Vector3.ZERO
+var _avenue_next_side := -1.0
 var _avenue_retry := 0.0
 var _outside_t := 0.0
 var _ambush_done := false
@@ -554,6 +555,7 @@ func _show_waypoint() -> void:
 		_avenue_group = 0
 		_avenue_group_start = _spawn_order + 1
 		_avenue_heading = Vector3.ZERO
+		_avenue_next_side = -1.0
 		_avenue_retry = 0.0
 		player.fury = 0.78
 		Game.hud.start_rage(false)
@@ -743,33 +745,129 @@ func _avenue_spawn(delta: float) -> void:
 			return
 	_avenue_retry = 0.4
 	var ahead := travel.normalized()
-	var side := ahead.cross(Vector3.UP) * (-1.0 if _avenue_group % 2 == 0 else 1.0)
+	var side := ahead.cross(Vector3.UP) * _avenue_next_side
 	var first := _spawn_order + 1
-	if _spawn_avenue_group(at, ahead, side, AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]):
-		_avenue_anchor = at
-		_avenue_distance = AVENUE_GROUP_DISTANCE
-		_avenue_heading = ahead
-		_avenue_group_start = first
-		_avenue_group += 1
+	var count: int = AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]
+	if _spawn_avenue_group(at, ahead, side, count):
+		_avenue_next_side *= -1.0
+	elif _flat_dist(at, _avenue_anchor) < _avenue_distance + 12 or not _spawn_avenue_group(at, ahead, -side, count):
+		return
+	_avenue_anchor = at
+	_avenue_distance = AVENUE_GROUP_DISTANCE
+	_avenue_heading = ahead
+	_avenue_group_start = first
+	_avenue_group += 1
 
 
 func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) -> bool:
 	var spawned := 0
-	for attempt in 18:
-		var pos := at + ahead * randf_range(11, 23) + side * randf_range(7, 15)
-		pos.y = 0
-		var spot := _snap_nav(pos)
-		if spot == Vector3.INF or (spot-at).dot(ahead) < 8 or (spot-at).dot(side) < 5:
+	var entries := _spots_near(at, 18.0, 49.0)
+	var focus := at + ahead*27.0 + side*13.0
+	entries.sort_custom(func(a: int, b: int):
+		var left: Vector3 = map.spots[a][0]
+		var right: Vector3 = map.spots[b][0]
+		return left.distance_squared_to(focus) < right.distance_squared_to(focus))
+	for i in entries:
+		var entry: Array = map.spots[i]
+		var pos: Vector3 = entry[0]
+		if (pos-at).dot(ahead) < 14 or (pos-at).dot(side) < 5:
 			continue
-		if not map.in_town(spot) or map.in_yarche(spot, 4) or not nearby_grannies(spot, 2.4).is_empty():
-			continue
-		var g := spawn_granny(spot)
-		g.on_avenue = true
-		g.look_at(Vector3(at.x, spot.y, at.z))
-		spawned += 1
+		var yaw: float = entry[1]
+		var bench: bool = entry[2] == 1
+		var out := Vector3(sin(yaw), 0, cos(yaw))
+		var along := Vector3(out.z, 0, -out.x)
+		for j in mini(size - spawned, 2 if bench else 3):
+			var offset := along * (1.15 if j == 1 else -1.15 if j == 2 else 0.0)
+			var seat := pos + out * (-0.7 if bench else 0.8) + offset
+			var g := _spawn_avenue_entry(at, ahead, side, seat, true)
+			if not g:
+				continue
+			g.rotation.y = yaw + (0.0 if bench else PI)
+			if bench:
+				_spot_used[i] = Time.get_ticks_msec()
+				g.state = Granny.S.WANDER
+				g.seated = true
+				g.wake_delay = randf_range(0.28, 0.68)
+			spawned += 1
 		if spawned == size:
-			break
+			return true
+	# Without a door or bench, use a walkable spot screened by a building or
+	# other solid cover. Never fill the missing places in the middle of the road.
+	for attempt in 54:
+		var pos := at + ahead * randf_range(19, 36) + side * randf_range(8, 24)
+		pos.y = 0
+		if _spawn_avenue_entry(at, ahead, side, pos, false):
+			spawned += 1
+			if spawned == size:
+				break
 	return spawned > 0
+
+
+func _spawn_avenue_entry(at: Vector3, ahead: Vector3, side: Vector3, pos: Vector3, marked: bool) -> Granny:
+	var spot := _snap_nav(pos)
+	if spot == Vector3.INF or spot.distance_squared_to(pos) > 3.0*3.0:
+		return null
+	var offset := spot - at
+	if offset.dot(ahead) < 14 or offset.dot(side) < 5 or absf(offset.y) > 2.0:
+		return null
+	if not map.in_town(spot) or map.in_yarche(spot, 4) or not nearby_grannies(spot, 1.05 if marked else 2.4).is_empty():
+		return null
+	if not _avenue_entry_hidden(spot, marked):
+		return null
+	var exit := _avenue_entry_exit(spot, at, ahead, side)
+	if exit == Vector3.INF:
+		return null
+	var g := spawn_granny(spot)
+	g.on_avenue = true
+	if exit != at:
+		g.goal_override = exit
+		g.avenue_entry_time = 6.0
+	g.look_at(Vector3(at.x, spot.y, at.z))
+	return g
+
+
+func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector3) -> Vector3:
+	if map.is_nav_ready:
+		var nav := map.get_world_3d().navigation_map
+		var path := NavigationServer3D.map_get_path(nav, spot, at, true)
+		if not path.is_empty() and path[-1].distance_squared_to(at) <= 4.0*4.0:
+			return at
+	if _avenue_path_clear(spot, at):
+		return at
+	# Fast mission starts can reach the street before the navigation bake.
+	# In that case find a corner with a straight way out to the player's lane.
+	var depth := (spot-at).dot(ahead)
+	for shift: float in [-6, 0, 6, -12, 12]:
+		for lateral: float in [2, 5, 9]:
+			var exit := at + ahead * maxf(8, depth+shift) + side*lateral
+			exit.y = spot.y
+			if _avenue_path_clear(spot, exit) and _avenue_path_clear(exit, at):
+				return exit
+	return Vector3.INF
+
+
+func _avenue_path_clear(a: Vector3, b: Vector3) -> bool:
+	var space := player.get_world_3d().direct_space_state
+	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * Granny.BODY_RADIUS
+	for shift: Vector3 in [-edge, edge]:
+		var lift := Vector3.UP * 0.72 + shift
+		var ray := PhysicsRayQueryParameters3D.create(a+lift, b+lift, Game.LAYER_WORLD | Game.LAYER_PROP)
+		if not space.intersect_ray(ray).is_empty():
+			return false
+	return true
+
+
+func _avenue_entry_hidden(spot: Vector3, marked: bool) -> bool:
+	var camera := player.camera
+	var space := player.get_world_3d().direct_space_state
+	for h: float in [0.42, 1.48]:
+		var point := spot + Vector3.UP*h
+		if marked and not camera.is_position_in_frustum(point):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(camera.global_position, point, Game.LAYER_NAV)
+		if space.intersect_ray(ray).is_empty():
+			return false
+	return true
 
 
 ## Strays that fell far behind and are out of sight disappear instead of trailing along.

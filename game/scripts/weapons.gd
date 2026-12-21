@@ -241,10 +241,28 @@ func _first_shot_log(stage: String, id: String, extra := "") -> void:
 	print("FIRST_SHOT %s id=%s t=%d%s" % [stage, id, Time.get_ticks_msec(), extra])
 
 
-func _fire() -> void:
-	var d := def()
-	var wid := String(d["id"])
-	var trace := _first_shot_begin(wid)
+func draw_reaction_shotgun() -> void:
+	set_holstered(false)
+	_switch_t = 0.0
+	switch_to(0)
+	_switch_t = 0.22
+	if mags[0] == 0:
+		mags[0] = 1
+		Audio.play("shotgun_reload", -5.0)
+
+
+## Aimed by the mission after a close grab. Reuse the normal weapon animation,
+## report and ammunition without triggering movement from a downward shot.
+func fire_reaction_shot(g: Granny, point: Vector3) -> void:
+	var muzzle := _shot_effects(def())
+	var dir := player.camera.global_position.direction_to(point)
+	Effects.tracer(muzzle, point)
+	g.take_hit("Torso", Granny.GIB_DAMAGE, dir, point)
+	g.knockback(dir, 12.0)
+	_emit_ammo()
+
+
+func _shot_effects(d: Dictionary) -> Vector3:
 	_cooldown = float(d["interval"])
 	mags[current] -= 1
 	_kick = float(d["kick"])
@@ -265,6 +283,14 @@ func _fire() -> void:
 	_flash_light.global_position = muzzle.global_position
 	_flash_light.light_energy = 4.0
 	_flash_t = 0.05
+	return muzzle.global_position
+
+
+func _fire() -> void:
+	var d := def()
+	var wid := String(d["id"])
+	var trace := _first_shot_begin(wid)
+	var muzzle := _shot_effects(d)
 	if trace and OS.is_stdout_verbose():
 		_first_shot_log("pre_rays", wid)
 
@@ -310,7 +336,7 @@ func _fire() -> void:
 				else:
 					Effects.sparks(res.position, res.normal)
 		if d["id"] == "ak74" or i % 3 == 0:
-			Effects.tracer(muzzle.global_position, end)
+			Effects.tracer(muzzle, end)
 	if trace and OS.is_stdout_verbose():
 		_first_shot_log("post_rays", wid, " hits=%d" % hits.size())
 	# apply grouped damage so a shotgun blast acts as one big hit per body part

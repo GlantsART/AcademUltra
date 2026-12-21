@@ -45,6 +45,7 @@ var slow := 1.0               # speed factor set by the director (wading through
 var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
 var wreck_target := false    # keep her in the world after the tasks
 var on_avenue := false       # the incoming crowd can be shouldered aside at speed
+var avenue_entry_time := 0.0 # follow a clear corner before chasing if navigation is still baking
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
 var leap_range := LEAP_RANGE
 var leap_lead := 0.25
@@ -451,6 +452,12 @@ func _physics_process(delta: float) -> void:
 		return
 	if target == null or not is_instance_valid(target):
 		return
+	if avenue_entry_time > 0.0:
+		avenue_entry_time -= delta
+		var spotted := global_position.distance_squared_to(target.global_position) < 8.0*8.0 and not _wall_between()
+		if avenue_entry_time <= 0.0 or global_position.distance_squared_to(goal_override) < 1.6 or spotted:
+			avenue_entry_time = 0.0
+			goal_override = Vector3.INF
 	var goal := _goal_pos()
 	var to_p := goal - global_position
 	to_p.y = 0.0
