@@ -5,6 +5,8 @@ extends CharacterBody3D
 
 enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND }
 
+signal limb_shot(part: String)
+
 const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
 const LIMB_HP := 30.0
 const TORSO_HP := 100.0
@@ -39,6 +41,8 @@ var seated := false           # sits on a bench (her body stands in front of it)
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
+var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
+var on_avenue := false       # the incoming crowd can be shouldered aside at speed
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
 var leap_range := LEAP_RANGE
 var leap_lead := 0.25
@@ -183,6 +187,26 @@ func _make_hitbox(p: String) -> void:
 	hitboxes[p] = a
 
 
+## A precision target at the wreck. The normal padded box includes the rest
+## position of the arms. Use a private shape so they can be picked off when prone.
+func face_off(distance: float) -> void:
+	standoff = distance
+	leap_range = 0
+	speed = randf_range(2.2, 3.0)
+	_flank = 0
+	_flank_t = INF
+	_weave_a = 0.16
+	var torso := parts.Torso as MeshInstance3D
+	if torso:
+		var bounds := Models.bounds(torso.mesh)
+		var shape := BoxShape3D.new()
+		shape.size = bounds.size
+		var cs := hitboxes.Torso.get_child(0) as CollisionShape3D
+		cs.shape = shape
+		cs.position = bounds.get_center()
+		boxes.Torso = bounds
+
+
 func legs_left() -> int:
 	return int(not lost.has("Leg_L")) + int(not lost.has("Leg_R"))
 
@@ -271,6 +295,7 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 				elif part.begins_with("Leg"):
 					speed *= 0.62
 				Audio.play_at(_cry(), global_position, 0.0, 0.2)
+				limb_shot.emit(part)
 
 
 func _cry() -> String:
@@ -443,13 +468,20 @@ func _physics_process(delta: float) -> void:
 				_burst_t = randf_range(0.6, 2.2)
 				_burst = randf_range(0.8, 1.3)
 			var sp := speed * _burst * (1.0 - _flinch * 0.8) * slow
+			if standoff > 0:
+				sp *= smoothstep(standoff, standoff + 1.1, dist)
+				if dist < standoff + 0.6:
+					dir = to_p.normalized()
 			velocity.x = lerpf(velocity.x, dir.x * sp, delta * 6.0)
 			velocity.z = lerpf(velocity.z, dir.z * sp, delta * 6.0)
 			if dir.length() > 0.1:
 				_face(dir, delta * 8.0)
 			hspeed = Vector2(velocity.x, velocity.z).length()
-			if not target.is_dead and _touches_player(KILL_RADIUS) and not target.is_invulnerable() and not _wall_between():
-				target.kill("granny", self)
+			if standoff == 0 and not target.is_dead and _touches_player(KILL_RADIUS) and not _wall_between():
+				if on_avenue and (target.is_invulnerable() or target.velocity.slide(Vector3.UP).length() > 3.5 or target.forward().dot(to_p) >= 0):
+					knockback(-to_p + target.global_basis.x * signf(-to_p.dot(target.global_basis.x)), 7.5)
+				elif not target.is_invulnerable():
+					target.kill("granny", self)
 			elif dist < leap_range and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
 					and goal_override == Vector3.INF and absf(goal.y - global_position.y) < 1.5:
 				state = S.WINDUP
@@ -834,6 +866,10 @@ func _animate(delta: float, hspeed: float) -> void:
 			elif legs == 0:
 				reach = -2.2 + sin(_phase * 1.5 + sgn) * 0.8
 			var side_flail := sgn * (0.25 + 0.2 * sin(_phase * 3.0 + sgn * 2.0))
+			if standoff > 0:
+				# Keep both arms visible from the front, then spread them on the snow.
+				reach = (1.28 if legs == 0 else 0.76) + 0.12 * s
+				side_flail = -sgn * (1.23 if legs == 0 else 0.45 + 0.14*sin(_phase + sgn))
 			if sit:
 				# hands on the knees, fidgeting
 				reach = SIT_ARM + 0.08 * sin(_phase * 0.7 + sgn)

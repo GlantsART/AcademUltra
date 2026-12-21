@@ -29,6 +29,8 @@ var _overlay: ColorRect
 var _big: Label
 var _small: Label
 var _blood: ColorRect
+const RageHud := preload("res://scripts/rage_hud.gd")
+var rage: RageHud
 var _sub_panel: PanelContainer
 var _sub_name: Label
 var _sub_text: Label
@@ -322,6 +324,9 @@ func _process(delta: float) -> void:
 			var fill := clampf(p.dash_charges - i, 0.0, 1.0)
 			_dash[i].color = Color(0.3, 0.8, 1.0, 0.95) if fill >= 1.0 else Color(0.3, 0.5, 0.7, 0.25 + 0.4 * fill)
 		var on_foot := not p.is_dead and (not p.duel or p.controls_enabled) and (Game.state == Game.State.PLAY or Game.state == Game.State.INTRO)
+		if rage:
+			rage.visible = not p.is_dead
+			on_foot = on_foot and p.controls_enabled
 		var dash_on := on_foot   # on the scooter Shift jinks aside with the same charges
 		for pip in _dash:
 			pip.visible = dash_on
@@ -339,6 +344,24 @@ func _process(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ API
+
+func start_rage(tasks: bool) -> void:
+	if not rage:
+		rage = RageHud.new()
+		root.add_child(rage)
+		root.move_child(rage, 0)
+		rage.setup(_font_title, _font_text)
+	rage.panel.visible = tasks
+	rage.breathing.volume_db = -14 if tasks else -19
+	if tasks:
+		_obj_panel.hide()
+
+
+func end_rage() -> void:
+	if rage:
+		rage.queue_free()
+		rage = null
+
 
 func duel_health(hp: int) -> void:
 	_life.get_parent().visible = hp > 0

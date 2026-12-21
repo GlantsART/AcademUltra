@@ -248,6 +248,8 @@ func _process(delta: float) -> void:
 				mission.tick(delta)
 			if arena_active:
 				_arena_spawn(delta)
+			elif _is_store_wp() and not _front_cleared:
+				_avenue_spawn(delta)
 			elif player.vehicle and mission == null and _is_ride_wp():
 				_ride_spawn(delta)
 				_despawn_strays(delta)
@@ -319,6 +321,12 @@ func _route_logic() -> void:
 			start_duel()
 			return
 		if _is_store_wp() and not _front_cleared:
+			player.fury = 0
+			Game.hud.end_rage()
+			# The running crowd must never become mandatory kills at the store.
+			for g in _living.duplicate():
+				if g.on_avenue:
+					_retire(g)
 			_start_arena(pos, FRONT_EXTRA, true)
 			_show_clear_objective()
 			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
@@ -534,6 +542,9 @@ func _show_waypoint() -> void:
 		scooter = map.mission_props["bar"]["scooter"]   # (continuing from a save past the bar)
 	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
+		_spawn_t = 0.0
+		player.fury = 0.78
+		Game.hud.start_rage(false)
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
 		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
 	else:
@@ -701,6 +712,48 @@ func _ambient_spawn(delta: float) -> void:
 		var s := _snap_nav(p + Vector3(randf_range(-3.0, 3.0), 0, randf_range(-3.0, 3.0)))
 		if s != Vector3.INF:
 			spawn_granny(s, 0, Granny.S.WANDER)
+
+
+func _retire(g: Granny) -> void:
+	untrack_granny(g)
+	g.set_physics_process(false)
+	g.queue_free()
+
+
+## Staggered ranks coming down the street. Leave a running lane down the middle.
+func _avenue_spawn(delta: float) -> void:
+	var at := player.global_position
+	var ahead := player.forward()
+	var goal := (_front_point() - at).slide(Vector3.UP)
+	for g: Granny in _living.duplicate():
+		if not g.on_avenue:
+			continue
+		var offset := g.global_position - at
+		if offset.dot(ahead) < -1.2 or offset.length_squared() > 65*65:
+			_retire(g)
+	_spawn_t -= delta
+	if _spawn_t > 0 or alive_count() >= 22 or goal.length() < 44 or ahead.dot(goal.normalized()) < -0.1:
+		return
+	_spawn_t = randf_range(0.65, 0.94)
+	var forward := (ahead + goal.normalized() * 0.35).normalized()
+	var side := forward.cross(Vector3.UP)
+	var depth := randf_range(26, 39)
+	var lane := randf_range(-2.0, 2.0)
+	for i in mini(6, 22 - alive_count()):
+		var x := lane + (1 if i%2 else -1) * (2.4 + floorf(i*0.5)*3.3)
+		var pos := at + forward * (depth + randf_range(-3, 4)) + side*x
+		pos.y = 0
+		var spot := _snap_nav(pos)
+		if spot == Vector3.INF or (spot-at).dot(ahead) < 15 or not map.in_town(spot) or map.in_yarche(spot, 4):
+			continue
+		var g := spawn_granny(spot)
+		g.on_avenue = true
+		g.speed = randf_range(3.2, 4.5)
+		g.leap_range = 0.0
+		g._weave_a = 0.22
+		g._flank = 0.0
+		g._flank_t = INF
+		g.look_at(Vector3(at.x, spot.y, at.z))
 
 
 ## Strays that fell far behind and are out of sight disappear instead of trailing along.

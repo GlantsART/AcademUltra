@@ -434,6 +434,37 @@ def gore_splat(i):
     y += thud(n, 110, 45, 0.04, 0.1, 0.4, r) * 0.8
     return sat(y, 1.4)
 
+def bone_crack():
+    """Several dry splinters, one heavy break, then two smaller aftershocks."""
+    r = rngs(463)
+    y = np.zeros(N(0.38))
+    n = N(0.13)
+    for offset, gain in [(0, .33), (.019, .4), (.042, 1), (.071, .66), (.104, .36), (.162, .24)]:
+        f = r.uniform(480, 1100)
+        click = bp(white(n, r), 1600, 7900) * edec(n, .005)
+        ring = np.sin(2 * np.pi * T(n) * f) * edec(n, .012)
+        add(y, click + .37 * ring + .9 * bp(white(n, r), 270, 2400) * edec(n, .02), offset, gain)
+    add(y, thud(N(.26), 173, 47, .024, .048, .55, r), .04, .75)
+    return sat(y, 1.65)
+
+def rage_breath_loop():
+    """Three uneven inhalations and shorter, rough exhalations at the camera's cadence."""
+    r = rngs(464)
+    cycle = 2 * np.pi / 5.5
+    y = np.zeros(N(3 * cycle))
+    for i in range(3):
+        for exhale in (False, True):
+            n = N(cycle * (.43 if exhale else .49))
+            air = white(n, r)
+            centre = (410 if exhale else 830) * r.uniform(.92, 1.08)
+            breath = bp(air, centre*.70, centre*1.25, 4) + .22 * bp(air, 1260, 2800)
+            if exhale:
+                breath += .36 * bp(air, 130, 310) + .023 * sine_f(penv(119, 75, .19, n))
+            env = np.sin(np.pi*T(n)*SR/n) ** (.89 if exhale else 1.47)
+            env *= 1 + .18*np.sin(T(n)*54 + i)
+            add(y, breath * env, cycle*(i + (.52 if exhale else .01)), r.uniform(.82, 1.04))
+    return y
+
 def limb_rip():
     r = rngs(140); n = N(1.0); t = T(n); y = np.zeros(n)
     m = N(0.5)
@@ -1343,11 +1374,12 @@ def hero_whoosh():
 
 
 # ---------------------------------------------------------------- registry
-LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop", "drone_buzz_loop"}
+LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "slide_snow_loop", "music_combat_loop", "music_drive_loop", "drone_buzz_loop", "rage_breath_loop"}
 
 def registry():
     reg = {
         "sword_slash": sword_slash,
+        "bone_crack": bone_crack, "rage_breath_loop": rage_breath_loop,
         "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
