@@ -8,7 +8,7 @@ extends Node
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
 ##   --frametrace (real frame times: a long one means the main thread was blocked)  --restarttest (once, at frame 200)
 ##   --cam=x,y,z --look=x,y,z  free camera (screenshots of a place)
-##   --smash=road_fence|sign_crossing|lamp_mushroom|fence_section|sign_bus  with --cartest: the Niva is put
+##   --smash=road_fence|sign_crossing|lamp_mushroom|fence_section|sign_bus|stop|tree  with --cartest: the Niva is put
 ##     30 m in front of the nearest such thing with a clear run and drives straight through it
 ##     (--smashcam: a fixed camera beside the thing, for --shots)
 ##   --smooth  with --escapetest: how evenly the drawn Niva moves from frame to frame (spread of speed per frame,
@@ -263,6 +263,7 @@ func _process(_delta: float) -> void:
 
 
 var _smash_seen := 0
+var _smash_swaying := {}
 var _smooth_last := Vector3.ZERO
 var _smooth_raw_last := Vector3.ZERO
 var _smooth_v: Array[float] = []
@@ -278,14 +279,31 @@ func _smash_setup(kind: String) -> void:
 	var skip: Array[RID] = []
 	for sb in get_tree().get_nodes_in_group("breakable_static"):
 		skip.append((sb as CollisionObject3D).get_rid())
-	for it: Dictionary in br._items:
-		if String(it.kind).trim_prefix("kit:") != kind:
-			continue
-		var xf: Transform3D = it.xf
+	var targets: Array[Transform3D] = []
+	if kind == "stop":
+		for st: Dictionary in br._stops:
+			var sx := (st.node as Node3D).global_transform
+			targets.append(Transform3D(Basis(Vector3.UP, PI) * sx.basis, sx.origin))   # from the road (-Z side)
+	elif kind == "tree":
+		var ts := TreeSway.current
+		for k in ts._cells:
+			for entry: Array in ts._cells[k]:
+				var mmi := entry[0] as MultiMeshInstance3D
+				for i in mmi.multimesh.instance_count:
+					var o := mmi.position + mmi.multimesh.get_instance_transform(i).origin
+					if o.distance_to(c.global_position) < 250.0:
+						targets.append(Transform3D(Basis.IDENTITY, o))
+	else:
+		for it: Dictionary in br._items:
+			if String(it.kind).trim_prefix("kit:") == kind:
+				targets.append(it.xf)
+	var steps := 30 if kind == "tree" else 36   # a trunk is solid: the run ends 3 m short of it
+	for xf: Transform3D in targets:
 		var d := xf.origin.distance_to(c.global_position)
 		if d >= best_d:
 			continue
-		for dv in [xf.basis.z, -xf.basis.z, xf.basis.x, -xf.basis.x]:
+		var dirs := [xf.basis.z] if kind == "stop" else [xf.basis.z, -xf.basis.z, xf.basis.x, -xf.basis.x]
+		for dv in dirs:
 			var dir: Vector3 = (dv as Vector3).normalized()
 			var start: Vector3 = xf.origin + dir * 30.0
 			# a car-wide corridor up to the thing (its own collider excluded), and room behind the start
@@ -297,7 +315,7 @@ func _smash_setup(kind: String) -> void:
 			q.transform = Transform3D(Basis.looking_at(-dir, Vector3.UP), start + dir * 3.0 + Vector3.UP * 0.9)
 			var free := true
 			q.exclude = skip
-			for step in 36:   # boxes along the run and past the thing (a sweep misses thin tree-trunk shells)
+			for step in steps:   # boxes along the run and past the thing (a sweep misses thin tree-trunk shells)
 				q.transform.origin = start + dir * 3.0 - dir * float(step) + Vector3.UP * 0.9
 				if not space.intersect_shape(q, 1).is_empty():
 					free = false
@@ -328,6 +346,10 @@ func _smash_setup(kind: String) -> void:
 func _smash_log() -> void:
 	var br := get_tree().get_first_node_in_group("breakables") as Breakables
 	var c: GetawayCar = Game.car
+	for key in TreeSway.current._active:
+		if not _smash_swaying.has(key):
+			_smash_swaying[key] = true
+			print("SMASH tree sways frame=%d %s" % [frame, TreeSway.current._active[key]])
 	while _smash_seen < br._debris.size():
 		var rb := br._debris[_smash_seen]
 		print("SMASH hit frame=%d car_speed=%.1f piece_v=%s piece_w=%s" % [frame, c.linear_velocity.length(), rb.linear_velocity, rb.angular_velocity])

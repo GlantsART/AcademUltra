@@ -29,7 +29,14 @@ const KINDS := {
 			[Vector3(0, 4.2, 0), Vector3(1.0, 0.35, 1.0)]]},
 }
 
+## Павильон остановки: масса частей по имени коллайдера модели (кг), остальное — по умолчанию.
+const STOP_MASS := {"PavilionRoof": 90.0, "PavilionBack": 60.0, "PavilionEndL": 35.0, "PavilionEndR": 35.0,
+	"PavilionSeat": 30.0}
+const STOP_PART_MASS := 30.0
+const BOARD_MASS := 8.0
+
 static var _phys_mat: PhysicsMaterial
+static var _stop_cut := {}          # меш павильона -> его части (меш, коробка, имя), режется один раз
 static var current: Breakables     # карта, что сейчас в игре (одна)
 
 var details_root: Node3D          # сюда кладём MultiMesh (их же опускает финальный взрыв)
@@ -38,6 +45,7 @@ var _bodies := {}                 # [участок, твёрдый] -> StaticBo
 var _debris: Array[RigidBody3D] = []
 var _query: PhysicsShapeQueryParameters3D
 var _query_box: BoxShape3D
+var _stops: Array[Dictionary] = []
 
 
 func _init() -> void:
@@ -164,7 +172,206 @@ static func smash(car: GetawayCar, delta: float) -> Vector3:
 		if cs == null or not cs.has_meta("item"):
 			continue
 		total += self_._break(int(cs.get_meta("item")), car)
+	for h in hits:
+		var body := h.collider as Node
+		if body and body.has_meta("stop"):
+			total += self_._break_stop(int(body.get_meta("stop")), car)
 	return total
+
+
+## Остановочный павильон: его коллайдеры (из модели) становятся видимыми для машины и исключаются
+## из её столкновений, как стоящие мелочи. extras — табличка с названием (MeshInstance3D) и подпись.
+func add_stop(stop: Node3D, extras: Array[Node3D]) -> void:
+	var id := _stops.size()
+	var bodies: Array[CollisionObject3D] = []
+	for b in stop.find_children("*", "CollisionObject3D", true, false):
+		var co := b as CollisionObject3D
+		co.collision_layer |= Game.LAYER_BREAKABLE
+		co.add_to_group("breakable_static")
+		co.set_meta("stop", id)
+		bodies.append(co)
+	_stops.append({"node": stop, "bodies": bodies, "extras": extras})
+
+
+## Павильон разваливается: каждая часть модели (задняя стенка, боковины, крыша, скамейка) и табличка
+## становятся отдельными телами. Что стоит на пути машины, отлетает со скоростью бампера; остальное
+## теряет опору, сдвигается слабее и заваливается.
+func _break_stop(id: int, car: GetawayCar) -> Vector3:
+	var st: Dictionary = _stops[id]
+	if st.has("down"):
+		return Vector3.ZERO
+	st["down"] = true
+	var stop := st.node as Node3D
+	var xf := stop.global_transform
+	var parts := _stop_parts(stop)
+	for co: CollisionObject3D in st.bodies:
+		co.collision_layer = 0
+		co.remove_from_group("breakable_static")
+	stop.visible = false
+	stop.queue_free()
+
+	var v := car.linear_velocity
+	var v_flat := Vector3(v.x, 0.0, v.z)
+	var speed := v_flat.length()
+	var dir := v_flat / maxf(speed, 0.001)
+	var side := dir.cross(Vector3.UP)
+	var reach := car.body_half().x + 0.3          # полуширина полосы, которую машина проходит
+	var roof := car.body_center().y + car.body_half().y
+	var given := Vector3.ZERO
+	var pieces: Array = []
+	for part: Dictionary in parts:
+		pieces.append({"mesh": part.mesh, "box": part.box, "mass": part.mass, "xf": xf})
+	for e: Node3D in st.extras:
+		if e is MeshInstance3D and (e as MeshInstance3D).mesh:
+			var box := (e as MeshInstance3D).mesh.get_aabb()
+			pieces.append({"mesh": (e as MeshInstance3D).mesh, "box": box, "mass": BOARD_MASS, "xf": e.global_transform})
+		e.queue_free()
+	for pc: Dictionary in pieces:
+		var box: AABB = pc.box
+		var pxf: Transform3D = pc.xf
+		var centre := pxf * box.get_center()
+		var rb := _new_piece(pc.mesh, Transform3D(Basis.IDENTITY, -box.get_center()),
+			[[box.get_center(), box.size]], float(pc.mass), Vector3.ONE)
+		rb.global_transform = Transform3D(pxf.basis.orthonormalized(), centre)
+		# доля удара: часть в полосе машины и ниже её крыши — прямой удар; выше или сбоку — толчок
+		var half_side := absf((pxf.basis * box.size).dot(side)) * 0.5
+		var off := (centre - car.global_position).dot(side)
+		var height := (centre - car.global_position).dot(Vector3.UP)
+		var hit := 1.0 if absf(off) < reach + half_side and height - box.size.y * 0.5 < roof else 0.35
+		var lin := v_flat * hit * randf_range(0.95, 1.2)
+		lin += side * signf(off) * speed * randf_range(0.05, 0.2)
+		lin += Vector3.UP * (randf_range(0.5, 1.5) + speed * 0.12 * hit)
+		rb.linear_velocity = lin
+		rb.angular_velocity = (dir.cross(Vector3.UP) * randf_range(0.5, 1.5) * minf(speed * 0.25, 5.0)
+			+ Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * minf(1.0 + speed * 0.1, 3.0))
+		given += Vector3(lin.x, 0.0, lin.z) * rb.mass * hit
+	var at := xf.origin + Vector3.UP * HIT_HEIGHT
+	Audio.play_at("car_crash", at, 2.0, 0.08)
+	Audio.play_at("car_hit", at, 0.0, 0.15)
+	Effects.sparks(car.global_position + dir * 2.0 + Vector3.UP * 0.6, -dir)
+	for i in 3:
+		Effects.snow_puff(xf * Vector3(randf_range(-2.0, 2.0), 2.9, randf_range(-0.8, 0.8)), Vector3.UP)
+	return given
+
+
+## Части павильона: треугольники модели делятся по ближайшему коллайдеру из той же модели.
+func _stop_parts(stop: Node3D) -> Array:
+	var meshes := Models.mesh_parts_of_instance(stop)
+	if meshes.is_empty():
+		return []
+	var key: Mesh = meshes[0][0]
+	if _stop_cut.has(key):
+		return _stop_cut[key]
+	var inv := stop.global_transform.affine_inverse()
+	var names: Array[String] = []
+	var boxes: Array[AABB] = []
+	for co in stop.find_children("*", "CollisionObject3D", true, false):
+		for cs in (co as Node).find_children("*", "CollisionShape3D", true, false):
+			var shape := (cs as CollisionShape3D).shape
+			if shape == null:
+				continue
+			var local := inv * (cs as CollisionShape3D).global_transform
+			var box := local * shape.get_debug_mesh().get_aabb()
+			names.append(String(co.name))
+			boxes.append(box)
+	if boxes.is_empty():
+		boxes.append(Models.local_aabb(stop))
+		names.append("Whole")
+	var tools: Array = []    # часть -> поверхность -> SurfaceTool
+	var bounds: Array = []
+	for i in boxes.size():
+		tools.append({})
+		bounds.append(null)
+	for e_i in meshes.size():
+		var entry: Array = meshes[e_i]
+		var mesh: Mesh = entry[0]
+		var mxf: Transform3D = entry[1]
+		var nb := mxf.basis.inverse().transposed()
+		for s in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] else PackedVector3Array()
+			var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] else PackedVector2Array()
+			var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] else PackedColorArray()
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] else PackedInt32Array(range(verts.size()))
+			for t in range(0, idx.size() - 2, 3):
+				var a := mxf * verts[idx[t]]
+				var b := mxf * verts[idx[t + 1]]
+				var c := mxf * verts[idx[t + 2]]
+				var mid := (a + b + c) / 3.0
+				var best := 0
+				var best_d := INF
+				for p in boxes.size():
+					var bx: AABB = boxes[p]
+					var d := mid.distance_to(mid.clamp(bx.position, bx.end))
+					if d < best_d:
+						best_d = d
+						best = p
+				var key_s := "%d:%d" % [e_i, s]
+				var surf: Dictionary = tools[best]
+				if not surf.has(key_s):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					st.set_material(mesh.surface_get_material(s))
+					surf[key_s] = st
+				var st2: SurfaceTool = surf[key_s]
+				for k in 3:
+					var vi := idx[t + k]
+					if norms.size() > vi:
+						st2.set_normal((nb * norms[vi]).normalized())
+					if uvs.size() > vi:
+						st2.set_uv(uvs[vi])
+					if cols.size() > vi:
+						st2.set_color(cols[vi])
+					st2.add_vertex(mxf * verts[vi])
+				for q in [a, b, c]:
+					bounds[best] = AABB(q, Vector3.ZERO) if bounds[best] == null else (bounds[best] as AABB).expand(q)
+	var out: Array = []
+	for p in boxes.size():
+		if bounds[p] == null:
+			continue
+		var am := ArrayMesh.new()
+		for key_s in tools[p]:
+			(tools[p][key_s] as SurfaceTool).commit(am)
+		out.append({"mesh": am, "box": _thick(bounds[p], 0.06), "mass": float(STOP_MASS.get(names[p], STOP_PART_MASS)),
+			"name": names[p]})
+	_stop_cut[key] = out
+	return out
+
+
+## Тело-обломок: меш (со своим смещением и масштабом) и коробки столкновения [центр, размер].
+func _new_piece(mesh: Mesh, mesh_xf: Transform3D, boxes: Array, mass: float, scale: Vector3) -> RigidBody3D:
+	var rb := RigidBody3D.new()
+	rb.name = "Knocked"
+	rb.collision_layer = Game.LAYER_DEBRIS
+	rb.collision_mask = Game.LAYER_WORLD | Game.LAYER_DEBRIS | Game.LAYER_VEHICLE | Game.LAYER_BREAKABLE
+	rb.mass = mass
+	rb.continuous_cd = true
+	rb.angular_damp = 0.3
+	rb.linear_damp = 0.05
+	if _phys_mat == null:
+		_phys_mat = PhysicsMaterial.new()
+		_phys_mat.friction = 0.7
+		_phys_mat.bounce = 0.2
+	rb.physics_material_override = _phys_mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.transform = mesh_xf
+	rb.add_child(mi)
+	for bx: Array in boxes:
+		var shape := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = ((bx[1] as Vector3) * scale).abs().max(Vector3.ONE * 0.04)
+		shape.shape = bs
+		shape.position = (bx[0] as Vector3) * scale + mesh_xf.origin
+		rb.add_child(shape)
+	add_child(rb)
+	_debris.append(rb)
+	while _debris.size() > MAX_DEBRIS:
+		var old: RigidBody3D = _debris.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+	return rb
 
 
 func _break(id: int, car: GetawayCar) -> Vector3:
@@ -181,35 +388,11 @@ func _break(id: int, car: GetawayCar) -> Vector3:
 	cs.queue_free()
 
 	var scale := xf.basis.get_scale()
-	var rb := RigidBody3D.new()
-	rb.name = "Knocked"
-	rb.collision_layer = Game.LAYER_DEBRIS
-	rb.collision_mask = Game.LAYER_WORLD | Game.LAYER_DEBRIS | Game.LAYER_VEHICLE | Game.LAYER_BREAKABLE
-	rb.mass = float(def.mass)
-	rb.continuous_cd = true
-	rb.angular_damp = 0.3
-	rb.linear_damp = 0.05
-	if _phys_mat == null:
-		_phys_mat = PhysicsMaterial.new()
-		_phys_mat.friction = 0.7
-		_phys_mat.bounce = 0.2
-	rb.physics_material_override = _phys_mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = it.mesh
-	mi.transform = Transform3D(Basis.from_scale(scale), Vector3.ZERO)
-	rb.add_child(mi)
 	var boxes: Array = def.get("boxes", [])
 	if boxes.is_empty():
 		var a := _thick((it.mesh as Mesh).get_aabb(), 0.08)
 		boxes = [[a.get_center(), a.size]]
-	for bx: Array in boxes:
-		var shape := CollisionShape3D.new()
-		var bs := BoxShape3D.new()
-		bs.size = ((bx[1] as Vector3) * scale).abs()
-		shape.shape = bs
-		shape.position = (bx[0] as Vector3) * scale
-		rb.add_child(shape)
-	add_child(rb)
+	var rb := _new_piece(it.mesh, Transform3D(Basis.from_scale(scale), Vector3.ZERO), boxes, float(def.mass), scale)
 	rb.global_transform = Transform3D(xf.basis.orthonormalized(), xf.origin)
 
 	# Скорость предмета: машина в тысячу с лишним кило отбрасывает лёгкую вещь чуть быстрее себя
@@ -233,12 +416,6 @@ func _break(id: int, car: GetawayCar) -> Vector3:
 	var tip := clampf(speed * (com_h - HIT_HEIGHT) * 0.4, 0.0, 8.0)
 	var tumble := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * minf(1.0 + speed * 0.12, 4.0)
 	rb.angular_velocity = dir.cross(Vector3.UP) * tip + tumble
-
-	_debris.append(rb)
-	while _debris.size() > MAX_DEBRIS:
-		var old: RigidBody3D = _debris.pop_front()
-		if is_instance_valid(old):
-			old.queue_free()
 
 	var at := xf * Vector3(0, minf(HIT_HEIGHT, (it.mesh as Mesh).get_aabb().end.y), 0)
 	var loud := clampf(speed / 15.0, 0.25, 1.0)

@@ -53,6 +53,7 @@ var beacons_root: Node3D
 var signs_root: Node3D
 var details_root: Node3D
 var breakables: Breakables         # what the car knocks down: road fences, small lamps, road signs
+var tree_sway: TreeSway            # trees the car crashed into rock and shed snow
 var chunks: Array[Node3D] = []      # building chunk roots, origin at the chunk centre
 var domes: Array[Node3D] = []
 var boundary_body: StaticBody3D     # invisible wall around the play area
@@ -115,6 +116,9 @@ func build() -> void:
 	breakables.name = "Breakables"
 	breakables.details_root = details_root
 	add_child(breakables)
+	tree_sway = TreeSway.new()
+	tree_sway.name = "TreeSway"
+	add_child(tree_sway)
 
 	var t0 := Time.get_ticks_msec()
 	var steps := [_build_ground, _build_roads, _build_markings, _build_buildings, _build_domes, _build_details,
@@ -137,6 +141,7 @@ func build() -> void:
 		var trunks := StaticBody3D.new()
 		trunks.name = "TreeTrunks"
 		trunks.collision_layer = Game.LAYER_WORLD
+		trunks.set_meta("trees", true)   # the car tells TreeSway which tree it hit
 		var ts := ConcavePolygonShape3D.new()
 		ts.backface_collision = true
 		ts.set_faces(_trunk_faces)
@@ -992,6 +997,7 @@ func _build_stops() -> void:
 		l.transform = xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 3.3, -0.58))
 		l.visibility_range_end = 400.0 if key else 120.0
 		signs_root.add_child(l)
+		breakables.add_stop(n, [board, l] as Array[Node3D])   # the car smashes the pavilion to pieces
 	breakables.add("sign_bus", sign_mesh, poles, false, 200.0)
 
 
@@ -1233,7 +1239,11 @@ func _build_trees() -> void:
 					Vector3(a.x, 0, a.y), Vector3(b.x, 6, b.y), Vector3(a.x, 6, a.y)])
 	for k in TREE_MODELS.size():
 		var near_end := TREE_NEAR if k != 4 else 140.0
+		var before := details_root.get_child_count()
 		_instances(near_meshes[k], near_xf[k], 100.0, 0.0, near_end, true, "Tree_" + TREE_MODELS[k])
+		if k != 4:   # bushes have no trunk to hit
+			for c in range(before, details_root.get_child_count()):
+				tree_sway.add(details_root.get_child(c) as MultiMeshInstance3D, (near_meshes[k] as Mesh).get_aabb().end.y)
 		if far_meshes[k] != null:
 			_instances(far_meshes[k], far_xf[k], 100.0, near_end, TREE_FAR, false, "TreeFar_" + TREE_MODELS[k])
 

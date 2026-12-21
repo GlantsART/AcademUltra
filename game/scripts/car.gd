@@ -49,6 +49,7 @@ const CAM_CLIP_RELEASE := 4.0  # скорость обратного удлин�
 
 ## Выше этой скорости (по модулю, вдоль кузова) машина давит бабок бампером; на ней и ниже — только толкает.
 const KILL_SPEED := 10.0
+const TREE_HIT_DV := 1.5      # потеря скорости за тик о ствол, с которой дерево заметно качнётся (м/с)
 const TELEPORT_DIST := 4.0     # больше за один тик (240 м/с) машина не проезжает — это перестановка
 const CONTACT_TOL := 0.02    # допуск касания капсулы бабки и кузова
 const REST_EPS := 0.01        # погрешность покоя: меньшая скорость к бабке — не толчок
@@ -91,6 +92,7 @@ var _body_center := Vector3.ZERO  # центр коллайдера кузова
 var _body_half := Vector3.ONE     # половины размеров коллайдера кузова
 var _speed := 0.0
 var _flip_t := 0.0
+var _prev_vel := Vector3.ZERO     # скорость на прошлом тике: по её потере видно удар
 
 
 func _ready() -> void:
@@ -103,6 +105,8 @@ func _ready() -> void:
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE # без добавки проектного 0.1, иначе предел скорости падает
 	linear_damp = 0.05
 	continuous_cd = true
+	contact_monitor = true          # во что врезались (дерево качается)
+	max_contacts_reported = 8
 
 	_visual = Node3D.new()
 	_visual.name = "Visual"
@@ -244,6 +248,7 @@ func _physics_process(delta: float) -> void:
 	var given := Breakables.smash(self, delta)
 	if given != Vector3.ZERO:
 		apply_central_impulse(-Vector3(given.x, 0.0, given.z))
+	_hit_trees()
 	if not active:
 		brake = 2.0
 		if _engaged:
@@ -328,6 +333,25 @@ func _physics_process(delta: float) -> void:
 	_run_over(delta)
 	if _engine_snd:
 		_engine_snd.pitch_scale = 0.75 + clampf(speed_abs / 22.0, 0.0, 1.6) + gas_used * 0.12
+
+
+## Резко потеряли скорость, упершись в ствол: дерево качается от удара (тем сильнее, чем больше потеря).
+func _hit_trees() -> void:
+	var dv := _prev_vel - linear_velocity
+	var push := _prev_vel
+	_prev_vel = linear_velocity
+	dv.y = 0.0
+	push.y = 0.0
+	if dv.length() < TREE_HIT_DV or TreeSway.current == null:
+		return
+	var st := PhysicsServer3D.body_get_direct_state(get_rid())
+	if st == null:
+		return
+	for i in st.get_contact_count():
+		var o := st.get_contact_collider_object(i)
+		if o and o.has_meta("trees"):
+			TreeSway.current.hit(st.get_contact_collider_position(i), push, clampf(dv.length() / 12.0, 0.15, 1.0))
+			return
 
 
 ## Полный сброс динамического состояния: газ, тяга, фильтр ускорения и наклон кузова.
