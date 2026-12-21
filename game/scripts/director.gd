@@ -22,8 +22,8 @@ const FRONT_RADIUS := 15.0
 const CROWD_SIZE := 32           # waiting outside when the player leaves the store
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
-const RIDE_WAVE := Vector2(1.5, 2.6)   # seconds between them
-const RIDE_AHEAD := Vector2(34.0, 56.0)
+const RIDE_WAVE := Vector2(1.3, 2.2)   # seconds between them
+const RIDE_AHEAD := Vector2(42.0, 70.0)   # ahead of him at ~16 m/s: 3-4 s to reach them
 const RIDE_SIDE := Vector2(6.0, 15.0)
 const RIDE_LEASH := 45.0
 const SCOOTER_R := 2.3           # E gets on from this close
@@ -981,7 +981,10 @@ static func _flat_dist(a: Vector3, b: Vector3) -> float:
 ## On a ride point and on foot: the prompt by the scooter; left far behind (a fall, a rescue flight), it is
 ## brought to his side.
 func _ride_prompt() -> void:
-	if scooter == null or player.vehicle:
+	if scooter == null:
+		return
+	if player.vehicle:   # the prompt set while he walked up must not hang on during the ride
+		Game.hud.set_prompt("")
 		return
 	var d := _flat_dist(player.global_position, scooter.global_position)
 	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.in_cellar(player.global_position):

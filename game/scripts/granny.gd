@@ -44,6 +44,8 @@ var leap_range := LEAP_RANGE
 var leap_lead := 0.25
 var leap_speed := LEAP_SPEED
 var leap_up := 5.5
+var windup_time := 0.32       # the crouch before the leap: the player's warning
+var leap_reach := KILL_RADIUS + 0.35   # how close the flying granny must pass to take him
 var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
 var torso_hp := TORSO_HP
@@ -326,6 +328,8 @@ func pounce() -> void:
 	leap_lead = 0.5
 	leap_speed = 17.0
 	leap_up = 6.0
+	windup_time = 0.5    # at a scooter: time to see her crouch and jink aside
+	leap_reach = 1.0
 	_leap_cd = 0.0
 
 
@@ -433,7 +437,7 @@ func _physics_process(delta: float) -> void:
 			velocity.x = lerpf(velocity.x, 0.0, delta * 10.0)
 			velocity.z = lerpf(velocity.z, 0.0, delta * 10.0)
 			_face(to_p, delta * 12.0)
-			if _state_t > 0.32:
+			if _state_t > windup_time:
 				state = S.LEAP
 				_state_t = 0.0
 				var lead := target.velocity * leap_lead
@@ -447,7 +451,7 @@ func _physics_process(delta: float) -> void:
 			hspeed = 0.0
 			if not target.is_dead and not target.is_invulnerable():
 				var d3 := (target.global_position + Vector3.UP * 0.9).distance_to(global_position + Vector3.UP * 0.9)
-				if d3 < KILL_RADIUS + 0.35 and not _wall_between():
+				if d3 < leap_reach and not _wall_between():
 					target.kill("granny", self)
 			if is_on_floor() and _state_t > 0.15:
 				state = S.RECOVER

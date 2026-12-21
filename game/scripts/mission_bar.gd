@@ -19,6 +19,8 @@ const RAID_DELAY := 3.4      # seconds from the last gulp to the raid
 const SPAWN_DIST := Vector2(24.0, 44.0)   # from the door
 const SPAWN_ANG := 80.0      # degrees either side of straight out of the door
 const SOBER_TIME := 26.0
+const STRAY_AFTER := 14.0     # a raid granny still outside this long after she came is lost...
+const STRAY_R := 14.0         # ...if she is this far from the door: she is put back before the porch
 const DRINK_TIME := 2.4
 const DOOR_OPEN := -1.66     # rad: the door swings out into the street
 
@@ -33,6 +35,7 @@ var _t := 0.0
 var _glass: Node3D           # the glass in his hand while he drinks (first person)
 var _liquid: Node3D
 var _gulps := 0
+var _stray_t := 2.0
 
 
 func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
@@ -97,6 +100,11 @@ func tick(delta: float) -> void:
 			_t += delta
 			if _t >= RAID_DELAY:
 				_start_raid()
+		St.RAID:
+			_stray_t -= delta
+			if _stray_t <= 0.0:
+				_stray_t = 2.0
+				_return_strays()
 		St.SOBER:
 			var d := _flat(pos, scooter.global_position)
 			director._marker.visible = not director.map.in_cellar(pos)
@@ -214,6 +222,27 @@ func _start_raid() -> void:
 	Game.hud.set_objective_sub("")
 
 
+## A raid granny that lost her way round the house (still outside, far from the door, long after she came) is put
+## back in the street before the porch: the raid must not hang on one granny behind the building.
+func _return_strays() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var door: Vector3 = _kit["door_out"]
+	for g in director.grannies:
+		if not is_instance_valid(g) or not g.is_alive() or not g.arena or not g.has_meta("raid_t"):
+			continue
+		if now - float(g.get_meta("raid_t")) < STRAY_AFTER or director.map.in_cellar(g.global_position):
+			continue
+		if _flat(g.global_position, door) < STRAY_R or director._visible_from_player(g.global_position):
+			continue
+		var s := director._snap_nav(door + (_kit["out"] as Vector3) * randf_range(4.0, 7.0)
+			+ (_kit["along"] as Vector3) * randf_range(-3.0, 3.0))
+		if s != Vector3.INF and s.y > -0.5:
+			g.global_position = s
+			g.velocity = Vector3.ZERO
+			g.set_meta("raid_t", now)
+			return   # one at a time
+
+
 ## One granny of the raid: out in the street in front of the porch, the pack from about the same side.
 func _spawn_one(base: float) -> bool:
 	var out: Vector3 = _kit["out"]
@@ -231,6 +260,7 @@ func _spawn_one(base: float) -> bool:
 			continue
 		var g := director.spawn_granny(s)
 		g.arena = true
+		g.set_meta("raid_t", Time.get_ticks_msec() / 1000.0)
 		var to := from - s
 		g.rotation.y = atan2(to.x, to.z) + PI
 		return true

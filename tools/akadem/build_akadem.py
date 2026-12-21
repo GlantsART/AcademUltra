@@ -1101,11 +1101,11 @@ def dorm4_at(u, v):
     return (round(DORM4_DOOR[0] + f[0] * u + r[0] * v, 2), round(DORM4_DOOR[1] + f[1] * u + r[1] * v, 2))
 
 
-# Bar Co.Mein: the basement of the dormitory tower Ильича, 21. Its frame: origin at the tower's west corner, x along
-# the south-west wall (towards the low annex), z out of that wall. The entrance porch stands on this wall, where
-# the service road ends; the rooms lie underground (game/scripts/bar_set.gd).
-COMEIN_CORNER = (-169.83, -187.38)
-COMEIN_ALONG = (0.6349, 0.7719)
+# Bar Co.Mein: the basement of the dormitory tower Ильича, 21. Its frame: x along the tower's north-west end wall
+# (the one with the Co.Mein sign), towards its south corner, which is at x = 8.67; z out of that wall. The entrance
+# porch stands on the end wall under the sign; the rooms lie underground (game/scripts/bar_set.gd).
+COMEIN_CORNER = (-163.14, -192.89)
+COMEIN_ALONG = (-0.7719, 0.6349)
 ILYICH_CROSS = (-291.0, -161.5)    # улица Ильича just past its crossing with Университетский проспект
 
 

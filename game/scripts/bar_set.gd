@@ -298,11 +298,12 @@ func _porch() -> void:
 	# the tall corrugated box on the right with the yellow triangle and the white cup logo
 	var bx0 := x1
 	var bx1 := x1 + 1.6
-	_solid(outb, bx0, bx1, 0.0, 4.6, 0.0, 1.1, C_CORR)
-	_ribs(Vector3(bx0, 0, 1.1), Vector3(bx1, 0, 1.1), 0.0, 4.6, Vector3.BACK)
-	_ribs(Vector3(bx1, 0, 0.0), Vector3(bx1, 0, 1.1), 0.0, 4.6, Vector3.RIGHT)
-	_bx(outb, bx0 - 0.05, bx1 + 0.05, 4.6, 4.75, -0.02, 1.15, C_SNOW)
-	var tri := [Vector3(6.0, 4.5, 1.17), Vector3(8.65, 4.5, 1.17), Vector3(7.95, 1.3, 1.17)]
+	var bh := 3.75   # under the tower's Co.Mein sign, which hangs above the porch
+	_solid(outb, bx0, bx1, 0.0, bh, 0.0, 1.1, C_CORR)
+	_ribs(Vector3(bx0, 0, 1.1), Vector3(bx1, 0, 1.1), 0.0, bh, Vector3.BACK)
+	_ribs(Vector3(bx1, 0, 0.0), Vector3(bx1, 0, 1.1), 0.0, bh, Vector3.RIGHT)
+	_bx(outb, bx0 - 0.05, bx1 + 0.05, bh, bh + 0.15, -0.02, 1.15, C_SNOW)
+	var tri := [Vector3(6.0, 3.65, 1.17), Vector3(8.6, 3.65, 1.17), Vector3(7.95, 0.6, 1.17)]
 	_poly(outb, tri, Vector3.BACK, C_YELLOW)
 	var mid: Vector3 = (tri[0] + tri[1] + tri[2]) / 3.0
 	for i in 3:   # its thickness
@@ -312,13 +313,13 @@ func _porch() -> void:
 		if n.dot((a + b) * 0.5 - mid) < 0.0:
 			n = -n
 		outb.quad(a, b, b - Vector3(0, 0, 0.08), a - Vector3(0, 0, 0.08), n, C_YELLOW.darkened(0.15))
-	_bx(outb, 6.0, 8.65, 4.5, 4.58, 1.09, 1.2, C_SNOW)
-	var lc := Vector3(7.55, 3.5, 1.185)
+	_bx(outb, 6.0, 8.6, 3.65, 3.73, 1.09, 1.2, C_SNOW)
+	var lc := Vector3(7.55, 2.7, 1.185)
 	for i in 20:   # the white disc
 		var a0 := TAU * i / 20.0
 		var a1 := TAU * (i + 1) / 20.0
 		outb.tri(lc, lc + Vector3(cos(a0), sin(a0), 0) * 0.55, lc + Vector3(cos(a1), sin(a1), 0) * 0.55, Vector3.BACK, Color.WHITE)
-	var cup := Vector3(7.5, 3.5, 1.195)   # a cup outline in the disc
+	var cup := Vector3(7.5, 2.7, 1.195)   # a cup outline in the disc
 	_bx(outb, cup.x - 0.2, cup.x + 0.16, cup.y - 0.24, cup.y - 0.18, cup.z, cup.z + 0.01, C_YELLOW)
 	_bx(outb, cup.x - 0.2, cup.x - 0.14, cup.y - 0.24, cup.y + 0.18, cup.z, cup.z + 0.01, C_YELLOW)
 	_bx(outb, cup.x + 0.1, cup.x + 0.16, cup.y - 0.24, cup.y + 0.18, cup.z, cup.z + 0.01, C_YELLOW)
@@ -329,7 +330,7 @@ func _porch() -> void:
 
 func _street() -> void:
 	# grey stone cladding at the foot of the tower on both sides of the porch
-	for span: Vector2 in [Vector2(0.0, PORCH.position.x), Vector2(PORCH.end.x + 1.6, 9.3)]:
+	for span: Vector2 in [Vector2(-4.5, PORCH.position.x), Vector2(PORCH.end.x + 1.6, 8.62)]:   # the end wall: -4.6 .. 8.67
 		for r in 3:
 			var x := span.x - (0.15 if r % 2 else 0.0)
 			while x < span.y - 0.04:
@@ -374,7 +375,8 @@ func _stairs() -> void:
 	# the walking surface: a ramp through the nosings, then flat to the slab edge
 	_slope_box(null, Vector3(1.0 - run, V, (HOLE.position.y + HOLE.end.y) * 0.5), Vector3(HOLE.end.x - run, 0.0, (HOLE.position.y + HOLE.end.y) * 0.5),
 		HOLE.size.y, 0.4, Color.WHITE, body)
-	_shape(body, HOLE.end.x - run - 0.05, HOLE.end.x, -0.4, 0.0, HOLE.position.y, HOLE.end.y)
+	# flat from exactly where the ramp reaches the floor: an edge sticking up over the ramp stops him like a wall
+	_shape(body, HOLE.end.x - run, HOLE.end.x, -0.4, 0.0, HOLE.position.y, HOLE.end.y)
 	# the landing at the foot and its walls; the stairwell walls up to the street
 	_solid(inb, -0.6, 1.2, V - 0.4, V, 0.0, HOLE.end.y, Color("55585c"))
 	_solid(inb, -0.8, -0.6, F - 0.4, 0.0, -7.8, HOLE.end.y + 0.2, C_WALL)

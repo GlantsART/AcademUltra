@@ -61,12 +61,15 @@ const MoveFx := preload("res://scripts/movement_effects.gd")
 const Piss := preload("res://scripts/piss.gd")
 
 # Riding the scooter (Scooter, stage 5 on): W/S throttle and brake, A/D steer, the view turns with it.
-const RIDE_MAX := 12.5
-const RIDE_ACCEL := 4.5
+const RIDE_MAX := 16.5         # ~60 km/h: faster than a leaping granny flies (17 m/s only for a moment)
+const RIDE_ACCEL := 6.5
 const RIDE_BRAKE := 11.0
 const RIDE_REVERSE := 2.5
 const RIDE_COAST := 1.2
-const RIDE_TURN := Vector2(2.1, 1.05)  # rad/s at a crawl and at full speed
+const RIDE_TURN := Vector2(2.4, 1.6)   # rad/s at a crawl and at full speed
+const SWERVE_SPEED := 12.0     # Shift on the scooter: a jink sideways (steer side, else away from the nearest granny)
+const SWERVE_DECAY := 30.0     # m/s² it fades with: ~2.4 m aside in 0.4 s
+const SWERVE_SAFE := 0.4       # seconds no granny can take him
 # Drunk (the cider in Co.Mein): the view swims, now and then he lurches aside, shots go wide.
 const LURCH_PUSH := 0.42  # sideways wish (x WALK) at the top of a lurch
 const SOBER_WAVE := 5.5   # seconds between the waves of sobering up
@@ -144,7 +147,7 @@ var _dash_paid_from := 0.0  # charges owned when the current dash was bought
 var _ride_heading := 0.0
 var _ride_speed := 0.0
 var _ride_steer := 0.0
-var _ride_view: Node3D
+var _swerve_v := Vector3.ZERO
 var _drunk_goal := 0.0
 var _drunk_rate := 0.25
 var _sober_t := -1.0
@@ -870,12 +873,11 @@ func ride(s: Scooter) -> void:
 		_set_crouched(false)
 	velocity = Vector3.ZERO
 	global_position = s.global_position + Basis(Vector3.UP, _ride_heading).z * Scooter.RIDER_Z + Vector3(0, 0.05, 0)
-	set_look(_ride_heading, -0.12)
+	set_look(_ride_heading, -0.3)   # the handlebar and his hand on it in the lower part of the view
+	_swerve_v = Vector3.ZERO
 	s.mount(self)
 	s.follow(global_position, _ride_heading, 0.0, 0.0, 0.0)
 	weapons.set_one_handed(true)
-	_ride_view = Scooter.make_viewmodel()
-	camera.add_child(_ride_view)
 	Audio.play("scooter_beep", -6.0, 0.0)
 
 
@@ -887,9 +889,6 @@ func dismount() -> void:
 	vehicle = null
 	s.dismount()
 	weapons.set_one_handed(false)
-	if _ride_view:
-		_ride_view.queue_free()
-		_ride_view = null
 	velocity = Vector3(velocity.x, 0.0, velocity.z) * 0.3
 	var left := -Basis(Vector3.UP, _ride_heading).x * 0.75
 	if not test_move(global_transform, left):
@@ -897,9 +896,6 @@ func dismount() -> void:
 
 
 func _leave_vehicle_dead() -> void:
-	if _ride_view:
-		_ride_view.queue_free()
-		_ride_view = null
 	if vehicle:
 		var s := vehicle
 		vehicle = null
@@ -933,8 +929,9 @@ func _ride_step(delta: float) -> void:
 	_ride_heading += turn * delta
 	_yaw += turn * delta
 	var fwd := -Basis(Vector3.UP, _ride_heading).z
-	velocity.x = fwd.x * _ride_speed
-	velocity.z = fwd.z * _ride_speed
+	_ride_swerve(delta, steer)
+	velocity.x = fwd.x * _ride_speed + _swerve_v.x
+	velocity.z = fwd.z * _ride_speed + _swerve_v.z
 	if is_on_floor():
 		velocity.y = minf(velocity.y, 0.0)
 	else:
@@ -951,15 +948,37 @@ func _ride_step(delta: float) -> void:
 	elif _ride_speed < 0.0:
 		_ride_speed = maxf(_ride_speed, minf(along, 0.0))
 	_was_on_floor = is_on_floor()
-	vehicle.follow(global_position, _ride_heading, -_ride_steer * k * 0.12, _ride_speed, delta)
-	if _ride_view:
-		var bar := _ride_view.get_child(0) as Node3D
-		bar.rotation.y = lerpf(bar.rotation.y, _ride_steer * 0.3, minf(delta * 10.0, 1.0))
-		_ride_view.position = Vector3(0, sin(_drunk_t * 9.0) * 0.004 * k, 0)   # road buzz
+	vehicle.follow(global_position, _ride_heading, -_ride_steer * k * 0.12, _ride_speed, delta, _ride_steer)
 	_update_camera(delta, 0.0, Vector2(-_ride_steer * k, 0.0))
 	for command in _weapon_commands:
 		command.call()
 	_weapon_commands.clear()
+
+
+## Shift on the scooter: a sharp jink to the side (the steering side, or away from the nearest granny), a moment
+## no granny can take him. Uses a dash charge; the charges come back as on foot.
+func _ride_swerve(delta: float, steer: float) -> void:
+	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
+	_swerve_v = _swerve_v.move_toward(Vector3.ZERO, SWERVE_DECAY * delta)
+	if not controls_enabled or not Input.is_action_just_pressed("dash") or dash_charges < 1.0:
+		return
+	dash_charges -= 1.0
+	var left := -Basis(Vector3.UP, _ride_heading).x
+	var dir := signf(steer)
+	if dir == 0.0:
+		dir = 1.0
+		var best := INF
+		if Game.director:
+			for g in Game.director.nearby_grannies(global_position, 25.0):
+				var to: Vector3 = g.global_position - global_position
+				if to.length() < best:
+					best = to.length()
+					dir = -1.0 if to.dot(left) > 0.0 else 1.0
+	_swerve_v = left * dir * SWERVE_SPEED
+	invulnerable_until = maxf(invulnerable_until, Time.get_ticks_msec() / 1000.0 + SWERVE_SAFE)
+	Audio.play("dash", -4.0, 0.05)
+	camera.fov = _fov_base + 10.0
+	add_trauma(0.12)
 
 
 # ------------------------------------------------------------------ drunk

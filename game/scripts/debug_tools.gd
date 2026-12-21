@@ -10,6 +10,9 @@ extends Node
 ##   --fight  with --mission=3 / --mission=4 / --mission=5: straight into the altar ambush / the dormitory raid at
 ##     the minigun / the cider at the Co.Mein bar (the raid follows)
 ##   --ride  (a route point past the bar, e.g. --mission=6) on the scooter at once, the throttle held
+##   --lookat=yaw,pitch  with --ride: the gaze held at that angle to the riding direction (screenshots of the hands)
+##   --via=x,z;x,z  with --ride / --clearraid: the riding bot goes through these road points first
+##   --dodge  with --ride: Shift (a jink aside) whenever a granny near him leaps at him
 ##   --drunk  drunk at once (the cider's effect)
 ##   --clearraid=N  with --mission=5 --fight: the raid dies at frame N, then the scooter is taken and ridden on
 ##   --walkin  with --mission=5: opens the bar's door and walks down to the counter by himself, drinks
@@ -173,20 +176,33 @@ func _process(_delta: float) -> void:
 			var sh := co.shape_find_owner(hit.get_collider_shape_index())
 			var own := co.shape_owner_get_owner(sh) as Node3D
 			print("RIDE hit shape owner=%s pos=%s shape=%s" % [own.name, own.global_position, co.shape_owner_get_shape(sh, 0)])
-	if args.has("walkin") and d.mission is MissionBar:
+	if (args.has("walkin") or args.has("walkout")) and d.mission is MissionBar:
 		_walk_in(d, p)
 	if args.has("god"):
 		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 1.0
 	if (args.has("ride") or (args.has("clearraid") and p.vehicle)) and frame > 20:
 		Input.action_press("move_forward")
 		if p.vehicle:   # steer at the marker (lamp posts and grannies are not dodged)
-			var to := d.objective_position() - p.global_position
+			var to := _ride_aim(d, p) - p.global_position
 			var fwd := -Basis(Vector3.UP, p._ride_heading).z
 			var err := atan2(fwd.cross(Vector3(to.x, 0, to.z)).y, fwd.dot(Vector3(to.x, 0, to.z)))
 			Input.action_release("move_left")
 			Input.action_release("move_right")
 			if absf(err) > 0.05:
 				Input.action_press("move_left" if err > 0.0 else "move_right", clampf(absf(err) * 2.0, 0.2, 1.0))
+	if args.has("dodge") and p.vehicle and frame > 20:   # --dodge: Shift as soon as a granny near him leaps
+		if Input.is_action_pressed("dash"):
+			Input.action_release("dash")
+		else:
+			for g in d.nearby_grannies(p.global_position, 14.0):
+				if g.state == Granny.S.LEAP and p.dash_charges >= 1.0 and not g.has_meta("dodged"):
+					g.set_meta("dodged", true)
+					Input.action_press("dash")
+					print("DODGE frame=%d granny at %.1fm" % [frame, g.global_position.distance_to(p.global_position)])
+					break
+	if args.has("lookat") and p.vehicle and frame > 20:   # --lookat=yaw,pitch: the gaze against the riding direction
+		var lk := String(args["lookat"]).split_floats(",")
+		p.set_look(p._ride_heading + lk[0], lk[1])
 	if args.has("shoot") and frame > 30 and frame % 20 == 0:
 		_fire_pulse()
 	if args.has("kill") and frame == 60:
@@ -414,27 +430,37 @@ func _clear_raid(d: Director, p: Player, f: int) -> void:
 var _walk_i := 0
 const WALK_PATH := [Vector3(5.8, 0.0, 1.3), Vector3(3.0, -1.7, 1.2), Vector3(0.3, -2.6, 1.0), Vector3(0.4, -2.6, -1.6),
 	Vector3(8.95, -3.0, -2.35)]
+const WALK_OUT := [Vector3(8.4, -3.0, -3.5), Vector3(0.4, -2.6, -1.6), Vector3(0.3, -2.6, 1.0), Vector3(3.0, -1.7, 1.2), Vector3(5.8, 0.0, 1.3),
+	Vector3(5.8, 0.0, 3.8)]
 
 
 func _walk_in(d: Director, p: Player) -> void:
 	var m := d.mission as MissionBar
 	var kit: Dictionary = m._kit
 	var xf: Transform3D = kit["xf"]
-	if frame == 20:
+	var out := args.has("walkout")
+	var path: Array = WALK_OUT if out else WALK_PATH
+	if frame == 20 and out:
+		m._open_door()
+		p.global_position = (kit["drink_at"] as Vector3) + Vector3.UP * 0.1
+	elif frame == 20:
 		p.global_position = (kit["door_out"] as Vector3) + (kit["out"] as Vector3) * 0.6 + Vector3.UP * 0.1
 		var to: Vector3 = (kit["door_in"] as Vector3) - p.global_position
 		p.set_look(atan2(-to.x, -to.z), 0.0)
-	elif frame == 40:
+	elif frame == 40 and not out:
 		d.on_interact()
 		print("WALKIN frame=%d state=%d (1=inside)" % [frame, m.state])
-	elif frame > 80 and _walk_i < WALK_PATH.size():
-		var goal: Vector3 = xf * (WALK_PATH[_walk_i] as Vector3)
+	elif frame > 80 and _walk_i < path.size():
+		var goal: Vector3 = xf * (path[_walk_i] as Vector3)
 		var to := goal - p.global_position
 		to.y = 0.0
 		if to.length() < 0.5:
 			_walk_i += 1
 			print("WALKIN frame=%d reached %d at %s" % [frame, _walk_i - 1, xf.affine_inverse() * p.global_position])
-			if _walk_i == WALK_PATH.size():
+			if _walk_i == path.size() and out:
+				Input.action_release("move_forward")
+				print("WALKOUT done frame=%d" % frame)
+			elif _walk_i == path.size():
 				Input.action_release("move_forward")
 				var c: Vector3 = (kit["cider_pos"] as Vector3) - p.global_position
 				p.set_look(atan2(-c.x, -c.z), -0.25)
@@ -443,8 +469,14 @@ func _walk_in(d: Director, p: Player) -> void:
 			return
 		p.set_look(atan2(-to.x, -to.z), 0.0)
 		Input.action_press("move_forward")
-		if frame % 60 == 0:
+		if frame % 30 == 0:
 			print("WALKIN frame=%d leg=%d local=%s" % [frame, _walk_i, xf.affine_inverse() * p.global_position])
+			for i in p.get_slide_collision_count():
+				var c := p.get_slide_collision(i)
+				var co := c.get_collider() as CollisionObject3D
+				var own: Node = co.shape_owner_get_owner(co.shape_find_owner(c.get_collider_shape_index())) if co else null
+				print("  hit %s/%s n_local=%s at=%s" % [co.name if co else "?", own.name if own else "?",
+					xf.basis.inverse() * c.get_normal(), xf.affine_inverse() * c.get_position()])
 
 
 ## --mission: puts the player right before a part of the story and brings the Director there through
@@ -599,3 +631,28 @@ func _apply_view(view: String) -> void:
 			p.global_position = at + Vector3(0, 0.2, 0)
 			var to: Vector3 = (sp[0] as Vector3) - at
 			p.set_look(atan2(-to.x, -to.z), -0.12)
+
+
+## The point the riding bot steers at: along the navigation path to the marker, 4 m ahead, so it goes round
+## trees and fences instead of straight through the woods.
+var _aim_path := PackedVector3Array()
+var _aim_t := 0
+var _via_i := 0
+
+
+func _ride_aim(d: Director, p: Player) -> Vector3:
+	var goal := d.objective_position()
+	if args.has("via"):   # --via=x,z;x,z: road points ridden through first, in order
+		var vias := String(args["via"]).split(";", false)
+		while _via_i < vias.size():
+			var v := vias[_via_i].split_floats(",")
+			if Vector2(v[0] - p.global_position.x, v[1] - p.global_position.z).length() > 6.0:
+				return Vector3(v[0], p.global_position.y, v[1])
+			_via_i += 1
+	if frame - _aim_t > 30 or _aim_path.is_empty():
+		_aim_t = frame
+		_aim_path = NavigationServer3D.map_get_path(p.get_world_3d().navigation_map, p.global_position, goal, true)
+	for q in _aim_path:
+		if Vector2(q.x - p.global_position.x, q.z - p.global_position.z).length() > 4.0:
+			return q
+	return goal

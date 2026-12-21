@@ -2,12 +2,15 @@ class_name Scooter
 extends Node3D
 ## The yellow sharing e-scooter by the Co.Mein porch (stage 5, then the ride along улица Ильича). Anton rides it
 ## standing on the deck: the player stays a CharacterBody3D (Player.ride / Player.dismount) and this node only
-## follows him. While he rides, its handlebar is drawn in first person instead (make_viewmodel: his left hand on
-## the grip, the shotgun stays in the right). Parked, it is a small obstacle (Game.LAYER_PROP).
+## follows him. While he rides, his left hand shows on the left grip of this very handlebar (in the world: it
+## stays with the scooter when he looks round and turns only with the steering); the shotgun is in his right hand,
+## in first person. Parked, it is a small obstacle (Game.LAYER_PROP).
 ## Model axes: front -Z, the origin on the ground under the middle of the deck.
 
 const DECK_Y := 0.14          # the deck's height: the rider's eyes are this much higher than on foot
-const RIDER_Z := 0.24         # where the rider stands, behind the origin
+const RIDER_Z := 0.34         # where the rider stands, behind the origin (the bar ~0.7 m before his eyes)
+const STEM_Z := -0.37         # the stem's axis: the handlebar turns about it
+const STEER_MAX := 0.38       # the handlebar's turn at full lock, rad
 const WHEEL_R := 0.11
 const MOTOR_DB := -9.0
 
@@ -22,7 +25,8 @@ const CLOTH := Color("3b5c52")
 const CUFF := Color("2a403b")
 
 var rider: Player = null
-var _top: Node3D                 # stem top and handlebar: hidden while ridden (drawn in first person)
+var _top: Node3D                 # stem top and handlebar: turns about the stem with the steering
+var _hand: Node3D                # Anton's left hand on the grip and his sleeve: shown while he rides
 var _stand: Node3D               # the kickstand: out when parked
 var _wheels: Array[Node3D] = []
 var _body: StaticBody3D
@@ -36,7 +40,7 @@ func _ready() -> void:
 	low.box(Vector3(0, 0.12, 0.02), Vector3(0.19, 0.05, 0.8), BLACK)
 	low.box(Vector3(0, 0.1, 0.02), Vector3(0.205, 0.035, 0.82), YELLOW)
 	low.box(Vector3(0, 0.148, 0.06), Vector3(0.16, 0.008, 0.62), Color("2e3236"))   # grip tape
-	low.box(Vector3(0, 0.24, 0.43), Vector3(0.07, 0.025, 0.26), YELLOW, Transform3D(Basis(Vector3.RIGHT, -0.25), Vector3.ZERO))
+	low.box(Vector3.ZERO, Vector3(0.07, 0.022, 0.26), YELLOW, Transform3D(Basis(Vector3.RIGHT, 0.3), Vector3(0, 0.215, 0.42)))   # rear mudguard
 	low.box(Vector3(0, 0.19, 0.5), Vector3(0.05, 0.03, 0.03), Color("d02a2a"))   # tail light
 	_strut(low, Vector3(0, 0.11, -0.46), Vector3(0, 0.34, -0.43), 0.05, YELLOW)    # fork
 	_strut(low, Vector3(0, 0.3, -0.43), Vector3(0, 0.95, -0.38), 0.05, YELLOW)     # stem, lower part
@@ -44,10 +48,19 @@ func _ready() -> void:
 	_add(low, "Body")
 	_top = Node3D.new()
 	_top.name = "Top"
+	_top.position = Vector3(0, 0, STEM_Z)
 	add_child(_top)
 	var top := AkademKit.Builder.new()
-	_handlebar(top, false)
-	_add(top, "Handlebar", _top)
+	_handlebar(top)
+	_add(top, "Handlebar", _top).position = Vector3(0, 0, -STEM_Z)
+	_hand = Node3D.new()
+	_hand.name = "LeftHand"
+	_hand.position = Vector3(0, 0, -STEM_Z)
+	_hand.visible = false
+	_top.add_child(_hand)
+	var hb := AkademKit.Builder.new()
+	_left_hand(hb)
+	_add(hb, "Glove", _hand).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_stand = Node3D.new()
 	add_child(_stand)
 	var st := AkademKit.Builder.new()
@@ -84,7 +97,7 @@ func _ready() -> void:
 
 
 ## The stem top, the bar, the grips, the display and the bell, in the model's frame.
-static func _handlebar(b: AkademKit.Builder, with_hand: bool) -> void:
+static func _handlebar(b: AkademKit.Builder) -> void:
 	_strut(b, Vector3(0, 0.95, -0.38), Vector3(0, 1.18, -0.36), 0.045, YELLOW)
 	b.box(Vector3(0, 1.19, -0.36), Vector3(0.5, 0.032, 0.032), BLACK)
 	for s: float in [-1.0, 1.0]:
@@ -92,13 +105,17 @@ static func _handlebar(b: AkademKit.Builder, with_hand: bool) -> void:
 		b.box(Vector3(s * 0.2, 1.205, -0.39), Vector3(0.1, 0.012, 0.02), GREY)   # brake levers
 	b.box(Vector3(0, 1.215, -0.36), Vector3(0.1, 0.03, 0.07), BLACK)
 	b.box(Vector3(0.07, 1.21, -0.355), Vector3(0.025, 0.02, 0.025), YELLOW)       # bell
-	if with_hand:
-		# the left glove round the grip, the cuff and the sleeve going back towards the shoulder
-		b.box(Vector3(-0.29, 1.195, -0.36), Vector3(0.1, 0.07, 0.075), GLOVE)
-		b.box(Vector3(-0.29, 1.23, -0.37), Vector3(0.095, 0.025, 0.05), KNUCKLE)
-		b.box(Vector3(-0.3, 1.18, -0.315), Vector3(0.07, 0.045, 0.05), GLOVE)    # thumb under the grip
-		_strut(b, Vector3(-0.3, 1.2, -0.3), Vector3(-0.29, 1.17, -0.22), 0.085, CUFF)
-		_strut(b, Vector3(-0.29, 1.17, -0.22), Vector3(-0.25, 1.1, 0.12), 0.1, CLOTH)
+
+
+## Anton's left glove round the left grip, the cuff, the forearm and the sleeve up to his shoulder (he stands at
+## RIDER_Z, the shoulder a little left of and below his eyes).
+static func _left_hand(b: AkademKit.Builder) -> void:
+	b.box(Vector3(-0.29, 1.195, -0.36), Vector3(0.1, 0.07, 0.075), GLOVE)
+	b.box(Vector3(-0.29, 1.232, -0.37), Vector3(0.095, 0.025, 0.05), KNUCKLE)
+	b.box(Vector3(-0.3, 1.18, -0.318), Vector3(0.07, 0.045, 0.05), GLOVE)    # thumb under the grip
+	_strut(b, Vector3(-0.29, 1.2, -0.31), Vector3(-0.28, 1.17, -0.24), 0.08, CUFF)
+	_strut(b, Vector3(-0.28, 1.17, -0.24), Vector3(-0.27, 1.12, 0.02), 0.095, CLOTH)    # forearm to the elbow
+	_strut(b, Vector3(-0.27, 1.12, 0.02), Vector3(-0.21, 1.4, RIDER_Z - 0.02), 0.11, CLOTH)   # upper arm
 
 
 static func _strut(b: AkademKit.Builder, a: Vector3, c: Vector3, t: float, col: Color) -> void:
@@ -116,35 +133,10 @@ func _add(b: AkademKit.Builder, n: String, parent: Node3D = null) -> MeshInstanc
 	return mi
 
 
-## First person while riding: the stem top, the handlebar and the left hand on its grip, in the view's frame
-## (a child of the camera, drawn over the world like the guns). Steer turns it about the stem.
-static func make_viewmodel() -> Node3D:
-	var root := Node3D.new()
-	root.name = "ScooterView"
-	var pivot := Node3D.new()
-	pivot.name = "Bar"
-	root.add_child(pivot)
-	var b := AkademKit.Builder.new()
-	_handlebar(b, true)
-	var mesh := b.commit()
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sm := ShaderMaterial.new()
-	sm.shader = preload("res://scripts/viewmodel_vc.gdshader")
-	mi.material_override = sm
-	pivot.add_child(mi)
-	# the model's frame seen from the rider's eyes, the stem on the pivot; brought up and closer than it really
-	# is (0.6 m below the eyes it would be out of view), so the hand on the grip shows at the bottom left
-	mi.position = Vector3(0.0, -(Player.EYE_HEIGHT + DECK_Y) + 0.26, 0.36)
-	pivot.position = Vector3(0, 0, -0.5)
-	return root
-
-
 func mount(p: Player) -> void:
 	rider = p
 	_fallen = false
-	_top.visible = false
+	_hand.visible = true
 	_stand.visible = false
 	rotation = Vector3(0, rotation.y, 0)
 	(_body.get_child(0) as CollisionShape3D).disabled = true
@@ -154,7 +146,8 @@ func mount(p: Player) -> void:
 
 func dismount() -> void:
 	rider = null
-	_top.visible = true
+	_hand.visible = false
+	_top.rotation.y = 0.0
 	_stand.visible = true
 	(_body.get_child(0) as CollisionShape3D).disabled = false
 	_motor.stop()
@@ -162,14 +155,16 @@ func dismount() -> void:
 	global_transform = Transform3D(Basis(Vector3.UP, global_rotation.y) * Basis(Vector3.BACK, 0.05), t.origin)
 
 
-## Follows the rider: he stands RIDER_Z behind the origin; lean (rad) into the turns, wheels and motor by speed.
-func follow(rider_pos: Vector3, heading: float, lean: float, speed: float, delta: float) -> void:
+## Follows the rider: he stands RIDER_Z behind the origin; lean (rad) into the turns, the handlebar by steer
+## (-1 right .. 1 left), wheels and motor by speed.
+func follow(rider_pos: Vector3, heading: float, lean: float, speed: float, delta: float, steer := 0.0) -> void:
+	_top.rotation.y = steer * STEER_MAX
 	var basis := Basis(Vector3.UP, heading)
 	global_transform = Transform3D(basis * Basis(Vector3.BACK, lean), rider_pos - basis.z * RIDER_Z)
 	_spin -= speed * delta / WHEEL_R
 	for w in _wheels:
 		w.rotation.x = _spin
-	var k := clampf(absf(speed) / 12.0, 0.0, 1.0)
+	var k := clampf(absf(speed) / Player.RIDE_MAX, 0.0, 1.0)
 	_motor.volume_db = lerpf(MOTOR_DB - 10.0, MOTOR_DB, k)
 	_motor.pitch_scale = lerpf(0.75, 1.45, k)
 
@@ -181,7 +176,7 @@ func fall_over(speed: float) -> void:
 	_fallen = true
 	rider = null
 	_motor.stop()
-	_top.visible = true
+	_hand.visible = false
 	var fwd := -global_basis.z
 	fwd.y = 0.0
 	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
