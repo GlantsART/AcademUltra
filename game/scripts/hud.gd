@@ -346,9 +346,11 @@ func duel_health(hp: int) -> void:
 	_life.color = Color("ef4444") if hp <= 30 else Color("61d5aa")
 
 
-func set_objective(text: String) -> void:
+func set_objective(text: String, animate := true) -> void:
 	_obj_panel.visible = true
 	_obj_text.text = text
+	if not animate:
+		return
 	_obj_panel.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(_obj_panel, "modulate:a", 1.0, 0.4)

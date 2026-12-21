@@ -179,7 +179,7 @@ func _process(_delta: float) -> void:
 		_walk_in(d, p)
 	if args.has("god"):
 		p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 1.0
-	if (args.has("ride") or args.has("clearraid")) and p.duel:
+	if (args.has("ride") or args.has("clearraid")) and d.mission and d.mission.get_script() == preload("res://scripts/mission_duel.gd"):
 		for action in ["move_forward", "move_left", "move_right", "dash"]:
 			Input.action_release(action)
 		args.erase("ride")

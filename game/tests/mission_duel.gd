@@ -85,10 +85,18 @@ func run() -> void:
 	p.ride(d.scooter)
 	await wait_frames(5)
 	var m := d.mission as Encounter
-	check(m != null and p.vehicle == null and m.ring.size() == Encounter.CROWD, "ride -> ambush")
+	check(m != null and p.vehicle == null and m.stage == Encounter.Stage.APPROACH, "ride -> ambush")
 	if not m:
 		TestExit.quit(get_tree(), 1, p)
 		return
+	p.global_position = m.goal() + Vector3.UP * 0.5
+	await wait_frames(5)
+	check(m.wave.size() == 10 and not p.duel and p.weapons.visible, "armed defence at entrance")
+	for i in 3:
+		m.wave[i].take_hit("Head", 1000, Vector3.FORWARD, m.wave[i].global_position + Vector3.UP)
+	await wait_frames(65)
+	check(m.stage == Encounter.Stage.FALL and p.head.position.y < 0.3 and m.ring.size() == Encounter.CROWD, "pushed face down and surrounded")
+	await wait_frames(110)
 	check(Game.hud.subtitle_text().contains("СТОЙТЕ"), "Anton interrupts the crowd")
 	for c in m.get_children():
 		if c is Dialogue:
@@ -98,6 +106,10 @@ func run() -> void:
 					await get_tree().process_frame
 	await wait_frames(120)
 	check(m.stage == Encounter.Stage.FIGHT and p.duel == m and not p.weapons.visible, "fight starts")
+	check(Game.hud._obj_text.text.contains("300 / 300"), "opponent health visible")
+	m.duel.hero.start(M.JAB, 0.14)
+	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
+	check(Game.hud._obj_text.text.contains("296 / 300"), "damage updates opponent health")
 	check(m.ring.all(func(g): return absf(g.global_position.distance_to(center) - (Encounter.RADIUS + 0.62)) < 0.01), "closed circle")
 	if "--lose" in OS.get_cmdline_user_args():
 		m.duel.hero.hp = 1

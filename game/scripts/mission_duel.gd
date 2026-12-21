@@ -8,8 +8,16 @@ const RADIUS := 5.45
 const CROWD := 38
 const SOAK_TIME := 3.0
 const LINES := ["anton_duel_1", "anton_duel_2", "anton_duel_3"]
-enum Stage { INTRO, FIGHT, DOWN, RUSH, LOST }
-var stage := Stage.INTRO
+enum Stage { APPROACH, SHOOT, PUSH, FALL, INTRO, FIGHT, DOWN, RUSH, LOST }
+var stage := Stage.APPROACH
+var director: Director
+var wave: Array[Granny] = []
+var rear: Array[Granny] = []
+var shove_from: Vector3
+var shove_dir: Vector3
+var start_yaw: float
+var start_pitch: float
+const REQUIRED := 3
 var player: Player
 var center: Vector3
 var front: Vector3
@@ -30,65 +38,134 @@ func begin(d: Director, at: Vector3, toward: Vector3, skip: bool) -> void:
 	player = d.player
 	center = at
 	front = toward
+	director = d
+	Game.hud.set_prompt("")
+	if skip:
+		_take_control()
+		_surround()
+		_fight()
+		return
+	Game.hud.set_objective("Подойди к дверям Дома учёных")
+	Game.hud.set_objective_sub("")
+	d._marker.global_position = goal() + Vector3.UP * 40
+	d._marker.visible = true
+
+
+func goal() -> Vector3:
+	return center + front * 12.3
+
+
+func tick(_delta: float) -> void:
+	if stage == Stage.APPROACH and Director._flat_dist(player.global_position, goal()) < 2.2:
+		stage = Stage.SHOOT
+		director._marker.visible = false
+		Game.hud.set_objective("Обернись! Отстреливайся со ступеней")
+		Audio.play("granny_scream_2", 1.0)
+		for i in 10:
+			var side := front.cross(Vector3.UP) * ((i % 5) - 2) * 1.8
+			var pos := center - front * (10.0 + floori(i / 5.0) * 3.0) + side
+			var g := director.spawn_granny(pos)
+			g.leash = INF
+			g.speed = randf_range(3.1, 3.8)
+			g.look_at(player.global_position * Vector3(1, 0, 1))
+			wave.append(g)
+	if stage == Stage.SHOOT:
+		var kills := 0
+		for g in wave:
+			if not is_instance_valid(g) or not g.is_alive():
+				kills += 1
+		Game.hud.set_objective_sub("Бабок повержено   %d / %d" % [mini(kills, REQUIRED), REQUIRED])
+		if kills >= REQUIRED:
+			_take_control()
+			_push()
+
+
+func _take_control() -> void:
 	player.controls_enabled = false
 	player.duel = self
 	player.velocity = Vector3.ZERO
 	player._dash_t = 0
 	player._set_crouched(false)
 	player.dash_charges = Player.DASH_CHARGES
-	player.global_position = center - front * 1.4
-	player.set_look(atan2(-front.x, -front.z), 0.04)
 	player.weapons.set_holstered(true)
 	player.piss.soaked.connect(_on_soaked)
 	player.camera.add_child(view)
 	view.visible = false
-	Game.hud.set_prompt("")
-	Game.hud.set_objective("Засада у Дома учёных")
+
+
+func _push() -> void:
+	stage = Stage.PUSH
+	time = 0
+	shove_from = player.global_position
+	shove_dir = player.forward()
+	start_yaw = player._yaw
+	start_pitch = player._pitch
+	Game.hud.set_objective("Сзади!")
 	Game.hud.set_objective_sub("")
-	Audio.play("granny_scream_2", 0, 0.05)
+	for g in wave:
+		if is_instance_valid(g) and g.is_alive():
+			g.set_physics_process(false)
+	for i in range(-1, 2):
+		var pos := shove_from - shove_dir * 1.8 + player.global_basis.x * i * 0.86
+		var g := director.spawn_granny(pos, 0, Granny.S.AMBUSH)
+		g.set_physics_process(false)
+		g.look_at(shove_from)
+		rear.append(g)
+	Audio.play_at("granny_cackle_2", rear[1].global_position + Vector3.UP, 3)
+
+
+func _fall(dt: float) -> void:
+	if stage == Stage.PUSH:
+		for g in rear:
+			g.global_position = g.global_position.move_toward(shove_from, dt * 3.6)
+			g._animate(dt, 4.0)
+		if time < 0.36:
+			return
+		stage = Stage.FALL
+		time = 0
+		player.add_trauma(0.8)
+		Audio.play("hit_flesh_2", 3)
+	var drop := smoothstep(0.0, 0.48, time)
+	var up := smoothstep(1.18, 2.38, time)
+	# Brief blackout masks the transition from the steps to the snowy circle.
+	Game.hud._overlay.color.a = smoothstep(0.38, 0.49, time) * (1.0 - smoothstep(0.98, 1.36, time))
+	if not boss:
+		player.velocity = shove_dir * 5.0 + Vector3.DOWN
+		player.move_and_slide()
+		if time >= 0.5:
+			Audio.play("land", 2)
+			for g in wave + rear:
+				if is_instance_valid(g):
+					g.queue_free()
+			wave.clear()
+			rear.clear()
+			_surround()
+	var yaw := lerp_angle(start_yaw, atan2(-front.x, -front.z), smoothstep(0.54, 1.15, time))
+	player.set_look(yaw, lerpf(lerpf(start_pitch, -1.53, drop), -0.08, up))
+	player.head.position.y = lerpf(Player.EYE_HEIGHT, 0.16, drop - up)
+	player.camera.rotation.z = 0.22 * (drop - up)
+	if time >= 2.38:
+		stage = Stage.INTRO
+		Game.hud.set_objective("Засада у Дома учёных")
+		Dialogue.play(self, LINES, func(): dialogue_done = true)
+
+
+func _surround() -> void:
+	player.global_position = center - front * 1.4
+	player.velocity = Vector3.ZERO
 	for i in CROWD:
-		var g := d.spawn_granny(_spot(i, 0.0), 0, Granny.S.AMBUSH)
+		var pos := center + front.rotated(Vector3.UP, TAU * (i + 0.5) / CROWD) * (RADIUS + 0.62)
+		var g := director.spawn_granny(pos, 0, Granny.S.AMBUSH)
 		g.set_physics_process(false)
 		g.look_at(center)
 		ring.append(g)
-	boss = d.spawn_granny(center + front * 8.4, 3, Granny.S.AMBUSH)
+	boss = director.spawn_granny(center + front * 1.65, 3, Granny.S.AMBUSH)
 	var prop := Models.find(boss.model, "Weapon")
 	if prop:
 		prop.visible = false
 	boss.model.scale = Vector3.ONE * 1.13
 	boss.set_physics_process(false)
 	boss.look_at(center)
-	if skip:
-		_form(1.0, 0.0)
-		_fight()
-	else:
-		Dialogue.play(self, LINES, func(): dialogue_done = true)
-
-
-func _spot(i: int, t: float) -> Vector3:
-	# Two files pour out past the champion and split around Anton.
-	var sign_side := -1.0 if i % 2 else 1.0
-	var order := floori(i / 2.0)
-	var a := (order + 0.5) * TAU / CROWD
-	var start := center + front * (8.2 + (order % 4) * 1.12) + front.cross(Vector3.UP) * sign_side * (1.2 + floorf(order / 4.0) * 1.14)
-	start.y = 0.48
-	var radial := front.rotated(Vector3.UP, -sign_side * lerpf(0.48 + a * 0.27, a, t))
-	return start.lerp(center + radial * (RADIUS + 0.62), smoothstep(0.0, 0.48, t))
-
-
-func _form(t: float, dt: float) -> void:
-	for i in ring.size():
-		var g := ring[i]
-		var pos := _spot(i, t)
-		var travel := pos - g.global_position
-		g.global_position = pos
-		if t == 1:
-			g.look_at(center)
-		else:
-			g._face(travel if t < 0.85 else center - pos, dt * 8)
-		g._animate(dt, 3.2 if travel.length_squared() > 0.00001 else 0.0)
-	boss.global_position = center + front * lerpf(8.4, 1.65, smoothstep(0.0, 1.0, t))
-	boss._animate(dt, 2.0 if t < 1.0 else 0.0)
 
 
 func _fight() -> void:
@@ -97,11 +174,15 @@ func _fight() -> void:
 	player.controls_enabled = true
 	player.set_look(atan2(-front.x, -front.z), -0.105)
 	view.visible = true
-	Game.hud.set_objective("Один на один")
+	_show_health()
 	Game.hud.set_objective_sub("ЛКМ  Удар · зажми и отпусти для пробития\nПКМ  Блок     Колесо  Пинок\nShift  Уклонение → ЛКМ  Контрудар")
 	Game.hud.duel_health(duel.hero.hp)
 	Audio.play("granny_cackle_1", 0.0)
 	Game.hud.flash_message("БОЙ!", 0.65)
+
+
+func _show_health() -> void:
+	Game.hud.set_objective("Бабка    %d / %d ОЗ" % [duel.rival.hp, Duel.RIVAL_HP], false)
 
 
 func wants_ambient() -> bool:
@@ -109,15 +190,11 @@ func wants_ambient() -> bool:
 
 
 func arrow_hidden() -> bool:
-	return true
+	return stage != Stage.APPROACH
 
 
 func interact() -> bool:
 	return true
-
-
-func tick(_delta: float) -> void:
-	pass  # The player advances the encounter in physics steps, before the guns.
 
 
 func handle_input(event: InputEvent) -> void:
@@ -131,9 +208,12 @@ func step(dt: float) -> void:
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := player.global_basis * Vector3(input.x, 0, input.y)
 	match stage:
+		Stage.PUSH, Stage.FALL:
+			_fall(dt)
+			return
 		Stage.INTRO:
-			_form(minf(1.0, time / (1.8 if dialogue_done else 6.0)), dt)
-			if dialogue_done and time >= 1.8:
+			boss._animate(dt, 0.0)
+			if dialogue_done:
 				_fight()
 		Stage.FIGHT:
 			_box(dt, wish)
@@ -142,7 +222,7 @@ func step(dt: float) -> void:
 	if not player.is_dead:
 		player._bob_t += dt * wish.length() * 4.0
 		player._update_camera(dt, wish.length() * 3.0, input)
-	if stage in [Stage.FIGHT, Stage.DOWN]:
+	if stage in [Stage.INTRO, Stage.FIGHT, Stage.DOWN]:
 		for i in ring.size():
 			View.spectator(ring[i], dt, time + i * 1.73, player.global_position)
 
@@ -254,6 +334,7 @@ func _hit(a: Duel.Fighter, target: Duel.Fighter, dist: float, face: bool, dir: V
 	else:
 		player.add_trauma(0.2)
 		Game.hud.hit_marker()
+		_show_health()
 
 
 func _lose() -> void:

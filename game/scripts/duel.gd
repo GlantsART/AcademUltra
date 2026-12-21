@@ -57,7 +57,8 @@ class Fighter:
 		return action == Move.DODGE and age >= 0.035 and age < 0.195
 
 var hero := Fighter.new(100)
-var rival := Fighter.new(350)
+const RIVAL_HP := 300
+var rival := Fighter.new(RIVAL_HP)
 var think := 0.55
 var guard_time := 0.0
 var sidestep := 0.0
@@ -181,7 +182,7 @@ func contact(attacker: Fighter, target: Fighter, distance: float, facing: bool) 
 			return Result.BLOCK
 	var broken := target.action == Move.GUARD
 	var damage := int(DAMAGE[move])
-	target.hp = maxi(0, target.hp - (roundi(damage * 0.52) if target == hero else damage))
+	target.hp = maxi(0, target.hp - (roundi(damage * 0.46) if target == hero else damage))
 	target.start(Move.STUN, 0.35 if move == Move.HEAVY else 0.18)
 	if move == Move.COUNTER:
 		return Result.RIPOSTE
