@@ -310,19 +310,17 @@ func _flow_test(d: Director, p: Player) -> void:
 		print("FLOW frame=%d phase=%d arena=%s front_cleared=%s budget=%d kills=%d/%d alive=%d crowd=%s in_store=%s" % [
 			frame, d.phase, d.arena_active, d._front_cleared, d.arena_budget, d.arena_kills, d.arena_target,
 			d.alive_count(), d._crowd_spawned, Game.map.in_yarche(p.global_position)])
-	# kill the front wave as it arrives
+	# Fast-forward each pack for the short escape smoke test. The separate
+	# yarche_balance scenario plays the entire raid at combat speed.
 	if d.phase == Director.Phase.ROUTE and d.arena_active and frame % 10 == 0:
-		for g in d.grannies:
-			if is_instance_valid(g) and g.is_alive():
-				g.take_hit("Head", 100.0, Vector3.FORWARD, g.global_position)
+		d.raid.delay = 0.0
+		for g in d._living:
+			if g.raider:
+				g.take_hit("Head", Granny.HEAVY_HP, Vector3.FORWARD, g.global_position)
 				break
-	if d.phase == Director.Phase.ROUTE and d._front_cleared and not args.has("_door"):
-		args["_door"] = frame
-		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
-	if d.phase == Director.Phase.ROUTE and args.has("_door") and frame == int(args["_door"]) + 10:
-		d._advance()   # (the door waypoint is behind him now)
 	if d.phase == Director.Phase.BUTTON and not args.has("_btn"):
 		args["_btn"] = frame
+		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
 	if args.has("_btn") and frame == int(args["_btn"]) + 60:
 		p.global_position = Game.map.red_button.global_position + Vector3(0, -1.0, 0.8)
 		d.on_interact()

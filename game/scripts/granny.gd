@@ -18,6 +18,7 @@ const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки �
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
+const HEAVY_HP := 714.0       # 21 hits at 34, just over two full shotgun blasts
 # sitting on a bench: the body (capsule) stands in front of the seat, the model is moved back and down
 const SIT_DROP := 0.37
 const SIT_BACK := 0.55
@@ -34,6 +35,9 @@ var variant := 1
 var state := S.CHASE
 ## Set by the director before add_child.
 var arena := false            # part of an arena wave: never gives up the chase
+var raider := false
+var steroid := false
+var _duck := 0.0
 var aggro_radius := AGGRO_RADIUS # a wandering granny notices the player this close
 var leash := 55.0             # a chasing granny gives up when the player is this far
 var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
@@ -162,6 +166,29 @@ func _part_box(node: Node3D) -> AABB:
 	return Models.local_aabb(node) if first else own
 
 
+func join_raid(big: bool) -> void:
+	arena = true
+	raider = true
+	# Give the player time to read a jump through the crowd.
+	leap_range = 4.5
+	windup_time = 0.52
+	_flank = 0.0
+	_flank_t = INF
+	_weave_a = 0.16
+	steroid = big
+	if big:
+		model.scale *= 2.0  # hit areas are children of the animated parts
+		speed = randf_range(7.15, 7.75)
+		torso_hp = HEAVY_HP
+		var cs := get_child(0) as CollisionShape3D
+		var shape := CapsuleShape3D.new()
+		shape.radius = BODY_RADIUS * 2.0
+		# The shoulders have to fit below the shop lintel even during a jump.
+		shape.height = 2.32
+		cs.shape = shape
+		cs.position.y = shape.height * 0.5
+
+
 func _make_hitbox(p: String) -> void:
 	var node: Node3D = parts[p]
 	# Random size and animation apply to ancestors, not to the part's local mesh.
@@ -278,15 +305,17 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
 	if state == S.WANDER:
 		start_chase(true)
+	if steroid:
+		# Count every pellet once, including hits to the head and limbs. Do
+		# not let the ordinary headshot or torso gib threshold bypass armour.
+		torso_hp -= damage
+		if torso_hp <= 0:
+			shatter(dir, point)
+		else:
+			_flinch = minf(0.5, _flinch + damage / 180.0)
+		return
 	if part == "Torso" and damage >= GIB_DAMAGE:
-		# point-blank shotgun: she bursts apart along the blast
-		Audio.play_at(Audio.pick("gore_splat", 3), point, 2.0)
-		Effects.blood_burst(point, dir + Vector3.UP * 0.4, 80, true)
-		var push := dir.normalized() * clampf(damage / 18.0, 8.0, 18.0)
-		for p in PARTS.duplicate():
-			if parts.has(p):
-				_detach(p, push * randf_range(0.6, 1.1) + Vector3(randf_range(-2.5, 2.5), randf_range(3.0, 7.0), randf_range(-2.5, 2.5)))
-		_die(dir, true)
+		shatter(dir, point, clampf(damage / 18.0, 8.0, 18.0))
 		return
 	match part:
 		"Head":
@@ -320,6 +349,18 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 					speed *= 0.62
 				Audio.play_at(_cry(), global_position, 0.0, 0.2)
 				limb_shot.emit(part)
+
+
+func shatter(dir: Vector3, point: Vector3, force := 9.0) -> void:
+	if not is_alive():
+		return
+	Audio.play_at(Audio.pick("gore_splat", 3), point, 2.0)
+	Effects.blood_burst(point, dir + Vector3.UP * 0.4, 80, true)
+	var push := dir.normalized() * force
+	# Separate the children first so the torso's debris shape excludes them.
+	for part in ["Head", "Arm_L", "Arm_R", "Leg_L", "Leg_R", "Torso"]:
+		_detach(part, push * randf_range(0.6, 1.1) + Vector3(randf_range(-2.5, 2.5), randf_range(3.0, 7.0), randf_range(-2.5, 2.5)))
+	_die(dir, true)
 
 
 func _cry() -> String:
@@ -511,7 +552,7 @@ func _physics_process(delta: float) -> void:
 				if on_avenue and (target.is_invulnerable() or target.velocity.slide(Vector3.UP).length() > 3.5 or target.forward().dot(to_p) >= 0):
 					knockback(-to_p + target.global_basis.x * signf(-to_p.dot(target.global_basis.x)), 7.5)
 				elif not target.is_invulnerable():
-					target.kill("granny", self)
+					_catch_player()
 			elif dist < leap_range and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
 					and goal_override == Vector3.INF and absf(goal.y - global_position.y) < 1.5:
 				state = S.WINDUP
@@ -536,7 +577,7 @@ func _physics_process(delta: float) -> void:
 			if not target.is_dead and not target.is_invulnerable():
 				var d3 := (target.global_position + Vector3.UP * 0.9).distance_to(global_position + Vector3.UP * 0.9)
 				if d3 < leap_reach and not _wall_between():
-					target.kill("granny", self)
+					_catch_player()
 			if is_on_floor() and _state_t > 0.15:
 				state = S.RECOVER
 				_state_t = 0.0
@@ -564,6 +605,12 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_flinch = maxf(_flinch - delta * 2.2, 0.0)
 	_animate(delta, hspeed)
+
+
+func _catch_player() -> void:
+	if crowd and crowd._front_stage and crowd.raid.break_free():
+		return
+	target.kill("granny", self)
 
 
 func _face(dir: Vector3, w: float) -> void:
@@ -625,7 +672,7 @@ func _exit_tree() -> void:
 
 
 func prepare_path() -> void:
-	if interceptor:
+	if interceptor or (raider and goal_override != Vector3.INF):
 		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
 	var goal := _goal_pos()
 	var direct := goal - global_position
@@ -665,6 +712,8 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	var direct := goal - global_position
 	direct.y = 0.0
 	var dn := direct.normalized() if direct.length() > 0.01 else Vector3.ZERO
+	if raider and goal_override != Vector3.INF:
+		return dn + _separation() * 0.42
 	var side := Vector3(-dn.z, 0.0, dn.x)
 	_flank_t -= delta
 	if _flank_t <= 0.0:
@@ -840,6 +889,12 @@ func _animate(delta: float, hspeed: float) -> void:
 		lean = -0.2
 	elif blinded:
 		lean = 0.28 + 0.06 * s
+	if steroid:
+		var door: Vector3 = Game.map.yarche.to_local(global_position)
+		var low := 1.0 - smoothstep(1.1, 3.2, absf(door.z + 7.86)) if absf(door.x) < 3.0 else 0.0
+		_duck = move_toward(_duck, low, delta * 8.0)
+		lean += 0.9 * _duck
+		body_y -= 0.25 * _duck
 	if legs == 1:
 		_hop += delta * 7.0
 		body_y += absf(sin(_hop)) * 0.25 - 0.05

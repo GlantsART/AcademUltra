@@ -1,6 +1,6 @@
 class_name Player
 extends CharacterBody3D
-## First-person student Anton: fast Ultrakill-like movement, dash with i-frames, two guns.
+## First-person student Anton: fast movement, dash with i-frames and weapon slots.
 
 signal died(cause: String)
 
@@ -342,10 +342,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			_weapon_commands.append(weapons.switch_to.bind(0))
 		elif event.is_action_pressed("weapon_2"):
 			_weapon_commands.append(weapons.switch_to.bind(1))
+		elif event.is_action_pressed("weapon_3"):
+			_weapon_commands.append(weapons.switch_to.bind(Weapons.SPECIAL_SLOT))
 		elif event is InputEventMouseButton and event.pressed:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				_weapon_commands.append(weapons.switch_to.bind(1 - weapons.current))
+				var step := 1 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+				_weapon_commands.append(weapons.switch_to.bind(posmod(weapons.current + step, weapons.models.size())))
 		if event.is_action_pressed("reload"):
 			_weapon_commands.append(weapons.reload)
 

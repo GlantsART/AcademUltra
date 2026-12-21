@@ -17,7 +17,8 @@ const MEETING_NOTICE := 18.0     # they notice him this close
 const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from this close starts the fight
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
-const FRONT_EXTRA := 12          # last wave on the square in front of "Ярче!"
+const Raid := preload("res://scripts/yarche_raid.gd")
+const FRONT_EXTRA := Raid.TOTAL
 const FRONT_RADIUS := 15.0
 const AVENUE_GROUPS := [3, 2, 4, 1]
 const AVENUE_FIRST_DISTANCE := 22.0
@@ -61,6 +62,7 @@ var mission: Node = null        # MissionAltar / MissionDorm / MissionBar while 
 var scooter: Scooter = null     # the yellow scooter, once the bar stage has given it to him
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
+var raid: Raid
 var _front_cleared := false
 var _crowd_spawned := false
 var _despawn_t := 1.0
@@ -256,7 +258,9 @@ func _process(delta: float) -> void:
 		Phase.ROUTE:
 			if mission:
 				mission.tick(delta)
-			if arena_active:
+			if _front_stage:
+				raid.tick(delta)
+			elif arena_active:
 				_arena_spawn(delta)
 			elif _is_store_wp() and not _front_cleared:
 				_avenue_spawn(delta)
@@ -271,7 +275,8 @@ func _process(delta: float) -> void:
 		Phase.BUTTON:
 			# the store is quiet: nobody spawns until the button is pressed and he is back outside
 			var near := player.global_position.distance_to(map.red_button.global_position) < 2.8
-			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else "")
+			var prompt := raid.prompt() if raid else ""
+			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else prompt)
 			_forest_check(delta)
 		Phase.ESCAPE_FOOT, Phase.DRIVE:
 			_escape_logic(delta)
@@ -300,8 +305,9 @@ func _route_logic() -> void:
 			elif _front_stage:
 				_front_stage = false
 				_front_cleared = true
-				Game.hud.flash_message("Площадка чиста! Заходи в «Ярче!»")
-				_show_waypoint()
+				Game.hud.set_prompt("")
+				# He may already be inside, even standing at the button.
+				_advance()
 			else:
 				Game.hud.flash_message("Точка зачищена!")
 				_advance()
@@ -334,8 +340,8 @@ func _route_logic() -> void:
 			player.fury = 0.0
 			Game.hud.end_rage()
 			_start_arena(pos, FRONT_EXTRA, true)
-			_show_clear_objective()
-			Game.hud.flash_message("ПОСЛЕДНИЙ РУБЕЖ!")
+			Game.hud.set_objective("Отбей нападение на «Ярче!»")
+			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 			return
 		if k > 0:
 			if player.vehicle:
@@ -460,11 +466,15 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 	arena_center = center
 	_front_stage = front
 	arena_kills = 0
+	_marker.visible = false
+	Audio.play("granny_scream_2", 0.0, 0.0)
+	if front:
+		arena_target = k
+		raid.begin()
+		return
 	var adopted := 0
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
-			continue
-		if front and (g.on_avenue or g.wreck_target):
 			continue
 		if keep.has(g) or g.global_position.distance_to(player.global_position) < ARENA_ADOPT_DIST:
 			g.arena = true
@@ -472,10 +482,8 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 			adopted += 1
 		else:
 			g.queue_free()
-	arena_target = adopted + k if front or not keep.is_empty() else maxi(k, adopted)
+	arena_target = adopted + k if not keep.is_empty() else maxi(k, adopted)
 	arena_budget = arena_target - adopted
-	_marker.visible = false
-	Audio.play("granny_scream_2", 0.0, 0.0)
 	_spawn_arena_pack(mini(arena_first, arena_budget))
 	_arena_wave_t = 2.0
 
@@ -550,6 +558,8 @@ func _show_waypoint() -> void:
 		scooter = map.mission_props["bar"]["scooter"]   # (continuing from a save past the bar)
 	_start_mission(wp)
 	if _is_store_wp() and not _front_cleared:
+		if not raid:
+			raid = Raid.new(self)
 		_avenue_anchor = player.global_position
 		_avenue_distance = AVENUE_FIRST_DISTANCE
 		_avenue_group = 0
@@ -908,7 +918,7 @@ func _arena_alive_count() -> int:
 		return alive_count()
 	var count := 0
 	for g in _living:
-		if g.arena:
+		if g.raider:
 			count += 1
 	return count
 
@@ -936,10 +946,6 @@ func _arena_spawn(delta: float) -> void:
 ## A pack runs in from one side; the next pack picks another side.
 func _spawn_arena_pack(n: int) -> void:
 	var base := randf() * TAU
-	if _front_stage and map.yarche:
-		# never from inside or behind the store
-		var out := map.yarche_door - map.yarche.global_position
-		base = atan2(out.z, out.x) + randf_range(-1.3, 1.3)
 	if arena_spawner.is_valid():
 		for i in n:
 			if arena_budget <= 0:
@@ -1156,7 +1162,7 @@ func spawn_arena_granny(pos: Vector3) -> Granny:
 
 
 func on_granny_killed(g: Granny) -> void:
-	if arena_active and (not _front_stage or g.arena):
+	if arena_active and (not _front_stage or g.raider):
 		arena_kills += 1
 
 
@@ -1301,6 +1307,8 @@ func _forest_ambush() -> void:
 # ------------------------------------------------------------------ button / escape
 
 func on_interact() -> void:
+	if (_front_stage or phase == Phase.BUTTON) and raid and raid.interact():
+		return
 	if phase == Phase.ROUTE and mission and mission.interact():
 		return
 	if phase == Phase.ROUTE and _scooter_interact():
@@ -1406,6 +1414,7 @@ func _escape_trickle(delta: float) -> void:
 
 func _enter_car() -> void:
 	phase = Phase.DRIVE
+	player.weapons.set_holstered(true)
 	Game.set_state(Game.State.DRIVE)
 	Game.hud.set_prompt("")
 	player.controls_enabled = false
