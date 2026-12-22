@@ -1,0 +1,87 @@
+class_name StoryStart
+## Puts the player right before a part of the story: for the --mission launch option and for coming back after a
+## death. The Director is then brought there by the caller through its own steps.
+
+
+## Just outside the activation circle of route point `idx`, on the side he comes from, facing it.
+static func at_mission(d: Director, idx: int) -> bool:
+	var m := d.map
+	var front := idx == m.waypoints.size() - 1
+	var wp: Dictionary = m.waypoints[idx]
+	var target := d.store_capture_point() if front else MapBuilder.v3(wp["pos"])
+	var radius := Director.STORE_CAPTURE_RADIUS if front else float(wp.get("radius", 12.0))
+	var prev := m.spawn_xf.origin if idx == 0 else MapBuilder.v3(m.waypoints[idx - 1]["pos"])
+	var out := _out(m)
+	var back := out if front else prev - target
+	back.y = 0.0
+	back = back.normalized() if back.length() > 0.1 else out
+	return place(d.player, target + back * (radius + 6.0), back, m.yarche_door if front else target)
+
+
+## Inside the store by the entrance, facing the button.
+static func at_button(d: Director) -> bool:
+	var out := _out(d.map)
+	return place(d.player, d.map.yarche_door - out * 6.0, -out, d.map.red_button.global_position, true)
+
+
+## At the button, facing the exit.
+static func at_escape(d: Director) -> bool:
+	var button := d.map.red_button.global_position
+	var to_door := d.map.yarche_door - button
+	to_door.y = 0.0
+	to_door = to_door.normalized()
+	return place(d.player, button + to_door * 1.2, to_door, d.map.yarche_door, true)
+
+
+## From the store outwards, as in Director._front_point.
+static func _out(m: MapBuilder) -> Vector3:
+	var out := m.yarche_door - m.yarche.global_position
+	out.y = 0.0
+	return out.normalized()
+
+
+## Jump directly to the smouldering car without playing the duel or the stunt.
+static func rage(d: Director) -> void:
+	const Rescue := preload("res://scripts/sonya_rescue.gd")
+	d.skip_intro(d.map.waypoints.find_custom(func(w): return w.get("id") == "dom_uchenyh"))
+	d.start_duel()
+	var front: Vector3 = d.mission.front
+	var plaza := Transform3D(Basis(Vector3.UP.cross(front), Vector3.UP, front), d.mission.center)
+	var coupe := Rescue.Coupe.new()
+	d.get_parent().add_child(coupe)
+	coupe.global_transform = plaza * Transform3D(Basis(Vector3.UP, -PI/2), Rescue.WRECK)
+	Rescue.ignite_wreck(coupe)
+	d.player.global_position = plaza * Rescue.GROUND + Vector3.UP*0.1
+	d.player.velocity = Vector3.ZERO
+	var dir := coupe.global_position - d.player.global_position
+	d.player.set_look(atan2(-dir.x, -dir.z), -0.12)
+	d.mission.start_rage(coupe)
+
+
+## Puts the player on a free spot near `pos` and looks at `focus`. False (and a warning) if there is none.
+static func place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, inside := false) -> bool:
+	var spot := free_spot(p, pos, along, inside)
+	if spot == Vector3.INF:
+		push_warning("no free spot near %s" % pos)
+		return false
+	p.global_position = spot
+	p.velocity = Vector3.ZERO
+	var to := focus - spot
+	p.set_look(atan2(-to.x, -to.z), -0.05)
+	return true
+
+
+## The wanted point or the nearest free one (further along `along`, then aside); Vector3.INF if none. The
+## player's capsule is tested 0.2 m above the ground, then 1.2 m as a fallback; any overlap counts as busy.
+static func free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
+	var m: MapBuilder = Game.map
+	var side := along.cross(Vector3.UP)
+	for y in [0.2, 1.2]:
+		for push in [0.0, 3.0, 6.0]:
+			for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
+				var c: Vector3 = pos + along * push + side * shift
+				c.y = y
+				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside and not m.in_building(c, 0.4) \
+						and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
+					return c
+	return Vector3.INF

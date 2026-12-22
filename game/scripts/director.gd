@@ -122,6 +122,7 @@ func _ready() -> void:
 	if Game.continuing:
 		saved = Game.checkpoint() if Game.respawn.is_empty() else Game.respawn
 	Game.continuing = false
+	var died := saved == Game.respawn   # not "Continue" from the menu
 	if saved.is_empty() or saved.wp > map.waypoints.size():
 		_start_intro()
 	else:
@@ -132,7 +133,31 @@ func _ready() -> void:
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
 		_front_cleared = saved.front
-		_end_intro(int(saved.wp))
+		if died:
+			_come_back(saved)
+		else:
+			_end_intro(int(saved.wp))
+
+
+## After a death: right before the mission he died in, not where the previous one ended.
+func _come_back(saved: Dictionary) -> void:
+	var wp := int(saved.wp)
+	set_process(false)
+	for i in 2:   # the new map has to be in the physics space before a free spot can be looked for
+		await get_tree().physics_frame
+	set_process(true)
+	if saved.has("rage"):
+		StoryStart.rage(self)
+		return
+	if saved.has("escape"):
+		StoryStart.at_escape(self)
+	elif _front_cleared:
+		StoryStart.at_button(self)
+	elif not (wp < map.waypoints.size() and map.waypoints[wp]["id"] == "ilyich"):   # the ride starts at the scooter, where he was
+		StoryStart.at_mission(self, wp)
+	_end_intro(wp)
+	if saved.has("escape"):
+		_press_button()
 
 
 # ------------------------------------------------------------------ intro phone call
@@ -1390,6 +1415,8 @@ func on_interact() -> void:
 
 func _press_button() -> void:
 	phase = Phase.ESCAPE_FOOT
+	if not Game.respawn.is_empty():
+		Game.respawn["escape"] = true
 	Game.hud.set_prompt("")
 	Audio.play("button_press", 2.0, 0.0)
 	var tw := map.red_button.create_tween()

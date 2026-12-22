@@ -1,6 +1,5 @@
 extends Node
 ## godot --headless --fixed-fps 60 --path game res://tests/mission_rage.tscn [-- --throw]
-const Debug := preload("res://scripts/debug_tools.gd")
 const Rage := preload("res://scripts/mission_rage.gd")
 const TestExit := preload("res://tests/test_exit.gd")
 var errors := 0
@@ -68,7 +67,7 @@ func run() -> void:
 	seed(174)
 	d = Game.director
 	p = d.player
-	Debug.start_rage(d)
+	StoryStart.rage(d)
 	m = p.rage
 	await wait_frames(280)
 	check(m.candidates.size() == 2 and d.alive_count() == 2 and not d._marker.visible and not p.is_dead, "only two targets at the wreck")

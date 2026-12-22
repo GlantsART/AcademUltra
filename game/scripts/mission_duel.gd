@@ -101,6 +101,8 @@ func tick(delta: float) -> void:
 
 func start_rage(wreck: Node3D) -> void:
 	stage = Stage.RAGE
+	if not Game.respawn.is_empty():
+		Game.respawn["rage"] = true   # a death from here on does not replay the duel
 	if not view.is_inside_tree():
 		player.camera.add_child(view)
 	view.hide()
