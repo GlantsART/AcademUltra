@@ -34,6 +34,9 @@ var _switch_t := 0.0
 var _holstered := false
 var _kick := 0.0
 var _sway := Vector3.ZERO
+var _drift := Vector3.ZERO   # sway and walking bob, set in the physics step
+var _sun := 1.0              # the sun on the gun (view_sun of the viewmodel shaders)
+var _sun_goal := 1.0
 var _spread_bloom := 0.0
 var _flash: MeshInstance3D
 var _flash_light: OmniLight3D
@@ -54,6 +57,7 @@ const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 
 
 
 func _ready() -> void:
+	RenderingServer.global_shader_parameter_set("view_sun", _sun)   # it outlives the scene: a death in a cellar left 0
 	for s in SHOT_SOUNDS:
 		Audio.get_stream(s)
 	for s in SHOT_SOUND_VARIANTS:
@@ -216,6 +220,7 @@ func reload() -> void:
 ## Game logic (timers, shooting, ray queries, world changes) runs in the physics step,
 ## after Player (parent) has moved and updated the camera.
 func _physics_process(delta: float) -> void:
+	_update_sun(delta)
 	_cooldown -= delta
 	_switch_t = maxf(_switch_t - delta, 0.0)
 	_spread_bloom = maxf(_spread_bloom - delta * 3.0, 0.0)
@@ -244,6 +249,25 @@ func _physics_process(delta: float) -> void:
 				_cooldown = 0.3
 				Audio.play("dry_fire", -6.0)
 				reload()
+
+
+## The sun on the gun: off in the shade of a building and in a cellar, with a soft change. Trees do not count.
+func _update_sun(delta: float) -> void:
+	if Engine.get_physics_frames() % 6 == 0 and player:
+		var sun := Game.main.get_node_or_null("Sun") as DirectionalLight3D if is_instance_valid(Game.main) else null
+		var map := Game.map as MapBuilder
+		if map and map.in_cellar(player.global_position):
+			_sun_goal = 0.0
+		elif sun:
+			var from := player.eye_position()
+			var q := PhysicsRayQueryParameters3D.create(from, from + sun.global_basis.z * 150.0, Game.LAYER_NAV)
+			var akadem := map as AkademMap
+			if akadem and akadem.world and akadem.world.boundary_body:
+				q.exclude = [akadem.world.boundary_body.get_rid()]   # the invisible wall gives no shade
+			_sun_goal = 1.0 if get_world_3d().direct_space_state.intersect_ray(q).is_empty() else 0.0
+	if _sun != _sun_goal:
+		_sun = move_toward(_sun, _sun_goal, delta * 2.5)
+		RenderingServer.global_shader_parameter_set("view_sun", _sun)
 
 
 func _process(delta: float) -> void:
@@ -445,10 +469,8 @@ func _reset_parts() -> void:
 func sway(look: Vector2, speed01: float, bob_t: float, delta: float) -> void:
 	var target := Vector3(-look.x * 0.0006, look.y * 0.0006, 0).limit_length(0.05)
 	_sway = _sway.lerp(target, delta * 8.0)
-	var m: Node3D = models[current]
-	var base: Vector3 = def()["offset"]
 	var bob := Vector3(cos(bob_t) * 0.012, absf(sin(bob_t)) * 0.016, 0) * clampf(speed01, 0.0, 1.0)
-	m.position = base + _sway + bob + Vector3(0, 0, _kick)
+	_drift = _sway + bob
 
 
 func _animate(delta: float) -> void:
@@ -456,6 +478,8 @@ func _animate(delta: float) -> void:
 	var d := def()
 	var info: Dictionary = _parts[current]
 	_kick = lerpf(_kick, 0.0, delta * 14.0)
+	# from scratch every frame: the offsets below must not pile up between two physics steps
+	m.position = (d["offset"] as Vector3) + _drift + Vector3(0, 0, _kick)
 	var rot := Vector3(_kick * 2.2, 0, 0)
 
 	# switching: weapon comes up from below

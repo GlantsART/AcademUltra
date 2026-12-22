@@ -4,8 +4,8 @@ const FILE := "user://preferences.cfg"
 const BUSES := ["Music", "Grannies", "Effects", "Voices"]
 const SIZES := [Vector2i(960,540),Vector2i(1280,720),Vector2i(1366,768),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]
 const CAPS := [0,30,60,75,90,120,144,165,240]
-var values := {"Music":100,"Grannies":100,"Effects":100,"Voices":100,
-	"mouse":100,"fov":80,"size":3,"cap":0,"full":0,"fps":0}
+var values := {"Music":75,"Grannies":75,"Effects":75,"Voices":75,
+	"mouse":100,"fov":80,"size":3,"cap":0,"full":0,"fps":0,"vsync":1}
 var counter := Label.new()
 var config := ConfigFile.new()
 
@@ -34,7 +34,7 @@ func change(key:String, value:int) -> void:
 	if config.save(FILE) != OK:
 		push_warning("Не удалось записать настройки")
 	apply()
-	if key in ["size","full"]:
+	if key in ["size","full","vsync"]:
 		display()
 
 func apply() -> void:
@@ -53,7 +53,8 @@ func display() -> void:
 		return
 	var win := get_window()
 	var target:Vector2i = SIZES[clampi(values.size,0,SIZES.size()-1)]
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	# A frame per screen refresh. Adaptive: a late frame is shown at once instead of dropping the rate to a half.
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ADAPTIVE if values.vsync else DisplayServer.VSYNC_DISABLED)
 	if values.full:
 		win.mode = Window.MODE_FULLSCREEN
 		# Fullscreen stays at native output size. Scale the 3D render target.

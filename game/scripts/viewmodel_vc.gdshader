@@ -1,7 +1,9 @@
 shader_type spatial;
 // First person, like viewmodel.gdshader, but coloured by the mesh's vertex colours (sRGB): the scooter's
 // handlebar with Anton's left hand on it. Depth is squeezed towards the near plane: never hidden by walls.
-render_mode cull_back, depth_draw_opaque;
+render_mode cull_back, depth_draw_opaque, shadows_disabled;
+
+#include "viewmodel_light.gdshaderinc"
 
 uniform float roughness = 0.75;
 uniform float glow = 0.0;           // self-light, for things held up in a dim room (the cider glass)

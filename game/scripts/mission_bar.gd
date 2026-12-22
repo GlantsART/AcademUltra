@@ -161,6 +161,7 @@ func _drink() -> void:
 	p.camera.add_child(_glass)
 	var mi := MeshInstance3D.new()
 	mi.mesh = BarSet.cider_mesh(true)
+	mi.layers = Models.MOVING
 	mi.material_override = _view_mat()
 	(mi.material_override as ShaderMaterial).set_shader_parameter("glow", 0.45)   # the cellar is dim: keep the cider amber
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

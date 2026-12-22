@@ -1,7 +1,9 @@
 shader_type spatial;
 // First-person weapon: squeezes depth towards the near plane (reversed-Z) so the gun is
 // never hidden by walls, while still depth-testing against itself.
-render_mode cull_back, depth_draw_opaque;
+render_mode cull_back, depth_draw_opaque, shadows_disabled;
+
+#include "viewmodel_light.gdshaderinc"
 
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform float roughness = 0.8;

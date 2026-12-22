@@ -11,6 +11,7 @@ var clock := 0.0
 func _piece(b: AkademKit.Builder) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
 	m.mesh = b.commit()
+	m.layers = Models.MOVING
 	m.material_override = material
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(m)

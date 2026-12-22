@@ -198,7 +198,7 @@ func run() -> void:
 	p.invulnerable_until = INF
 	await wait_frames(65)
 	check(d.wp_index == 7 and d.mission == null and d._marker.visible and Game.hud._arrow.visible and not p.rage, "Yarche unlocked")
-	check(not Game.hud.rage.border.visible, "red border stays off during the run to Yarche")
+	check(Game.hud.rage == null and p.fury == 0.0, "no red border and no rage shake on the way to Yarche")
 	p.set_look(atan2(-road.x, -road.z), -0.05)
 	await wait_frames(260)
 	check(d._living.all(func(g): return not g.on_avenue), "waiting after tasks does not spawn a crowd")

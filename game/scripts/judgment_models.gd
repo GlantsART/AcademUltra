@@ -240,7 +240,9 @@ static func hero() -> Node3D:
 				return model
 			model.free()
 		push_warning("arkady.glb has no usable rescue rig; using the procedural hero")
-	return _hero_procedural()
+	var spare := _hero_procedural()
+	Models.mark_moving(spare)
+	return spare
 
 
 static func _rig_part(parent: Node, key: String) -> MeshInstance3D:

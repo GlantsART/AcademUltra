@@ -820,6 +820,13 @@ func fail(caption: String, focus := Vector3.INF) -> void:
 		tw.parallel().tween_property(head, "rotation:x", pitch, 0.9)
 
 
+## The rage is over: the heavy breathing that rocks the view fades out in a moment.
+func calm_down() -> void:
+	create_tween().tween_property(self, "fury", 0.0, 0.7)
+	if Game.hud.rage:
+		Game.hud.rage.quiet()
+
+
 func add_trauma(amount: float) -> void:
 	_trauma = clampf(_trauma + amount, 0.0, 1.0)
 

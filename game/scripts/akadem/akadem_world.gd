@@ -125,7 +125,7 @@ func build() -> void:
 
 	var t0 := Time.get_ticks_msec()
 	var steps := [_build_ground, _build_roads, _build_markings, _build_buildings, _build_domes, _build_details,
-		_build_stops, _build_props, _build_rinks, _build_signs, _build_trees, _build_treeline, _build_boundary]
+		_build_stops, _build_props, _build_rinks, _build_stadium, _build_signs, _build_trees, _build_treeline, _build_boundary]
 	if not game_mode:
 		steps += [_build_labels, _build_beacons]
 	var times := PackedStringArray()
@@ -255,6 +255,10 @@ func destructibles() -> Array[Node3D]:
 		out.append(n)
 	for n in domes:
 		out.append(n)
+	var stadium := get_node_or_null("Stadium") as Node3D
+	if stadium:
+		stadium.set_meta("sink", 30.0)
+		out.append(stadium)
 	for root in [details_root, signs_root]:
 		for n in root.get_children():
 			if n is Node3D:
@@ -407,7 +411,7 @@ func in_solid_prop(point: Vector3) -> bool:
 	return false
 
 
-func _box_faces(xf: Transform3D, box: AABB) -> void:
+func _remember_solid(xf: Transform3D, box: AABB) -> void:
 	# A fully enclosed capsule touches no triangles. Retain only shells large
 	# enough to contain it; a small inward margin keeps surface contact out.
 	if game_mode:
@@ -421,6 +425,10 @@ func _box_faces(xf: Transform3D, box: AABB) -> void:
 					if not _solid_props.has(chunk):
 						_solid_props[chunk] = []
 					_solid_props[chunk].append(solid)
+
+
+func _box_faces(xf: Transform3D, box: AABB) -> void:
+	_remember_solid(xf, box)
 	var p := box.position
 	var e := box.end
 	var c := [Vector3(p.x, p.y, p.z), Vector3(e.x, p.y, p.z), Vector3(e.x, p.y, e.z), Vector3(p.x, p.y, e.z),
@@ -622,26 +630,39 @@ func _build_roads() -> void:
 			_ribbon(walk, pts, w, y)
 		if cls in CAR_ROADS and cls != "service" and pts.size() > 1:
 			for side in [-1.0, 1.0]:
-				_kerb(kerb, pts, side * (w * 0.5 + 0.1), 0.22, 0.14, kerb_col)
+				_kerb(kerb, pts, side * (w * 0.5 + 0.1), 0.22, 0.14, kerb_col, r.get("spans", {}))
+	# Fill the mouths as one patch above every incident ribbon, below the paint.
+	for patch in data.get("junctions", []):
+		var hull := Geometry2D.convex_hull(_pts(patch[1]))
+		var st := main if patch[0] else car
+		for i in range(1, hull.size() - 2):
+			for p: Vector2 in [hull[0], hull[i], hull[i + 1]]:
+				st.set_normal(Vector3.UP)
+				st.add_vertex(Vector3(p.x, 0.071 if patch[0] else 0.056, p.y))
 	_commit(main, _mat(Color(0.34, 0.36, 0.39), 0.75), "RoadsMain", false, false)
 	_commit(car, _mat(Color(0.44, 0.46, 0.49), 0.8), "RoadsLocal", false, false)
 	_commit(walk, _mat(Color(0.74, 0.75, 0.78), 0.9), "Footpaths", false, false)
 	_add_mesh(kerb.commit(), "Kerbs", false)
 
 
-func _kerb(b: AkademKit.Builder, pts: PackedVector2Array, off: float, width: float, h: float, col: Color) -> void:
+func _kerb(b: AkademKit.Builder, pts: PackedVector2Array, off: float, width: float, h: float, col: Color, spans: Dictionary) -> void:
 	var a := _offsets(pts, off - width * 0.5)
 	var c := _offsets(pts, off + width * 0.5)
 	for i in pts.size() - 1:
-		var p0 := Vector3(a[i].x, h, a[i].y)
-		var p1 := Vector3(a[i + 1].x, h, a[i + 1].y)
-		var q0 := Vector3(c[i].x, h, c[i].y)
-		var q1 := Vector3(c[i + 1].x, h, c[i + 1].y)
-		b.quad(p0, p1, q1, q0, Vector3.UP, col)
+		var pa := Vector3(a[i].x, h, a[i].y)
+		var pb := Vector3(a[i + 1].x, h, a[i + 1].y)
+		var qa := Vector3(c[i].x, h, c[i].y)
+		var qb := Vector3(c[i + 1].x, h, c[i + 1].y)
 		var d := (pts[i + 1] - pts[i]).normalized()
 		var n := Vector3(-d.y, 0, d.x)
-		b.quad(p0, p1, p1 - Vector3(0, h, 0), p0 - Vector3(0, h, 0), -n, col.darkened(0.1))
-		b.quad(q0, q1, q1 - Vector3(0, h, 0), q0 - Vector3(0, h, 0), n, col.darkened(0.1))
+		for span in spans.get("%d:%d" % [signf(off), i], [[0, 1]]):
+			var p0 := pa.lerp(pb, span[0])
+			var p1 := pa.lerp(pb, span[1])
+			var q0 := qa.lerp(qb, span[0])
+			var q1 := qa.lerp(qb, span[1])
+			b.quad(p0, p1, q1, q0, Vector3.UP, col)
+			b.quad(p0, p1, p1 - Vector3(0, h, 0), p0 - Vector3(0, h, 0), -n, col.darkened(0.1))
+			b.quad(q0, q1, q1 - Vector3(0, h, 0), q0 - Vector3(0, h, 0), n, col.darkened(0.1))
 
 
 func _build_markings() -> void:
@@ -661,17 +682,18 @@ func _build_markings() -> void:
 				continue
 			var d := (b - a) / seg
 			var n := Vector2(-d.y, d.x) * 0.08
-			var t := 0.0
-			while t < seg:
-				var phase := fmod(acc + t, 9.0)
-				if phase < 3.0:
-					var l := minf(3.0 - phase, seg - t)
-					var p0 := a + d * t
-					var p1 := a + d * (t + l)
-					_quad_up(st, [p0 + n, p0 - n, p1 - n, p1 + n], y)
-					t += l
-				else:
-					t += 9.0 - phase
+			for span in r.get("spans", {}).get("0:%d" % i, [[0, 1]]):
+				var start := seg * float(span[0])
+				var end := seg * float(span[1])
+				var t := start - fmod(acc + start, 9.0)
+				while t < end:
+					var lo := maxf(start, t)
+					var hi := minf(t + 3.0, end)
+					if hi - lo > 0.55:
+						var p0 := a + d * lo
+						var p1 := a + d * hi
+						_quad_up(st, [p0 + n, p0 - n, p1 - n, p1 + n], y)
+					t += 9.0
 			acc += seg
 	for c in data.get("crossings", []):
 		var p := Vector2(c["p"][0], c["p"][1])
@@ -949,11 +971,44 @@ func _build_domes() -> void:
 			mi.add_child(fl)
 
 
+## Thousands of balconies: one outer shell for glazing, a floor and three thin rails for open ones.
+static func _balcony_faces(kind: int) -> PackedVector3Array:
+	var enclosed := kind == 1 or kind == 2
+	var top := 2.145 if enclosed else 0.04
+	var width := 1.35
+	var front := 1.0
+	var faces := PackedVector3Array()
+	for y in [-0.14, top]:
+		var w := 1.275 if not enclosed and y == top else width
+		var z := 0.94 if not enclosed and y == top else (1.02 if enclosed and y == top else front)
+		var a := Vector3(-w, y, 0)
+		var b := Vector3(w, y, 0)
+		var dz := Vector3(0, 0, z)
+		faces.append_array([a, b, b + dz, a, b + dz, a + dz])
+	var edge := [Vector3(-width, -0.14, 0), Vector3(-width, -0.14, front),
+		Vector3(width, -0.14, front), Vector3(width, -0.14, 0)]
+	var height := 2.145 if enclosed else (1.025 if kind == 3 else 1.0)
+	var up := Vector3.UP * (height + 0.14)
+	for i in 3:
+		var a: Vector3 = edge[i]
+		var b: Vector3 = edge[i + 1]
+		faces.append_array([a, b, b + up, a, b + up, a + up])
+		if not enclosed:
+			var inset := Vector3.UP.cross((b - a).normalized()) * 0.06
+			a += up
+			b += up
+			faces.append_array([a, b, b + inset, a, b + inset, a + inset])
+	return faces
+
+
 func _build_details() -> void:
+	preload("res://scripts/akadem/ngu_fronts.gd").new().build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
 			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
 	var groups := {}
+	var high := PackedVector3Array()
+	var low := PackedVector3Array()
 	var ents: Array = data.get("entrances", [])
 	for e in ents:
 		if in_store(float(e[0]), float(e[1]), 1.5):
@@ -967,13 +1022,21 @@ func _build_details() -> void:
 			groups[name] = []
 		groups[name].append(xf)
 		if kind == 3:
-			_box_faces(xf, AABB(Vector3(-4, 0, 0), Vector3(8, 4, 5)))
-		elif kind == 4:
-			for x in [-5.6, 5.6]:
-				_box_faces(xf, AABB(Vector3(x - 0.15, 0, 2.9), Vector3(0.3, 3.3, 0.3)))
+			_remember_solid(xf, AABB(Vector3(-4, 0, 0), Vector3(8, 4, 5)))
 	for name in groups:
 		var far := 260.0 if name != "entrance_3" and name != "entrance_4" else 900.0
-		_instances(AkademKit.mesh(name), groups[name], 120.0, 0.0, far, true, name)
+		var mesh := AkademKit.mesh(name)
+		_instances(mesh, groups[name], 120.0, 0.0, far, true, name)
+		# Split the kit once per model. Only steps, walls and pillars go into the nav bake.
+		var faces := mesh.get_faces()
+		var porch := PackedVector3Array()
+		var canopy := PackedVector3Array()
+		for j in range(0, faces.size(), 3):
+			var dest := porch if minf(faces[j].y, minf(faces[j + 1].y, faces[j + 2].y)) < 2.4 else canopy
+			dest.append_array([faces[j], faces[j + 1], faces[j + 2]])
+		for xf: Transform3D in groups[name]:
+			low.append_array(xf * porch)
+			high.append_array(xf * canopy)
 	groups.clear()
 	var bal: Array = data.get("balconies", [])
 	for i in range(0, bal.size() - 4, 5):
@@ -984,6 +1047,12 @@ func _build_details() -> void:
 			Vector3(bal[i], bal[i + 1], bal[i + 2])))
 	for name in groups:
 		_instances(AkademKit.mesh(name), groups[name], 120.0, 0.0, 300.0, true, name)
+		var kind := int(String(name).trim_prefix("balcony_"))
+		var shell := _balcony_faces(kind)
+		for xf: Transform3D in groups[name]:
+			high.append_array(xf * shell)
+			if kind == 1 or kind == 2:
+				_remember_solid(xf, AABB(Vector3(-1.35, -0.14, 0), Vector3(2.7, 2.285, 1)))
 	groups.clear()
 	for r in data.get("roofprops", []):
 		var name := "roof_%d" % int(r[4])
@@ -991,7 +1060,15 @@ func _build_details() -> void:
 			groups[name] = []
 		groups[name].append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(r[3]))), Vector3(r[0], r[1], r[2])))
 	for name in groups:
-		_instances(AkademKit.mesh(name), groups[name], 150.0, 0.0, 600.0, true, name)
+		var mesh := AkademKit.mesh(name)
+		_instances(mesh, groups[name], 150.0, 0.0, 600.0, true, name)
+		var faces := mesh.get_faces()
+		for xf: Transform3D in groups[name]:
+			high.append_array(xf * faces)
+			if name != "roof_1":  # the aerial is mostly air
+				_remember_solid(xf, mesh.get_aabb())
+	_add_collider(self, low, Game.LAYER_WORLD | Game.LAYER_NAV, "Porches")
+	_add_collider(self, high, Game.LAYER_WORLD, "CanopiesBalconiesRoofs")
 
 
 # ------------------------------------------------------------ bus stops
@@ -1127,6 +1204,118 @@ func _build_rinks() -> void:
 					b.box(Vector3(0, y, 0), Vector3(seg, 0.04, 0.04), green, bx)
 				_box_faces(bx, AABB(Vector3(-seg * 0.5, 0, -0.05), Vector3(seg, 3.0, 0.1)))
 	_add_mesh(b.commit(), "Rinks")
+
+
+# ------------------------------------------------------------ NSU stadium
+
+static func _oval(b: AkademKit.Builder, xf: Transform3D, straight: float, radius: float, width: float, y: float, col: Color) -> void:
+	# Tangent straights connect the two semicircles; a zero straight gives the centre circle.
+	var last_a := Vector3.ZERO
+	var last_b := Vector3.ZERO
+	for i in 51:
+		var side := 1.0 if i < 25 or i == 50 else -1.0
+		var v := Vector3.BACK.rotated(Vector3.UP, (i % 25) * PI / 24.0) * side
+		var centre := Vector3(side * straight, y, 0)
+		var a := xf * (centre + v * (radius - width * 0.5))
+		var outer := xf * (centre + v * (radius + width * 0.5))
+		if i > 0 and not a.is_equal_approx(last_a):
+			b.quad(last_a, last_b, outer, a, Vector3.UP, col)
+		last_a = a
+		last_b = outer
+
+
+static func _stripe(b: AkademKit.Builder, xf: Transform3D, x: float, z: float, w: float, d: float, col: Color) -> void:
+	var c := Vector3(x, 0.065, z)
+	var u := Vector3.RIGHT * w * 0.5
+	var v := Vector3.BACK * d * 0.5
+	b.quad(xf * (c - u - v), xf * (c + u - v), xf * (c + u + v), xf * (c - u + v), Vector3.UP, col)
+
+
+func _stadium_box(b: AkademKit.Builder, xf: Transform3D, centre: Vector3, size: Vector3, col: Color) -> void:
+	b.box(centre, size, col, xf, false)
+	_box_faces(xf, AABB(centre - size * 0.5, size))
+
+
+func _build_stadium() -> void:
+	var s: Dictionary = data.get("stadium", {})
+	if s.is_empty():
+		return
+	var b := AkademKit.Builder.new()
+	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(s.yaw)), Vector3(s.p[0], 0, s.p[1]))
+	var inner := float(s.inner)
+	var outer := float(s.outer)
+	var hx := float(s.field[0])
+	var hz := float(s.field[1])
+	var white := Color.html("#FCFCF6")
+	var steel := Color.html("#455465")
+	var paint := Color.html("#325566")
+	_oval(b, xf, s.straight, (inner + outer) * 0.5, outer - inner, 0.045, Color.html("#B27670"))
+	for i in 6:
+		_oval(b, xf, s.straight, lerpf(inner, outer, i / 5.0), 0.14, 0.065, white)
+	_oval(b, xf, 0, 7.3, 0.26, 0.065, white)
+	_stripe(b, xf, 0, 0, 0.25, 2 * hz, white)
+	_stripe(b, xf, 0, 0, 0.65, 0.65, white)
+	for end: float in [-1.0, 1.0]:
+		_stripe(b, xf, 0, end * hz, 2 * hx, 0.26, white)
+		_stripe(b, xf, end * hx, 0, 0.26, 2 * hz, white)
+		_stripe(b, xf, end * 31, end * (outer + inner) / 2, 0.22, outer - inner, white)
+		for box: Vector2 in [Vector2(13.2, 16.1), Vector2(4.4, 7.3)]:
+			_stripe(b, xf, end * (hx - box.x), 0, 0.24, box.y * 2, white)
+			for side: float in [-1.0, 1.0]:
+				_stripe(b, xf, end * (hx - box.x / 2), side * box.y, box.x, 0.24, white)
+		_stripe(b, xf, end * (hx - 8.8), 0, 0.5, 0.5, white)
+		for side: float in [-1.0, 1.0]:
+			_stadium_box(b, xf, Vector3(end * hx, 1.2, 3.5 * side), Vector3(0.16, 2.4, 0.16), white)
+			_stadium_box(b, xf, Vector3(end * (hx + 0.85), 0.07, 3.5 * side), Vector3(1.7, 0.14, 0.14), steel)
+			if s.lit:
+				var pole := xf * Transform3D(Basis.IDENTITY, Vector3(end * 38, 0, side * (outer + 2.3)))
+				_stadium_box(b, pole, Vector3(0, 7, 0), Vector3(0.32, 14, 0.32), steel)
+				_stadium_box(b, pole, Vector3(0, 14, 0), Vector3(3.5, 1.5, 0.4), steel)
+				for lamp in 4:
+					b.box(Vector3(lamp * 0.84 - 1.26, 14, -side * 0.24), Vector3(0.7, 1.2, 0.13), white, pole)
+		_stadium_box(b, xf, Vector3(end * hx, 2.4, 0), Vector3(0.16, 0.16, 7.16), white)
+		_stadium_box(b, xf, Vector3(end * (hx + 1.7), 0.07, 0), Vector3(0.14, 0.14, 7.1), steel)
+	# The mapped grandstand was previously extruded as an office block.
+	var depth := minf(float(s.depth), 6.4) / 8  # leave a gap to the sports hall behind the top row
+	var length := 2 * float(s.stand[1])
+	for row in 8:
+		var h := (row + 1) * 0.42
+		var z := outer + 0.6 + depth * (row + 0.5)
+		_stadium_box(b, xf, Vector3(s.stand[0], h / 2, z), Vector3(length, h, depth), Color.html("#C7CDD3"))
+		for k in 4:
+			var x := float(s.stand[0]) + length * (k - 1.5) / 4
+			b.box(Vector3(x, h - 0.19, z - depth / 2), Vector3(length / 4 - 1, 0.28, 0.045), paint, xf)
+			b.box(Vector3(x, h, z - 0.18), Vector3(length / 4 - 1, 0.03, 0.5), white, xf)
+	# A granny's body cannot take the 0.42 m risers, so the paths must go round. An unseen lid for the nav
+	# bake only: too steep to walk on itself, too low over the rows (< agent_height) to leave them walkable,
+	# and below the eyes of a player standing there (the gun's sun ray also reads LAYER_NAV).
+	var lid := AkademKit.Builder.new()
+	var half := length * 0.5 + 0.1
+	for row in 8:
+		var y := (row + 1) * 0.42 + 0.7
+		var z := outer + 0.6 + depth * row
+		for k in 2:
+			var z0 := z + depth * 0.5 * k
+			var z1 := z0 + depth * 0.5
+			var y0 := y + 0.4 * k
+			var y1 := y + 0.4 * (1 - k)
+			var p := xf * Vector3(s.stand[0] - half, y0, z0)
+			var q := xf * Vector3(s.stand[0] + half, y0, z0)
+			var n := xf.basis * Vector3(0, z1 - z0, y0 - y1).normalized()
+			lid.quad(p, q, xf * Vector3(s.stand[0] + half, y1, z1), xf * Vector3(s.stand[0] - half, y1, z1), n, Color.WHITE)
+	_add_collider(self, lid.commit().get_faces(), Game.LAYER_NAV, "GrandstandNavLid")
+	# Sand multi-sport area w45782787 east of the track, inside the four mapped paths.
+	var courts := Transform3D(Basis(Vector3.UP, deg_to_rad(25)), Vector3(11.7, 0, -623.5))
+	for z: float in [-10.5, 10.5]:
+		var court := courts * Transform3D(Basis.IDENTITY, Vector3(0, 0, z))
+		for sign_x: float in [-1.0, 1.0]:
+			_stripe(b, court, 0, sign_x * 6, 26, 0.18, paint)
+			_stripe(b, court, sign_x * 13, 0, 0.18, 12, paint)
+			_stripe(b, court, sign_x * 7, 0, 0.15, 12, paint)
+		_stripe(b, court, 0, 0, 14, 0.15, paint)
+		_stadium_box(b, court, Vector3(0, 0.55, 0), Vector3(0.09, 1.1, 13), steel)
+		b.box(Vector3(0, 1.1, 0), Vector3(0.12, 0.09, 13), white, court)
+	_add_mesh(b.commit(), "Stadium")
 
 
 # ------------------------------------------------------------ signs & plates

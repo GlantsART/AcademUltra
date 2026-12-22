@@ -1,0 +1,169 @@
+extends Node
+## Замер времени кадра в настоящей игре с графикой: медиана, 95-й и 99-й процентили, худший кадр, время CPU и GPU.
+##
+##   godot --path game res://tests/perf_probe.tscn -- --skipintro --god --case=walk
+##
+## Сценарии (--case=): walk (облёт точек маршрута), fight (20 бабок рядом, стрельба), blood (много пятен и частиц),
+## drive (машина по дороге побега), play (миссия из --mission=N [--fight]: обзор по кругу, ближайшие бабки гибнут).
+## --seconds=N — длительность замера, по умолчанию 20; --warmup=N — сколько секунд в начале не считать.
+## Замер идёт без вертикальной синхронизации и ограничения FPS; настройки игрока не меняются.
+
+var warmup := 4.0
+const Main := preload("res://scenes/main.tscn")
+
+var case_name := "walk"
+var seconds := 20.0
+var t := 0.0
+var last := 0
+var frames: PackedFloat32Array = []
+var cpu: PackedFloat32Array = []
+var gpu: PackedFloat32Array = []
+var physics: PackedFloat32Array = []
+var tick_ms: PackedFloat32Array = []
+var tick_start := 0
+var load_start := 0
+var load_ms := 0.0
+var draws := 0
+var prims := 0
+var spikes: PackedStringArray = []
+var stop := -1
+var shoot_t := 0.0
+var started := false
+var alive := 0
+
+
+func _ready() -> void:
+	load_start = Time.get_ticks_usec()
+	get_tree().physics_frame.connect(_start_tick)
+	get_tree().process_frame.connect(_finish_tick)
+	process_priority = 100
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--case="):
+			case_name = a.trim_prefix("--case=")
+		elif a.begins_with("--seconds="):
+			seconds = float(a.trim_prefix("--seconds="))
+		elif a.begins_with("--warmup="):
+			warmup = float(a.trim_prefix("--warmup="))
+	seed(7)
+	add_child(Main.instantiate())
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+# Also sample individual physics intervals. TIME_PHYSICS_PROCESS is a
+# periodically refreshed monitor; many frames can see the same value.
+func _start_tick() -> void:
+	_finish_tick()
+	tick_start = Time.get_ticks_usec()
+
+
+func _finish_tick() -> void:
+	if tick_start and started and t >= warmup:
+		tick_ms.append((Time.get_ticks_usec() - tick_start) / 1000.0)
+	tick_start = 0
+
+
+func _process(delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	var ms := (now - last) / 1000.0
+	last = now
+	if Game.map == null or not Game.map.is_nav_ready or Game.player == null:
+		return
+	if t == 0.0:
+		load_ms = (now - load_start) / 1000.0
+	t += delta
+	if t < 1.0:
+		return
+	if not started:
+		started = true
+		_begin()
+	_step(delta)
+	if t < warmup:
+		return
+	var vp := get_viewport().get_viewport_rid()
+	frames.append(ms)
+	cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu())
+	gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
+	physics.append(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+	draws = maxi(draws, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+	prims = maxi(prims, int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
+	if ms > 16.7:
+		spikes.append("%.1fs:%.0f(cpu %.1f gpu %.1f)" % [t, ms, cpu[-1], gpu[-1]])
+	if t >= warmup + seconds:
+		_report()
+
+
+func _begin() -> void:
+	var p: Player = Game.player
+	match case_name:
+		"fight", "blood":
+			for i in 20:
+				var a := TAU * i / 20.0
+				Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * randf_range(9.0, 16.0))
+		"drive":
+			Game.director.phase = Director.Phase.ESCAPE_FOOT
+			p.global_position = Game.car.global_position + Vector3(2, 0, 0)
+			Game.director.on_interact()
+
+
+func _step(delta: float) -> void:
+	var p: Player = Game.player
+	p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 5.0
+	match case_name:
+		"walk":
+			var pts: Array = Game.map.waypoints
+			var i := mini(int(maxf(t - warmup, 0.0) / seconds * pts.size()), pts.size() - 1)
+			if i != stop:
+				stop = i
+				p.global_position = MapBuilder.v3(pts[i]["pos"]) + Vector3(0, 0.3, 0)
+			p.set_look(t * 1.2, -0.05)
+		"fight", "blood":
+			p.set_look(t * 1.6, -0.12)
+			shoot_t -= delta
+			if shoot_t <= 0.0:
+				shoot_t = 0.25
+				for g: Granny in Game.director.nearby_grannies(p.global_position, 14.0):
+					g.take_hit("Torso", 60.0, p.forward(), g.global_position + Vector3.UP)
+					if case_name == "fight":
+						break
+				if Game.director.alive_count() < 16:
+					var a := randf() * TAU
+					Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * 12.0)
+		"play":
+			p.set_look(t * 0.9, -0.08)
+			alive = maxi(alive, Game.director.alive_count())
+			shoot_t -= delta
+			if shoot_t <= 0.0:
+				shoot_t = 0.3
+				var near: Array = Game.director.nearby_grannies(p.global_position, 18.0)
+				if not near.is_empty():
+					var g: Granny = near.pick_random()
+					g.take_hit(["Torso", "Head", "Leg_L"].pick_random(), 120.0, p.forward(), g.global_position + Vector3.UP)
+		"drive":
+			Input.action_press("move_forward")
+
+
+func _pct(a: PackedFloat32Array, q: float) -> float:
+	var s := a.duplicate()
+	s.sort()
+	return s[clampi(int(s.size() * q), 0, s.size() - 1)]
+
+
+func _report() -> void:
+	set_process(false)
+	var sum := 0.0
+	for f in frames:
+		sum += f
+	print("PERF case=%s size=%s frames=%d avg_fps=%.0f p50=%.2f p95=%.2f p99=%.2f max=%.1f ms" % [case_name,
+		get_viewport().get_visible_rect().size, frames.size(), frames.size() * 1000.0 / sum, _pct(frames, 0.5),
+		_pct(frames, 0.95), _pct(frames, 0.99), _pct(frames, 1.0)])
+	print("PERF render_cpu p50=%.2f p99=%.2f | gpu p50=%.2f p95=%.2f p99=%.2f | physics p50=%.2f p99=%.2f | draws=%d prims=%d" % [
+		_pct(cpu, 0.5), _pct(cpu, 0.99), _pct(gpu, 0.5), _pct(gpu, 0.95), _pct(gpu, 0.99), _pct(physics, 0.5),
+		_pct(physics, 0.99), draws, prims])
+	print("PERF gpu=%s window=%s spikes(>16.7ms)=%d alive_max=%d %s" % [RenderingServer.get_video_adapter_name(), get_window().size,
+		spikes.size(), alive, " ".join(spikes.slice(0, 25))])
+	if not tick_ms.is_empty():
+		print("PERF load=%.1f ms ticks=%d tick_ms p50=%.2f p99=%.2f max=%.2f" % [
+			load_ms, tick_ms.size(), _pct(tick_ms, 0.5), _pct(tick_ms, 0.99), _pct(tick_ms, 1.0)])
+	get_tree().quit()

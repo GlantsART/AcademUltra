@@ -34,6 +34,49 @@ def seg_dist(p, a, b):
     return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz)
 
 
+def along(a, d, t, side=0):
+    return (a[0] + t * d[0] - side * d[1], a[1] + t * d[1] + side * d[0])
+
+
+def direction(a, b):
+    length = math.dist(a, b) or 1
+    return ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+
+
+def local(p, origin, d):
+    x, z = p[0] - origin[0], p[1] - origin[1]
+    return x * d[0] + z * d[1], z * d[0] - x * d[1]
+
+
+def capsule_cut(p, d, length, a, b, radius):
+    """Interval of a straight kerb/stripe p + d*t covered by the round-ended ribbon a..b."""
+    axis = direction(a, b)
+    u = local(p, a, axis)
+    v = local(along(p, d, length), a, axis)
+    cut = clip_segment_rect(u, v, (0, -radius, math.dist(a, b), radius))
+    ts = [math.dist(u, q) for q in cut] if cut and a != b else []
+    for q in (a, b):
+        t, h = local(q, p, d)
+        if abs(h) < radius:
+            dx = math.sqrt(radius * radius - h * h)
+            ts.extend([t - dx, t + dx])
+    if ts and max(ts) > 0 and min(ts) < length:
+        return max(0, min(ts)), min(length, max(ts))
+
+
+def ribbon_edge(pts, offset):
+    """Same capped miters as AkademWorld._offsets."""
+    result = []
+    for i, p in enumerate(pts):
+        a = direction(pts[i - 1], p) if i else direction(p, pts[1])
+        b = direction(p, pts[i + 1]) if i + 1 < len(pts) else a
+        d = direction((-a[0], -a[1]), b)
+        if d == (0, 0):
+            d = b
+        result.append(along(p, d, 0, offset / max(0.5, a[0] * d[0] + a[1] * d[1])))
+    return result
+
+
 def ring_dist(r1, r2):
     """Distance between two polygon outlines (0 if one contains a vertex of the other)."""
     if inside(r1[0], r2) or inside(r2[0], r1):

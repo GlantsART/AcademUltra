@@ -236,6 +236,246 @@ KEY_BUILDINGS = [
 KEY_STOP = 'Цветной проезд'
 
 
+class RoadLayout:
+    """Work on the exported centimetre grid, so the build and the JSON check see identical geometry."""
+    def __init__(self, roads):
+        self.roads = roads
+        self.index = dress.SegIndex(20)
+        self.nodes = defaultdict(list)
+        self.edges = {}
+        self.junctions = defaultdict(list)
+        for i, r in enumerate(roads):
+            pts = r['pts']
+            for j, (a, b) in enumerate(zip(pts, pts[1:])):
+                self.index.add(a, b, (i, j))
+                if r['cls'] in CAR_ROADS and a != b:
+                    for p, q in ((a, b), (b, a)):
+                        self.junctions[tuple(p)].append((i, q))
+            if r['cls'] in MARKED | {'residential', 'unclassified'}:
+                for j, p in enumerate(pts):
+                    self.nodes[tuple(p)].append((i, j))
+                self.edges[i] = [geom.ribbon_edge(pts, s * r['w'] / 2) for s in (-1, 1)]
+        self.patches = []
+        self.aprons = dress.SegIndex(20)
+        self.junction_patches()
+
+    def faults(self, c, previous, gap=0):
+        """Check actual 3.2 m stripe ends against the local road tangent, pavement and other ribbons."""
+        p, d = c['p'], geom.direction((0, 0), c['d'])
+        near = self.index.near(p, c['w'] / 2 + 15)
+        if 'road' in c:
+            i = c['road']
+        else:  # pre-layout JSON: recover the way from the original crossing node
+            i = max(self.nodes[tuple(p)], key=lambda ij: self.roads[ij[0]]['w'])[0]
+        half = c['w'] / 2 - 0.4
+        lo, hi = -half - .25, math.floor(2 * half + 1e-6) - half + .25
+        corners = [geom.along(p, d, t, s) for t in (-1.6, 1.6) for s in (lo, hi)]
+        faults = set()
+        left, right = self.edges[i]
+        strips = []
+        for dist, a, b, (k, j) in near:
+            r = self.roads[k]
+            if k == i:
+                strips.append([left[j], right[j], right[j + 1], left[j + 1]])
+                if dist < 1.59 and abs(geom.local(geom.direction(a, b), (0, 0), d)[1]) > math.sin(math.radians(5)):
+                    faults.add('angle')
+            elif r['cls'] in CAR_ROADS:
+                if r['name'] == self.roads[i]['name'] and any(
+                        len(self.junctions[tuple(q)]) == 2 and any(owner == i for owner, _ in self.nodes[tuple(q)])
+                        for q in (a, b)):
+                    continue  # OSM split a continuous street into two ways
+                # Rectangle vs swept segment (including the rounded end caps).
+                u, v = geom.local(a, p, d), geom.local(b, p, d)
+                rect = (-1.6, lo, 1.6, hi)
+                if geom.clip_segment_rect(u, v, rect) or min(
+                        [geom.seg_dist(q, a, b) for q in corners] +
+                        [math.hypot(max(0, abs(x) - 1.6), max(0, lo - y, y - hi)) for x, y in (u, v)]
+                ) < r['w'] / 2 + gap:
+                    faults.add('overlap')
+        if any(not any(geom.inside(q, strip) for strip in strips) for q in corners):
+            faults.add('edge')
+        for other in previous:
+            if math.dist(p, other['p']) < 6:
+                faults.add('duplicate')
+        return faults
+
+    def crossings(self, points):
+        out = []
+        used = []
+        for p in points:
+            # The tagged OSM vertex identifies the branch even at a fork or on divided roads.
+            branches = self.nodes.get(tuple(p), [])
+            if not branches:
+                continue
+            # A footway crossing two nearly coincident arms of a fork gets one
+            # crossing on the common, two-way approach.
+            if any(math.dist(p, old) < 6 for old in used):
+                continue
+            if len(branches) == 1 and self.roads[branches[0][0]]['oneway']:
+                r = self.roads[branches[0][0]]
+                for end in (r['pts'][0], r['pts'][-1]):
+                    if math.dist(p, end) < 5 and any(0 < math.dist(p, q) < 6 for q in points):
+                        branches = self.nodes[tuple(end)]
+            common = [(i, j) for i, j in branches if not self.roads[i]['oneway']]
+            options = []
+            for i, j in common or branches:
+                r = self.roads[i]
+                for step in (-1, 1):
+                    walked, k = 0, j
+                    while 0 <= k + step < len(r['pts']) and walked < 23:
+                        a, b = r['pts'][k], r['pts'][k + step]
+                        d = geom.direction(a, b)
+                        length = math.dist(a, b)
+                        for n in range(math.ceil(min(length, 23 - walked) * 2)):
+                            t = n * .5
+                            options.append((walked + t, i, geom.along(a, d, t), d))
+                        walked += length
+                        k += step
+                        if len(self.nodes[tuple(b)]) > 1:  # never jump across the next junction
+                            break
+            for _, i, q, d in sorted(options):
+                r = self.roads[i]
+                c = {'p': r2(q), 'd': [round(v, 5) for v in d], 'w': r['w'], 'road': i,
+                     'big': r['cls'] in MARKED}
+                if not self.faults(c, out, 1.25):
+                    out.append(c)
+                    used.append(p)
+                    break
+        return out
+
+    def junction_patches(self):
+        """Corners of the mouths for a short convex apron between incident ribbons."""
+        for p, arms in self.junctions.items():
+            if len(arms) < 3 or all(self.roads[i]['cls'] == 'service' for i, _ in arms):
+                continue
+            mouth = []
+            for i, q in arms:
+                half = self.roads[i]['w'] / 2
+                reach = max(self.roads[k]['w'] / 2 for k, _ in arms)
+                t = min(math.dist(p, q), reach + .65)
+                mouth.extend(r2(geom.along(p, geom.direction(p, q), t, s * half)) for s in (-1, 1))
+            main = any(self.roads[i]['cls'] in MARKED for i, _ in arms)
+            self.patches.append([main, mouth])
+            self.aprons.add(p, p, max(math.dist(p, v) for v in mouth) + .25)
+
+    def trim(self, crossings):
+        """Store only modified spans, as fractions of a segment. Side 0 is the centre line."""
+        for i, r in enumerate(self.roads):
+            if r['cls'] not in CAR_ROADS or r['cls'] == 'service':
+                continue
+            cuts = {}
+            for side in ([-1, 1, 0] if r['mark'] else [-1, 1]):
+                pts = geom.ribbon_edge(r['pts'], side * (r['w'] / 2 + .1)) if side else r['pts']
+                for j, (a, b) in enumerate(zip(pts, pts[1:])):
+                    length, d = math.dist(a, b), geom.direction(a, b)
+                    mid = geom.along(a, d, length / 2)
+                    hidden = []
+                    for _, p, _, radius in self.aprons.near(mid, length / 2 + 20):
+                        cut = geom.capsule_cut(a, d, length, p, p, radius)
+                        if cut:
+                            hidden.append(cut)
+                    for _, u, v, (k, _) in self.index.near(mid, length / 2 + 13):
+                        other = self.roads[k]
+                        if k == i or (not side and other['cls'] not in CAR_ROADS):
+                            continue
+                        if not side and r['name'] == other['name'] and not other['oneway']:
+                            if abs(geom.local(geom.direction(u, v), (0, 0), d)[1]) < .2:
+                                continue
+                        pad = .25 if side else 1.4
+                        cut = geom.capsule_cut(a, d, length, u, v, other['w'] / 2 + pad)
+                        if cut:
+                            hidden.append(cut)
+                    for c in crossings:
+                        if math.dist(c['p'], mid) > length / 2 + c['w'] / 2 + 5:
+                            continue
+                        ends = [geom.along(c['p'], c['d'], 0, s * (c['w'] / 2 + .5)) for s in (-1, 1)]
+                        cut = geom.capsule_cut(a, d, length, *ends, 2.4 if side else 3.4)
+                        if cut:
+                            hidden.append(cut)
+                    if hidden and length > .01:
+                        spans, start = [], 0
+                        for u, v in sorted(hidden) + [(length, length)]:
+                            if u - start > (.6 if side else 1.2):
+                                spans.append([round(start / length, 5), round(u / length, 5)])
+                            start = max(start, v)
+                        cuts[f'{side}:{j}'] = spans
+            if cuts:
+                r['spans'] = cuts
+
+
+def check_crossings(data):
+    layout = RoadLayout(data['roads'])
+    crossings = data['crossings']
+    faults = [layout.faults(c, crossings[:i]) for i, c in enumerate(crossings)]
+    print('CROSSINGS', len(crossings), 'bad', sum(map(bool, faults)),
+          *(f'{k}={sum(k in f for f in faults)}' for k in ('angle', 'overlap', 'edge', 'duplicate')))
+    return not any(faults)
+
+
+def nsu_stadium(osm, pts_of):
+    """Pirogova 12: fit a regular oval to the mapped running track, with +Z towards the stands."""
+    if '6412741' not in osm.rels:
+        return {}
+    outer, inner = osm.rings('6412741')
+    if not outer or not inner:
+        return {}
+    ring = lambda refs: [sq(p) for p in pts_of(refs)]
+    c, u, half, _, radius = dress.obb(ring(outer[0]))
+    if u[1] < 0:
+        u = (-u[0], -u[1])
+    inner_radius = dress.obb(ring(inner[0]))[4]
+    field, refs = osm.ways['431072768']
+    _, _, x, _, z = dress.obb(ring(refs))
+    stand, _, length, _, depth = dress.obb(ring(osm.ways['587703630'][1]))
+    return {'p': r2(c), 'yaw': round(dress.yaw_along(*u), 3),
+            'straight': round(half - radius, 2), 'outer': round(radius, 2), 'inner': round(inner_radius, 2),
+            'field': r2((x - 2, z - 3)), 'lit': field.get('lit') == 'yes',
+            'stand': r2((geom.local(stand, c, u)[0], length)), 'depth': round(depth * 2, 2)}
+
+
+def stadium_ground(stadium, ground, px):
+    c = stadium['p']
+    a = math.radians(stadium['yaw'])
+    d = math.cos(a), -math.sin(a)
+    draw = ImageDraw.Draw(ground)
+    point = lambda x, z: px(geom.along(c, d, x, z))
+    for radius, fill in ((stadium['outer'], (181, 121, 115)), (stadium['inner'], (194, 211, 211))):
+        draw.polygon([point(s * (stadium['straight'] + radius * math.cos(t * math.pi / 32)),
+                            s * radius * math.sin(t * math.pi / 32))
+                      for s in (-1, 1) for t in range(-16, 17)], fill=fill)
+    hx, hz = stadium['field']
+    for i in range(10):
+        x0, x1 = hx * (i / 5 - 1), hx * ((i + 1) / 5 - 1)
+        draw.polygon([point(x0, -hz), point(x0, hz), point(x1, hz), point(x1, -hz)],
+                     fill=(149, 181, 167) if i % 2 else (156, 187, 174))
+
+
+def open_stadium(data, stadium):
+    # Extend the northern boundary after the seeded town layout: changing the projection origin or
+    # rejecting trees during random sampling would move unrelated yards and mission spawn points.
+    boundary = data['boundary']
+    west = min(range(len(boundary)), key=lambda i: math.dist(boundary[i], (-170, -606)))
+    east = min(range(len(boundary)), key=lambda i: math.dist(boundary[i], (101, -560)))
+    boundary[west + 1:east] = [[-140, -665], [-110, -703], [-59, -710], [-10, -689], [45, -681], [79, -621]]
+    data['stadium'] = stadium
+    data['buildings'] = [b for b in data['buildings'] if b['osm'] != 'w587703630']
+    data['labels'].append({'p': stadium['p'], 'y': 6, 'text': 'Стадион НГУ', 'kind': 'building'})
+    a = math.radians(stadium['yaw'])
+    axis = math.cos(a), -math.sin(a)
+    tips = [geom.along(stadium['p'], axis, s * stadium['straight']) for s in (-1, 1)]
+    kept = []
+    trees = data['trees']
+    for i in range(0, len(trees), 5):
+        x, z = p = trees[i:i + 2]
+        if -175 < x < 105 and z < -540:
+            if geom.seg_dist(p, *tips) < stadium['outer'] + 5:
+                continue
+            if geom.inside(p, boundary):
+                trees[i + 4] = 1
+        kept.extend(trees[i:i + 5])
+    data['trees'] = kept
+
+
 # ---------------------------------------------------------------- main build
 
 def main():
@@ -493,6 +733,7 @@ def main():
     # ---------------------------------------------------------- area masks (ground classes)
     area_polys = defaultdict(list)  # cls -> list of (outer, holes) squeezed
     pitches = []
+    stadium = nsu_stadium(osm, pts_of)
     for wid, (t, refs) in osm.ways.items():
         cls = area_class(t)
         if cls and refs and refs[0] == refs[-1]:
@@ -508,6 +749,8 @@ def main():
             hs = [[sq(p) for p in pts_of(i)] for i in inners]
             for o in outers:
                 area_polys[cls].append(([sq(p) for p in pts_of(o)], hs))
+                if t.get('leisure') == 'pitch':
+                    pitches.append(([sq(p) for p in geom.clean_ring(pts_of(o))], t.get('sport', '')))
     masks_area = {}
     for cls in AREA_ORDER:
         polys = area_polys.get(cls, [])
@@ -636,20 +879,18 @@ def main():
         stops.append({'p': r2(p), 'yaw': round(yaw, 1), 'name': name, 'key': name.startswith(KEY_STOP),
                       'play': geom.inside(p, sboundary)})
 
-    crossings = []
+    road_data = [{'cls': r['cls'], 'w': r['w'], 'pts': [r2(p) for p in r['pts']], 'name': r['name'],
+                  'oneway': r['oneway'], 'mark': r['cls'] in MARKED and not r['oneway']} for r in roads]
+    layout = RoadLayout(road_data)
+    crossing_nodes = []
     for nid, t in osm.ntags.items():
         if t.get('highway') != 'crossing' and t.get('crossing') is None:
             continue
         if t.get('crossing') in ('no', 'informal', 'unmarked'):
             continue
-        p = sq(proj(osm.nodes[nid]))
-        d, r, seg = nearest_road(p, MARKED | {'residential', 'unclassified'})
-        if r is None or d > 1.5:
-            continue
-        a, b = seg
-        ln = math.dist(a, b) or 1
-        crossings.append({'p': r2(p), 'd': [round((b[0] - a[0]) / ln, 3), round((b[1] - a[1]) / ln, 3)], 'w': r['w'],
-                          'big': r['cls'] in MARKED})
+        crossing_nodes.append(r2(sq(proj(osm.nodes[nid]))))
+    crossings = layout.crossings(crossing_nodes)
+    layout.trim(crossings)
 
     # ---------------------------------------------------------- dressing: yards, streets, signs
     class Ctx:
@@ -729,6 +970,8 @@ def main():
         a = np.asarray(ground).copy()
         a[sel] = np.clip(a[sel].astype(np.int16) + 9, 0, 255).astype(np.uint8)
         ground = Image.fromarray(a)
+    if stadium:
+        stadium_ground(stadium, ground, px)
     # soft snow noise so large fields are not flat
     arr = np.asarray(ground).astype(np.int16)
     rs = np.random.default_rng(5)
@@ -1058,8 +1301,8 @@ def main():
         'entrances': entrances,
         'balconies': balconies,
         'roofprops': roofprops,
-        'roads': [{'cls': r['cls'], 'w': r['w'], 'pts': [r2(p) for p in r['pts']], 'name': r['name'],
-                   'oneway': r['oneway'], 'mark': r['cls'] in MARKED and not r['oneway']} for r in roads],
+        'roads': road_data,
+        'junctions': layout.patches,
         'crossings': crossings,
         'stops': stops,
         'props': dict(dr.props),
@@ -1069,7 +1312,12 @@ def main():
         'trees': trees,
         'game': game,
     }
-    scientists_house(data, proj, cache)
+    # Mission 6 was aligned against the saved (7 decimal places) projection.
+    scientists_house(data, Proj(*data['origin_latlon']), cache)
+    if stadium:
+        open_stadium(data, stadium)
+        out_b, trees, labels = data['buildings'], data['trees'], data['labels']
+    check_crossings(data)
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
                                                encoding='utf-8')
     render_preview(data, ground, srect, HERE / 'preview.png')
@@ -1616,4 +1864,7 @@ def render_preview(d, ground, srect, dest, scale=1.0):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--check-crossings']:
+        path = Path(sys.argv[2]) if len(sys.argv) > 2 else OUT_DIR / 'akadem_proto.json'
+        sys.exit(0 if check_crossings(json.loads(path.read_text(encoding='utf-8'))) else 1)
     main()

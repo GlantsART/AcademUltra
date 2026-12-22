@@ -3,7 +3,8 @@ extends Node
 ## godot --headless --fixed-fps 60 --path game res://tests/stuck_rescue.tscn
 
 const TestExit := preload("res://tests/test_exit.gd")
-const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE  # rescue clearance and rays
+const PLAYER_MASK := MASK | Game.LAYER_PROP
 const RELOAD_KEY := &"stuck_rescue_reload"
 
 var _p: Player
@@ -504,7 +505,7 @@ func _fallback_release(spawn: Vector3) -> void:
 		await get_tree().physics_frame
 		if Game.intervention != "rescue":
 			break
-	_check(Game.intervention == "" and _p.controls_enabled and _p.collision_mask == MASK and not _p.is_dead,
+	_check(Game.intervention == "" and _p.controls_enabled and _p.collision_mask == PLAYER_MASK and not _p.is_dead,
 		"recovered after the obstruction cleared")
 	_check(_p.global_position.distance_to(first) > 3.0, "relaxed replacement also avoids the car")
 	_check_spot(_p.global_position, true)
@@ -583,20 +584,60 @@ func _at_wall(house: Vector3) -> void:
 	await _rescue("sunk", 60, 72)
 
 
+## The NGU fronts replaced the only ground-level hollow prop on the map (the
+## kind-3 glass vestibule). Rebuild that kit on a clear patch with the world's
+## own builder: same mesh, trimesh colliders and solid-prop registration.
 func _prop() -> void:
-	for e in _map.world.data.entrances:
-		if int(e[4]) != 3:
-			continue
-		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(e[2])), Vector3(e[0], e[3], e[1]))
-		var center := xf * Vector3(0, 0.1, 2.5)
-		_place(center)
-		await _step(20)
-		_check(_p.is_physics_processing() and _p.is_on_floor() and not _map.in_building(_p.global_position, 0),
-			"standing freely inside a hollow entrance outside house footprints", str(_p.global_position))
-		_check(not _watch._penetrating(_p, _map), "capsule touches no prop triangles")
-		await _rescue("prop", 40, 55)
+	var spot := _vestibule_spot()
+	_check(spot != Vector3.INF, "found clear ground for the hollow vestibule fixture", str(spot))
+	if spot == Vector3.INF:
 		return
-	_check(false, "missing kind-3 entrance")
+	var world := _map.world
+	var data := world.data
+	var solids := world._solid_props.duplicate(true)
+	var old := world.get_children() + world.details_root.get_children()
+	world.data = {"buildings": [], "entrances": [[spot.x, spot.z, 0.0, 0.0, 3]]}
+	world._build_details()
+	world.data = data
+	var added := (world.get_children() + world.details_root.get_children()).filter(
+		func(node: Node) -> bool: return node not in old)
+	_place(spot + Vector3(0, 0.1, 2.5))
+	await _step(20)
+	_check(_p.is_physics_processing() and _p.is_on_floor() and not _map.in_building(_p.global_position, 0),
+		"standing freely inside a hollow entrance outside house footprints", str(_p.global_position))
+	_check(not _watch._penetrating(_p, _map), "capsule touches no prop triangles")
+	await _rescue("prop", 40, 55)
+	for node: Node in added:
+		node.free()
+	world._solid_props = solids
+
+
+## Yaw-zero kit footprint with a margin: nothing solid above the pavement,
+## away from buildings, the store and every granny.
+func _vestibule_spot() -> Vector3:
+	var box := BoxShape3D.new()
+	box.size = Vector3(14, 8, 11)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = box
+	query.collision_mask = PLAYER_MASK
+	var space := _map.get_world_3d().direct_space_state
+	var spawn := _map.spawn_xf.origin
+	for radius in range(20, 400, 4):
+		for i in 64:
+			var pos := spawn + Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 64) * radius
+			pos.y = 0.0
+			if not _map.in_town(pos) or _map.in_building(pos, 12) or _map.world.in_store(pos.x, pos.z, 12):
+				continue
+			if _d.grannies.any(func(g: Variant) -> bool:
+					return is_instance_valid(g) and g.is_alive() and pos.distance_to(g.global_position) < 20):
+				continue
+			query.transform.origin = pos + Vector3(0, 4.3, 3.5)
+			if not space.intersect_shape(query, 1).is_empty():
+				continue
+			var ground := _ray(pos + Vector3(0, 80, 2.5), pos + Vector3(0, -1, 2.5))
+			if not ground.is_empty() and ground.collider == _map.world._body and absf(ground.position.y) < 0.05:
+				return pos
+	return Vector3.INF
 
 
 func _normal_play(house: Vector3, spawn: Vector3) -> void:
@@ -656,7 +697,7 @@ func _interrupt(mode: String) -> void:
 	if mode == "death":
 		_p.kill("granny")
 		await _step(3)
-		_check(_p.is_dead and not _p.controls_enabled and _p.collision_layer == 0 and _p.collision_mask == MASK,
+		_check(_p.is_dead and not _p.controls_enabled and _p.collision_layer == 0 and _p.collision_mask == PLAYER_MASK,
 			"death keeps fall mask and disabled controls")
 		_check(Game.intervention == "" and not is_instance_id_valid(ids[0]) and not is_instance_id_valid(ids[1]),
 			"death clears intervention and frees both nodes")
@@ -673,7 +714,7 @@ func _after_restart() -> void:
 	_check(Game.intervention == "" and not is_instance_id_valid(previous.ids[0]) and not is_instance_id_valid(previous.ids[1])
 		and _watch.get_child_count() == 0, "reload after %s: no leaked rescue or hero" % previous.stage)
 	_check(not _p.is_dead and _p.controls_enabled and _p.is_physics_processing() and _p.collision_layer == Game.LAYER_PLAYER
-		and _p.collision_mask == MASK, "reload restored normal player state")
+		and _p.collision_mask == PLAYER_MASK, "reload restored normal player state")
 	_d.skip_intro()
 	if previous.stage == "restart":
 		await _interrupt("death")

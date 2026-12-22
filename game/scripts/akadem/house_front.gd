@@ -42,8 +42,25 @@ static func build(world: AkademWorld, door: Vector3, plaza: Vector3) -> void:
 	var ramp := frame * Transform3D(Basis(Vector3.RIGHT, -atan(0.48 / 1.8)), Vector3(0, 0.24, -5.8))
 	world._box_faces(ramp, AABB(Vector3(-6.5, -0.5, -0.94), Vector3(13, 0.5, 1.88)))
 	world._box_faces(frame, AABB(Vector3(-6.5, 0, -4.9), Vector3(13, 0.48, 4.9)))
+	# Snow drifts (under 35°) on both sides of the flight and platform: a granny crossing them under the
+	# gallery cannot lift her capsule over a bare side up to 0.48 m high.
+	var drift := AkademKit.Builder.new()
+	for side: float in [-1.0, 1.0]:
+		var lip := Vector3(side * 6.5, 0.48, -4.9)
+		var toe := Vector3(side * 6.5, 0, -6.7)
+		var rear := Vector3(side * 6.5, 0.48, 0)
+		var out := Vector3(side * 0.75, -0.48, 0)
+		drift.quad(rear, lip, lip + out, rear + out, Vector3(side * 0.48, 0.75, 0).normalized(), snow)
+		var n := (toe - lip).cross(out).normalized()
+		drift.tri(lip, toe, lip + out, n if n.y > 0 else -n, snow)
+	var banks := drift.commit()
+	world._col_faces.append_array(frame * banks.get_faces())
 	var mi := MeshInstance3D.new()
 	mi.mesh = b.commit()
 	mi.transform = frame
 	mi.name = "HouseFront"
 	world.details_root.add_child(mi)
+	var snowbank := MeshInstance3D.new()
+	snowbank.mesh = banks
+	snowbank.name = "Drifts"
+	mi.add_child(snowbank)

@@ -4,6 +4,7 @@ extends RefCounted
 
 const MoveFx := preload("res://scripts/movement_effects.gd")
 const MAX_DECALS := 260
+const BLOOD_DEPTH := 0.4
 # Piss puddles: a fresh one is PISS_SIZE wide and widens up to PISS_MAX_GROWTH times that in
 # PISS_GROW_TIME seconds of the stream hitting it. The decal box deepens a little as it widens.
 const PISS_SIZE := 0.68
@@ -271,7 +272,17 @@ static func blood_burst(pos: Vector3, dir: Vector3, amount := 40, big := false) 
 	var n := 3 if big else 1
 	for i in n:
 		var off := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * (1.5 if big else 0.7) + dir * randf_range(0.5, 2.5)
-		ground_splat(pos + off, randf_range(0.8, 1.8) * (1.5 if big else 1.0))
+		ground_splat(_before_wall(pos, pos + off), randf_range(0.8, 1.8) * (1.5 if big else 1.0))
+
+
+## Blood does not fly through walls: the point `to`, or a spot just in front of the wall on the way there.
+static func _before_wall(from: Vector3, to: Vector3) -> Vector3:
+	if not is_instance_valid(root):
+		return to
+	_ground_ray.from = from
+	_ground_ray.to = to
+	var hit := root.get_world_3d().direct_space_state.intersect_ray(_ground_ray)
+	return to if hit.is_empty() else (hit.position as Vector3) + (hit.normal as Vector3) * 0.15
 
 
 static func _new_spurt() -> CPUParticles3D:
@@ -313,19 +324,19 @@ static func blood_spurt(attach: Node3D, local_pos: Vector3, local_dir: Vector3, 
 	tw.tween_callback(_tracers.retire_spurt.bind(p))
 
 
+## A stain on the floor under `pos`. The decal is a shallow box that skips steep faces, so it does not climb walls,
+## trunks and benches; whatever moves is on another visual layer (Models.MOVING). No floor below: no stain.
 static func ground_splat(pos: Vector3, size := 1.2) -> void:
 	if root == null or _splat_textures.is_empty():
 		return
 	var space := root.get_world_3d().direct_space_state
-	_ground_ray.from = pos + Vector3(0, 2.0, 0)
-	_ground_ray.to = pos + Vector3(0, -3.0, 0)
+	var texture: Texture2D = _splat_textures.pick_random()
+	_ground_ray.from = pos + Vector3(0, 0.4, 0)
+	_ground_ray.to = pos + Vector3(0, -12.0, 0)
 	var hit := space.intersect_ray(_ground_ray)
-	var at := pos
-	if hit:
-		at = hit.position
-	else:
-		at.y = 0.0
-	_place_splat(at, size, 1.2, _splat_textures.pick_random())
+	if hit.is_empty() or (hit.normal as Vector3).y < 0.6:
+		return
+	_place_splat(hit.position, size, BLOOD_DEPTH, texture).normal_fade = 0.6
 
 
 ## The stream already hit the floor; use a shallow projection so it doesn't stain nearby legs.
@@ -377,7 +388,8 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	d.texture_albedo = texture
 	d.size = Vector3(size, depth, size)
 	d.modulate = Color(1, 1, 1, 1)
-	d.cull_mask = 1
+	d.cull_mask = 1 | BarSet.VIS_IN   # everything still, also in the cellar; not Models.MOVING
+	d.normal_fade = 0.0
 	d.global_position = at + Vector3.UP * (depth * 0.25)
 	d.rotation = Vector3(0, randf() * TAU, 0)
 	d.upper_fade = 0.2
