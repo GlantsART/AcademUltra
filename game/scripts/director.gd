@@ -18,7 +18,6 @@ const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from thi
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
-const FRONT_EXTRA := Raid.TOTAL
 const FRONT_RADIUS := 15.0
 const AVENUE_GROUPS := [3, 2, 4, 1]
 const AVENUE_FIRST_DISTANCE := 22.0
@@ -320,8 +319,20 @@ func _route_logic() -> void:
 	var pos := MapBuilder.v3(wp["pos"])
 	var radius := float(wp.get("radius", 12.0))
 	if _is_store_wp() and not _front_cleared:
-		pos = _front_point()
-		radius = FRONT_RADIUS
+		var front := _front_point()
+		var guards_left := raid.alive_count()
+		if guards_left > 0:
+			Game.hud.set_objective_sub("Бабок у входа: %d" % guards_left)
+		elif _flat_dist(player.global_position, front) < FRONT_RADIUS:
+			player.fury = 0.0
+			Game.hud.end_rage()
+			_start_arena(front, raid.total, true)
+			Game.hud.set_objective("Отбей нападение на «Ярче!»")
+			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
+		else:
+			Game.hud.set_objective("Подойди к «Ярче!»", false)
+			Game.hud.set_objective_sub("%d м" % int(_flat_dist(player.global_position, front)))
+		return
 	var d := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
 	Game.hud.set_objective_sub("%d м" % int(d))
 	var k := int(wp.get("arena_kills", 0))
@@ -335,13 +346,6 @@ func _route_logic() -> void:
 	if d < radius:
 		if wp.get("id") == "dom_uchenyh":
 			start_duel()
-			return
-		if _is_store_wp() and not _front_cleared:
-			player.fury = 0.0
-			Game.hud.end_rage()
-			_start_arena(pos, FRONT_EXTRA, true)
-			Game.hud.set_objective("Отбей нападение на «Ярче!»")
-			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 			return
 		if k > 0:
 			if player.vehicle:
@@ -571,7 +575,7 @@ func _show_waypoint() -> void:
 		Game.hud.start_rage(false)
 		Game.hud.rage.border.hide()
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
-		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
+		Game.hud.set_objective("Убей бабок у входа в «Ярче!»")
 	else:
 		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
 		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
@@ -856,9 +860,9 @@ func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector
 	return Vector3.INF
 
 
-func _avenue_path_clear(a: Vector3, b: Vector3) -> bool:
+func _avenue_path_clear(a: Vector3, b: Vector3, radius := Granny.BODY_RADIUS) -> bool:
 	var space := player.get_world_3d().direct_space_state
-	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * Granny.BODY_RADIUS
+	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * radius
 	for shift: Vector3 in [-edge, edge]:
 		var lift := Vector3.UP * 0.72 + shift
 		var ray := PhysicsRayQueryParameters3D.create(a+lift, b+lift, Game.LAYER_WORLD | Game.LAYER_PROP)
@@ -914,13 +918,7 @@ func _is_behind(p: Vector3) -> bool:
 
 
 func _arena_alive_count() -> int:
-	if not _front_stage:
-		return alive_count()
-	var count := 0
-	for g in _living:
-		if g.raider:
-			count += 1
-	return count
+	return raid.alive_count() if _front_stage else alive_count()
 
 
 func _arena_spawn(delta: float) -> void:

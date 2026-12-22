@@ -7,23 +7,25 @@ const GUARDS := [
 	Vector2(6, -14.7), Vector2(-1.65, -12.8), Vector2(1.65, -12.8),
 ]
 # Each row is a wave. Entries give the heavy count in each successive pack.
-const PACKS := [[0, 0, 0], [0, 0, 1, 0], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]
-const SIZES := [4, 4, 5, 6]
-const TOTAL := 9 + 12 + 16 + 25 + 30
-const REST := 4.0
+const PACKS := [[0, 0, 0, 0], [0, 0, 1, 0, 1], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2]]
+const SIZES := [6, 6, 7, 8]
+const MAX_ACTIVE := 20
 const MIN_DISTANCE := 34.0
 const LANES := [
 	Vector2(-25, -37), Vector2(34, -43),
 	Vector2(-32, -40), Vector2(41, -46),
 	Vector2(-40, -38), Vector2(50, -44)
 ]
+const LEFT_CORNER := Vector3(-4, 0, -37)
+const RIGHT_CORNER := Vector3(15, 0, -46)
 
 var d: Director
 var shop: Node3D
 var rack: Rack
+var total := GUARDS.size()
 var wave := 0
 var group := 0
-var delay := 3.0
+var delay := 1.8
 var side := 0
 var escapes := 0
 var _safe := 0.0
@@ -35,6 +37,8 @@ func _init(director: Director) -> void:
 	d = director
 	shop = d.map.yarche
 	rack = Rack.new(shop, d.player)
+	for i in PACKS.size():
+		total += PACKS[i].size() * SIZES[i]
 	# The window colliders stop bullets, but are transparent to the player.
 	for body: StaticBody3D in shop.find_children("Window*", "StaticBody3D", true, false):
 		_windows.append(body.get_rid())
@@ -44,21 +48,22 @@ func _init(director: Director) -> void:
 		var g := d.spawn_granny(shop.to_global(Vector3(pt.x, 0.1, pt.y)), 0, Granny.S.WANDER)
 		g.join_raid(i < 2)
 		g.standing = true
-		g.aggro_radius = 0.0
+		g.aggro_radius = 5.0
 		g.rotation.y = shop.global_rotation.y
 
 
 func begin() -> void:
-	d.arena_budget = TOTAL - GUARDS.size()
-	d.arena_kills = GUARDS.size() - d._arena_alive_count()
+	d.arena_budget = total - GUARDS.size()
+	d.arena_kills = GUARDS.size()
+	d.player.dash_charges = Player.DASH_CHARGES
+
+
+func alive_count() -> int:
+	var count := 0
 	for g in d._living:
 		if g.raider:
-			# The rear line holds the doorway briefly before joining the rush.
-			if g.standing and shop.to_local(g.home).z > -14:
-				g.wake_delay = 2.4
-			else:
-				g.start_chase()
-	d.player.dash_charges = Player.DASH_CHARGES
+			count += 1
+	return count
 
 
 func prompt() -> String:
@@ -101,17 +106,15 @@ func tick(dt: float) -> void:
 				_guide(g, target)
 	if d.arena_budget == 0:
 		return
-	var alive := d._arena_alive_count()
-	if group == PACKS[wave].size():
-		if alive == 0:
-			wave += 1
-			group = 0
-			delay = REST
-		return
 	delay -= dt
+	if delay > 0.0:
+		return
+	if group == PACKS[wave].size():
+		wave += 1
+		group = 0
 	var size: int = SIZES[wave]
 	# Never split a pack at the cap, or count a failed placement as a kill.
-	if delay > 0 or alive > 3:
+	if alive_count() + size > MAX_ACTIVE:
 		return
 	var spots := _pack_sites(size)
 	if spots.is_empty():
@@ -120,18 +123,20 @@ func tick(dt: float) -> void:
 	for i in size:
 		var g := d.spawn_arena_granny(spots[i])
 		g.join_raid(i < PACKS[wave][group])
+		g.raid_lane_offset = randf_range(-2.2, 2.2)
 		_guide(g, shop.to_local(d.player.global_position))
 		g.look_at(Vector3(d.player.global_position.x, spots[i].y, d.player.global_position.z))
 	group += 1
-	delay = 4.2 + 0.45 * wave
+	delay = 2.7 if group == PACKS[wave].size() else randf_range(1.7, 2.4)
 
 
 # Try the two streets behind the buildings first. When the player runs out
-# into those streets, look for a whole formation outside the camera instead.
+# into those streets, look for room for the pack outside the camera instead.
 func _pack_sites(count: int) -> Array[Vector3]:
 	for i in LANES.size():
 		var lane: Vector2 = LANES[i ^ side]
-		var spots := _formation(shop.to_global(Vector3(lane.x, 0, lane.y)), shop.global_basis.z, count)
+		var corner := LEFT_CORNER if lane.x < 0 else RIGHT_CORNER
+		var spots := _scatter(shop.to_global(Vector3(lane.x, 0, lane.y)), shop.global_basis.z, count, shop.to_global(corner))
 		if not spots.is_empty():
 			side = 1 if lane.x < 0 else 0
 			return spots
@@ -139,28 +144,38 @@ func _pack_sites(count: int) -> Array[Vector3]:
 	for i in 20:
 		var dir := -d.player.forward().rotated(Vector3.UP, (i + group) * 2.4)
 		var center := origin + dir * (39.0 + 5.0 * (i % 3))
-		if not d.map.is_nav_ready and not d._avenue_path_clear(center, origin):
-			continue
-		var spots := _formation(center, dir, count)
+		var entry := Vector3.INF if d.map.is_nav_ready else origin
+		var spots := _scatter(center, dir, count, entry)
 		if not spots.is_empty():
 			return spots
 	return []
 
 
-func _formation(center: Vector3, along: Vector3, count: int) -> Array[Vector3]:
+func _scatter(center: Vector3, along: Vector3, count: int, entry: Vector3) -> Array[Vector3]:
 	var spots: Array[Vector3] = []
 	var across := along.cross(Vector3.UP)
-	for i in count:
-		var pos := center + across * ((i % 3 - 1) * 2.1) + along * (1.95 if i < 3 else -0.35)
+	var slots := range(15)
+	slots.shuffle()
+	for i: int in slots:
+		var x := (i % 5 - 2) * 2.35 + randf_range(-0.45, 0.45)
+		var z := (floori(i / 5.0) - 1) * 2.35 + randf_range(-0.45, 0.45)
+		var pos := center + across * x + along * z
 		var s := d._snap_nav(pos)
 		if s == Vector3.INF or s.distance_squared_to(pos) > 1.0 or not d.map.in_town(s) or d.map.in_yarche(s, 3.0):
-			return []
-		if s.distance_to(d.player.global_position) < MIN_DISTANCE or not d.nearby_grannies(s, 1.6).is_empty():
-			return []
+			continue
+		if s.distance_squared_to(d.player.global_position) < MIN_DISTANCE * MIN_DISTANCE or not d.nearby_grannies(s, 1.6).is_empty():
+			continue
+		if spots.any(func(other: Vector3) -> bool: return other.distance_squared_to(s) < 1.6 * 1.6):
+			continue
+		# The first turn uses direct steering, including for the wider steroid grannies.
+		if entry != Vector3.INF and not d._avenue_path_clear(s, entry, Granny.BODY_RADIUS * 2.0):
+			continue
 		if not hidden(s):
-			return []
+			continue
 		spots.append(s)
-	return spots
+		if spots.size() == count:
+			return spots
+	return []
 
 
 # Check the full height and both shoulders, including the larger silhouette.
@@ -182,6 +197,12 @@ func hidden(spot: Vector3) -> bool:
 # corners, pass to the left of the Niva and funnel through the real doorway.
 func _guide(g: Granny, target: Vector3) -> void:
 	var p := shop.to_local(g.global_position)
+	# A raider below the map would otherwise keep the arena alive indefinitely.
+	if p.y < -8.0:
+		g.global_position = g.home
+		g.reset_physics_interpolation()
+		g.velocity = Vector3.ZERO
+		p = shop.to_local(g.home)
 	# The porch has a 10 cm vertical lip. Step up onto it before the
 	# capsule's rounded base catches on its vertical face.
 	if absf(p.x) < 2.55 and p.z > -10.5 and p.z < -9.5 and p.y < 0.1 and target.z > -9.5:
@@ -189,13 +210,13 @@ func _guide(g: Granny, target: Vector3) -> void:
 	var next := Vector3.INF
 	if target.z > -34 and absf(target.x) < 13:
 		if p.z < -33 and p.x < -6:
-			next = Vector3(-4, 0, -37)
+			next = LEFT_CORNER
 		elif p.z < -37 and p.x > 18:
-			next = Vector3(15, 0, -46)
+			next = RIGHT_CORNER
 		elif p.z < -29:
-			next = Vector3(-1, 0, -27)
+			next = Vector3(-1 + g.raid_lane_offset, 0, -27)
 		elif p.z < -19 and target.z > -18:
-			next = Vector3(-1, 0, -16)
+			next = Vector3(-1 + g.raid_lane_offset, 0, -16)
 	if next == Vector3.INF and absf(target.x) < 11 and target.z > -7.8:
 		if p.z < -10.5 and p.z > -19 and absf(p.x) < 10:
 			next = Vector3(0, 0, -9.8)

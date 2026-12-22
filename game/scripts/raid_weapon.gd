@@ -4,14 +4,15 @@ const Art := preload("res://scripts/raid_models.gd")
 const FX := preload("res://scripts/rescue_fx.gd")
 const SOLID := Game.LAYER_WORLD | Game.LAYER_VEHICLE
 const DEFS := [
-	{"title":"Огнемёт", "capacity":15.0, "offset":Vector3(0.22,-0.21,-0.48),
+	{"title":"Огнемёт", "capacity":12.0, "offset":Vector3(0.22,-0.21,-0.48),
 	 "hint":"Зажми ЛКМ и веди огнём по толпе вблизи."},
-	{"title":"Гранатомёт", "capacity":6.0, "offset":Vector3(0.21,-0.22,-0.51),
+	{"title":"Гранатомёт", "capacity":4.0, "offset":Vector3(0.21,-0.22,-0.51),
 	 "hint":"ЛКМ — выстрел. Целься под ноги группе."},
-	{"title":"Лазеры из глаз", "pickup":"Лазерные очки", "capacity":5.0, "offset":Vector3.ZERO,
+	{"title":"Лазеры из глаз", "pickup":"Лазерные очки", "capacity":2.5, "offset":Vector3.ZERO,
 	 "hint":"Зажми ЛКМ и проведи лучами сквозь строй."},
 ]
 const REACH := 13.0
+const FLAME_DPS := 130.0
 const RADIUS := 6.5
 var held := -1
 var supply: Array[float] = []
@@ -171,8 +172,8 @@ func _flame(origin: Vector3, aim: Vector3, dt: float) -> void:
 			continue
 		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, at, SOLID)).is_empty():
 			continue
-		g.torso_hp -= dt * 900.0
-		g._flinch = 0.65
+		g.torso_hp -= dt * FLAME_DPS
+		g._flinch = maxf(g._flinch, 0.18)
 		Game.hud.hit_marker()
 		if g.torso_hp <= 0:
 			var burn := FX.plume(g, Color("ff5912"), 0.34, 2.5, 0.65, 32, true)
