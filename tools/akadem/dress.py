@@ -373,17 +373,21 @@ class Dresser:
             n = (-d[1], d[0])
             half = x['w'] / 2 + 1.0
             for s in (-1, 1):
-                q = (p[0] + n[0] * half * s + d[0] * 2.2 * s, p[1] + n[1] * half * s + d[1] * 2.2 * s)
-                if not self.blocked(q, 0.2):
-                    # sign faces oncoming traffic on that side
-                    self.put('kit:sign_crossing', q, yaw_facing(d[0] * s, d[1] * s) + 180, 1.0, 1, 0.2)
+                # Right-hand traffic. The blue side of the kit is local +Z.
+                for off, t in ((off, t) for off in (0, -.35, .65, 1.3, 2.0) for t in (-2.2, -2.8, -3.4, 2.2, 2.8)):
+                    q = geom.along(p, d, t * s, (half + off) * s)
+                    if not self.blocked(q, 0.16):
+                        self.put('kit:sign_crossing', q, yaw_facing(d[0] * s, d[1] * s), 1.0, 1, 0.2)
+                        break
             if x.get('big'):
                 for s in (-1, 1):
                     for side in (-1, 1):
                         for k in range(3, 12):
                             t = side * (2.0 + k * 2.5)
                             q = (p[0] + d[0] * t + n[0] * (half - 0.4) * s, p[1] + d[1] * t + n[1] * (half - 0.4) * s)
-                            if c.in_play(q) and not self.blocked(q, 0.2):
+                            if c.in_play(q) and all(not self.blocked(geom.along(q, d, dt), .1)
+                                                    for dt in (-1.25, 0, 1.25)) and not any(
+                                    math.dist(q, y['p']) < y['w'] / 2 + 4 for y in crossings if y is not x):
                                 self.props['kit:road_fence'] += [round(q[0], 2), round(q[1], 2),
                                                                  round(yaw_along(*d), 1), 1.0, 1]
 

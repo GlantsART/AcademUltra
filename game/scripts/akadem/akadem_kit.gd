@@ -60,6 +60,21 @@ class Builder:
 			var wn := (xf.basis * n).normalized()
 			quad(xf * (cc - rr - uu), xf * (cc + rr - uu), xf * (cc + rr + uu), xf * (cc - rr + uu), wn, col)
 
+	## Packed snow at a porch lip, on the front and both sides: a granny running along the facade cannot
+	## lift her capsule over a bare edge. The same slope is used for walking up to the door.
+	func porch_ramp(half_width: float, front: float, height: float, col: Color, back := 0.0) -> void:
+		var run := 2.0 * height
+		var a := Vector3(-half_width, height, front)
+		var d := Vector3(half_width, height, front)
+		var slope := Vector3(0, -height, run)
+		quad(a, d, d + slope, a + slope, Vector3(0, 2, 1).normalized(), col)
+		for side: float in [-1.0, 1.0]:
+			var lip := Vector3(side * half_width, height, front)
+			var rear := Vector3(side * half_width, height, back)
+			var out := Vector3(side * run, -height, 0)
+			quad(rear, lip, lip + out, rear + out, Vector3(side, 2, 0).normalized(), col)
+			tri(lip, lip + slope, lip + out, Vector3(side, 2, 1).normalized(), col)
+
 	## Prism / cone around Y. r_top = 0 makes a cone.
 	func cyl(centre: Vector3, r_bot: float, r_top: float, h: float, seg: int, col: Color, cap := true, xf := Transform3D.IDENTITY) -> void:
 		var y0 := centre.y
@@ -129,32 +144,36 @@ static func mesh(name: String) -> ArrayMesh:
 		"entrance_0", "entrance_0b":
 			var door := c("#5A4232") if name == "entrance_0" else c("#3F5B4C")
 			b.box(Vector3(0, 0.1, 0.8), Vector3(2.1, 0.2, 1.6), concrete.darkened(0.1))
+			b.porch_ramp(1.05, 1.6, 0.2, snow)
 			b.box(Vector3(0, 0.25, 0.5), Vector3(1.8, 0.1, 1.0), concrete.darkened(0.05))
+			b.porch_ramp(0.9, 1.0, 0.3, snow)
 			b.box(Vector3(0, 1.4, 0.02), Vector3(1.45, 2.3, 0.04), concrete.lightened(0.1))
 			b.box(Vector3(0, 1.35, 0.06), Vector3(1.1, 2.1, 0.06), door)
 			b.box(Vector3(0.38, 1.3, 0.1), Vector3(0.12, 0.05, 0.04), c("#C8C8C8"))
-			b.box(Vector3(0, 2.72, 0.72), Vector3(2.4, 0.13, 1.45), concrete)
+			b.box(Vector3(0, 2.72, 0.72), Vector3(2.4, 0.13, 1.45), concrete, Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 2.81, 0.72), Vector3(2.3, 0.06, 1.35), snow)
 			b.box(Vector3(0, 2.56, 0.1), Vector3(0.28, 0.14, 0.12), c("#F2E6B0"))
 			b.box(Vector3(-0.85, 1.45, 0.06), Vector3(0.22, 0.32, 0.05), c("#3B4048"))  # intercom / notice board
 		"entrance_1":
 			b.box(Vector3(0, 0.15, 1.0), Vector3(4.4, 0.3, 2.0), concrete.darkened(0.08))
+			b.porch_ramp(2.2, 2.0, 0.3, snow)
 			b.box(Vector3(0, 1.45, 0.04), Vector3(3.0, 2.7, 0.08), dark)
 			b.box(Vector3(-0.7, 1.4, 0.09), Vector3(1.25, 2.4, 0.03), glass)
 			b.box(Vector3(0.7, 1.4, 0.09), Vector3(1.25, 2.4, 0.03), glass)
-			b.box(Vector3(0, 3.12, 1.15), Vector3(4.8, 0.2, 2.3), concrete.lightened(0.1))
+			b.box(Vector3(0, 3.12, 1.15), Vector3(4.8, 0.2, 2.3), concrete.lightened(0.1), Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 3.24, 1.15), Vector3(4.7, 0.06, 2.2), snow)
 			for x in [-2.2, 2.2]:
 				b.box(Vector3(x, 1.5, 2.1), Vector3(0.22, 3.0, 0.22), concrete)
 		"entrance_2":
 			b.box(Vector3(0, 1.25, 0.05), Vector3(2.0, 2.5, 0.1), dark)
 			b.box(Vector3(0, 1.2, 0.11), Vector3(1.7, 2.25, 0.03), c("#7C8E98"))
-			b.box(Vector3(0, 2.7, 0.5), Vector3(2.6, 0.12, 1.0), c("#5C6066"))
+			b.box(Vector3(0, 2.7, 0.5), Vector3(2.6, 0.12, 1.0), c("#5C6066"), Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 2.79, 0.5), Vector3(2.5, 0.05, 0.9), snow)
 		"entrance_3":
 			# NSU new building: glass vestibule under a gold-green glass pyramid
 			var g := c("#2F4250")
 			b.box(Vector3(0, 0.15, 6.0), Vector3(11.0, 0.3, 2.2), concrete)
+			b.porch_ramp(5.5, 7.1, 0.3, snow, 4.9)
 			b.box(Vector3(0, 2.0, 2.5), Vector3(8.0, 4.0, 5.0), g)
 			for x in [-4.0, -2.0, 0.0, 2.0, 4.0]:
 				b.box(Vector3(x, 2.0, 5.02), Vector3(0.12, 4.0, 0.06), c("#B9C0C4"))
@@ -173,10 +192,11 @@ static func mesh(name: String) -> ArrayMesh:
 		"entrance_4":
 			# NSU main building: dark canopy on posts across the entrance (sign text is a separate label)
 			b.box(Vector3(0, 0.18, 2.2), Vector3(11.5, 0.36, 4.4), concrete.darkened(0.05))
+			b.porch_ramp(5.75, 4.4, 0.36, snow)
 			b.box(Vector3(0, 1.5, 0.05), Vector3(6.0, 3.0, 0.1), dark)
 			for x in [-2.2, -0.75, 0.75, 2.2]:
 				b.box(Vector3(x, 1.45, 0.11), Vector3(1.3, 2.7, 0.03), glass)
-			b.box(Vector3(0, 3.55, 1.65), Vector3(12.0, 0.62, 3.3), c("#2A2E33"))
+			b.box(Vector3(0, 3.55, 1.65), Vector3(12.0, 0.62, 3.3), c("#2A2E33"), Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 3.9, 1.65), Vector3(11.9, 0.08, 3.2), snow)
 			for x in [-5.6, 5.6]:
 				b.box(Vector3(x, 1.65, 3.05), Vector3(0.28, 3.3, 0.28), c("#2A2E33"))
