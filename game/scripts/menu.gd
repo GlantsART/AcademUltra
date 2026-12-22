@@ -96,6 +96,7 @@ func _poster_input(event:InputEvent) -> void:
 
 func _start(load_save:bool) -> void:
 	Game.reset_run()
+	Game.respawn = {}
 	Game.skip_intro_next = false
 	Game.continuing = load_save
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
@@ -218,6 +219,7 @@ func _footer(box:VBoxContainer) -> void:
 func _home() -> void:
 	get_tree().paused = false
 	Game.reset_run()
+	Game.respawn = {}
 	get_tree().change_scene_to_file("res://scenes/menu.tscn")
 
 func _credits() -> void:

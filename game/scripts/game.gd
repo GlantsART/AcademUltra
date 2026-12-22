@@ -69,6 +69,8 @@ func is_playing() -> bool:
 
 
 var continuing := false
+## Where the current run comes back after a death: the start of the mission being played. Empty: a new game.
+var respawn := {}
 const SAVE := "user://route.json"
 
 
@@ -101,5 +103,6 @@ func reset_run() -> void:
 
 
 func restart() -> void:
+	continuing = not respawn.is_empty()
 	reset_run()
 	get_tree().call_deferred("reload_current_scene")

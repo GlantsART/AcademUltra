@@ -118,7 +118,9 @@ func _ready() -> void:
 	Audio.start_loop("wind_loop", -20.0)
 	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
 	_load_intro()
-	var saved := Game.checkpoint() if Game.continuing else {}
+	var saved := {}
+	if Game.continuing:
+		saved = Game.checkpoint() if Game.respawn.is_empty() else Game.respawn
 	Game.continuing = false
 	if saved.is_empty() or saved.wp > map.waypoints.size():
 		_start_intro()
@@ -529,12 +531,13 @@ func _save_route() -> void:
 	if not OS.get_cmdline_user_args().is_empty() or Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
+	Game.respawn = {"wp":wp_index,"front":_front_cleared,
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Не удалось сохранить маршрут")
 		return
-	file.store_string(JSON.stringify({"version":1,"wp":wp_index,"front":_front_cleared,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}))
+	file.store_string(JSON.stringify(Game.respawn.merged({"version":1})))
 	file.close()
 	if DirAccess.rename_absolute(Game.SAVE + ".tmp",Game.SAVE) != OK:
 		push_warning("Не удалось обновить сохранение")
@@ -1516,6 +1519,7 @@ func _finish(won: bool) -> void:
 		if is_instance_valid(g):
 			g.set_physics_process(false)
 	if won:
+		Game.respawn = {}   # the story is over: a click starts it anew
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car, true)
 	else:

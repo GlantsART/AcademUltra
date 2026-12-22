@@ -514,7 +514,7 @@ func show_death(text: String, delay := 2.6) -> void:
 	tw.parallel().tween_callback(func():
 		_big.text = text
 		_big.add_theme_color_override("font_color", Color(0.85, 0.05, 0.05))
-		_small.text = "Нажмите ЛКМ, чтобы начать сначала")
+		_small.text = "Нажмите ЛКМ, чтобы " + ("начать сначала" if Game.respawn.is_empty() else "повторить миссию"))
 	tw.parallel().tween_property(_big, "modulate:a", 1.0, 1.2)
 	tw.tween_callback(func(): _end_wait = 0.0)
 
