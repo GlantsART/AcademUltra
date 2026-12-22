@@ -7,7 +7,7 @@ extends Node
 ## The clock stands still while the feet are above HEIGHT without a high floor under them (jumping towards a roof)
 ## and restarts from zero on every touch of a high floor.
 
-const HEIGHT := 3.5       # feet above this on the floor = high ground
+const HEIGHT := 2.5       # feet above this on the floor = high ground (porch canopies start at 2.8: grannies cannot reach him there)
 const KILLS := 5          # kills from a height that call the drone
 const RESET_TIME := 5.0   # seconds away from high ground that clear the counter
 

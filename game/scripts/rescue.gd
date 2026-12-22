@@ -12,6 +12,8 @@ const CARRY_DISTANCE := 1.98
 const LAND_AHEAD := 2.2
 const LAND_LEFT := 0.68
 const LAND_TURN := -PI + atan2(LAND_LEFT, LAND_AHEAD)
+# Bow the turn away from the view centre so the near glove misses the crosshair.
+const TURN_CLEARANCE := 0.1
 const MAX_EXTENSION := 3.0
 const REDIRECT_SPEED := 60.0
 
@@ -129,7 +131,8 @@ func _in_flight(u: float, delta: float) -> void:
 	# Allow a little extra room for the boots as the hero turns sideways.
 	ahead += 0.16 * sin(PI * fly)
 	var chest := _player.eye_position() + _player.forward() * lerpf(ahead * _framing, LAND_AHEAD, _landing)
-	chest -= _player.global_basis.x * lerpf(0.49 * _framing, LAND_LEFT, _landing)
+	var left := lerpf(0.49 * _framing, LAND_LEFT, _landing) + TURN_CLEARANCE * sin(PI * _landing)
+	chest -= _player.global_basis.x * left
 	chest.y += lerpf(-0.12, 0.415 + 0.015 * sin(_elapsed * 6.0), fly) * _framing
 	chest.y = lerpf(chest.y, _player.global_position.y + _chest_height, _landing)
 	var facing := lerpf(-PI + 0.22, LAND_TURN, _landing)

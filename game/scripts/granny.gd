@@ -17,6 +17,7 @@ const KILL_RADIUS := 1.05
 const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
+const FALL_LIMIT := 8.0       # s: a body that has found no ground by then stops falling
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
 const HEAVY_HP := 714.0       # 21 hits at 34, just over two full shotgun blasts
 # sitting on a bench: the body (capsule) stands in front of the seat, the model is moved back and down
@@ -63,8 +64,9 @@ var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
 var lost := {}           # part name -> true
 var model: Node3D
-var parts := {}          # name -> Node3D
-var rest := {}           # name -> Transform3D (local)
+var prepared_rig: Rig
+var parts: Dictionary[String, Node3D] = {}
+var rest: Dictionary[String, Transform3D] = {}  # local
 var hitboxes := {}       # name -> Area3D
 var boxes := {}          # name -> AABB of the part's own meshes (local)
 var target: Player
@@ -114,6 +116,32 @@ func _notification(what: int) -> void:
 		crowd.track_position(self)
 
 
+# A fresh, off-tree model and its six targets. No Granny (and therefore
+# no random behaviour, size or speed) is created until the actual spawn.
+class Rig:
+	var model: Node3D
+	var parts: Dictionary[String, Node3D] = {}
+	var hitboxes: Dictionary[String, Area3D] = {}
+
+	func dispose() -> void:
+		model.free()
+		for area in hitboxes.values():
+			area.free()
+
+
+static func prepare_rig(v: int) -> Rig:
+	var rig := Rig.new()
+	rig.model = Models.instance("granny_%d" % v)
+	for p: String in PARTS:
+		var n := Models.find(rig.model, p)
+		if n == null:
+			n = Models.find_prefix(rig.model, p)
+		if n:
+			rig.parts[p] = n
+			rig.hitboxes[p] = _new_hitbox(p)
+	return rig
+
+
 func _ready() -> void:
 	collision_layer = Game.LAYER_ENEMY
 	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
@@ -127,31 +155,31 @@ func _ready() -> void:
 	cs.position.y = BODY_HEIGHT * 0.5
 	add_child(cs)
 
-	if model == null:
-		model = Models.instance("granny_%d" % variant)
+	if prepared_rig == null:
+		prepared_rig = prepare_rig(variant)
+	model = prepared_rig.model
+	parts = prepared_rig.parts
+	hitboxes = prepared_rig.hitboxes
+	prepared_rig = null
 	add_child(model)
 	model.scale = Vector3.ONE * randf_range(0.93, 1.07)
 	speed = randf_range(5.0, 6.3)
-	for p in PARTS:
-		var n := Models.find(model, p)
-		if n == null:
-			n = Models.find_prefix(model, p)
-		if n:
-			parts[p] = n
 	# head and arms ride on the torso so bending the torso moves them
 	if parts.has("Torso"):
 		for p in ["Head", "Arm_L", "Arm_R"]:
 			if parts.has(p) and parts[p].get_parent() != parts["Torso"]:
 				parts[p].reparent(parts["Torso"], true)
+	# Compute each variant's original bounds only after reparenting. The
+	# imported torso includes immediate child meshes in its padded hitbox.
 	if not _hit_geometry.has(variant):
 		_hit_geometry[variant] = {}
 	for p in parts:
 		rest[p] = parts[p].transform
-		_make_hitbox(p)
+		_attach_hitbox(p)
 
 
 func _part_box(node: Node3D) -> AABB:
-	# only this part's own meshes (children parts were reparented under the torso)
+	# Include immediate mesh children, just as in the original animated hierarchy.
 	var own := AABB()
 	var first := true
 	for c in node.get_children():
@@ -189,13 +217,27 @@ func join_raid(big: bool) -> void:
 		cs.position.y = shape.height * 0.5
 
 
-func _make_hitbox(p: String) -> void:
-	var node: Node3D = parts[p]
+static func _new_hitbox(p: String) -> Area3D:
+	var a := Area3D.new()
+	a.name = "Hit_" + p
+	a.collision_layer = Game.LAYER_HITBOX
+	a.collision_mask = 0
+	a.monitoring = false
+	a.monitorable = false  # queried by rays and shapes, never by Area3D overlaps
+	a.set_meta("part", p)
+	a.add_child(CollisionShape3D.new())
+	return a
+
+
+func _attach_hitbox(p: String) -> void:
 	# Random size and animation apply to ancestors, not to the part's local mesh.
 	var geometry: Dictionary = _hit_geometry[variant]
+	var a: Area3D = hitboxes[p]
 	if not geometry.has(p):
-		var box := _part_box(node)
+		var box := _part_box(parts[p])
 		if box.size == Vector3.ZERO:
+			hitboxes.erase(p)
+			a.free()
 			return
 		var shape := BoxShape3D.new()
 		var pad := 1.25 if p == "Head" else 1.1
@@ -203,19 +245,11 @@ func _make_hitbox(p: String) -> void:
 		geometry[p] = [box, shape]
 	var own: AABB = geometry[p][0]
 	boxes[p] = own
-	var a := Area3D.new()
-	a.name = "Hit_" + p
-	a.collision_layer = Game.LAYER_HITBOX
-	a.collision_mask = 0
-	a.monitoring = false
 	a.set_meta("granny", self)
-	a.set_meta("part", p)
-	var cs := CollisionShape3D.new()
+	var cs := a.get_child(0) as CollisionShape3D
 	cs.shape = geometry[p][1]
 	cs.position = own.get_center()
-	a.add_child(cs)
-	node.add_child(a)
-	hitboxes[p] = a
+	parts[p].add_child(a)
 
 
 ## A precision target at the wreck. The normal padded box includes the rest
@@ -605,6 +639,12 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_flinch = maxf(_flinch - delta * 2.2, 0.0)
 	_animate(delta, hspeed)
+	# The next origin is known after move_and_slide. Against a stationary
+	# target (especially the mounted gun), use the time between physics ticks.
+	if state == S.CHASE and _repath_t <= delta and _flank_t > delta and crowd \
+			and crowd.map and crowd.map.is_nav_ready and (goal_override != Vector3.INF \
+			or (target.velocity == Vector3.ZERO and crowd.phase != Director.Phase.DRIVE)):
+		prepare_path(true)
 
 
 func _catch_player() -> void:
@@ -646,10 +686,12 @@ func _touches_player(r: float) -> bool:
 
 
 # Workers only see a map RID and a snapshot of the endpoints. No scene tree,
-# physics or random calls run on the worker. A result is used in the same tick.
+# physics or random calls run on the worker. Use a result only for the exact
+# tick, endpoints and navigation map revision for which it was scheduled.
 class PathRequest:
 	var tick := Engine.get_physics_frames()
 	var map: RID
+	var iteration: int
 	var origin: Vector3
 	var goal: Vector3
 	var result: PackedVector3Array
@@ -671,23 +713,32 @@ func _exit_tree() -> void:
 		_pending = null
 
 
-func prepare_path() -> void:
+func prepare_path(early := false) -> void:
 	if interceptor or (raider and goal_override != Vector3.INF):
 		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
 	var goal := _goal_pos()
 	var direct := goal - global_position
 	direct.y = 0.0
 	var dist := direct.length()
-	if dist < 9.0 or (not arena and dist > leash):
+	if (dist < 9.0 and absf(goal.y - global_position.y) < 1.5) or (not arena and dist > leash):
 		return
-	var dn := direct.normalized()
+	var dn := direct.normalized() if dist > 0.01 else Vector3.ZERO
 	var side := Vector3(-dn.z, 0.0, dn.x)
+	var end := goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	var nav := get_world_3d().navigation_map
+	var iteration := NavigationServer3D.map_get_iteration_id(nav)
 	if _pending:
+		if not early and _pending.tick == Engine.get_physics_frames() and _pending.map == nav \
+				and _pending.iteration == iteration and _pending.origin == global_position and _pending.goal == end:
+			return
 		_pending.join()
 	_pending = PathRequest.new()
-	_pending.map = get_world_3d().navigation_map
+	if early:
+		_pending.tick += 1
+	_pending.map = nav
+	_pending.iteration = iteration
 	_pending.origin = global_position
-	_pending.goal = goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	_pending.goal = end
 	_pending.task = WorkerThreadPool.add_task(_pending.run, true, "Granny path")
 
 
@@ -698,7 +749,8 @@ func _query_path(goal: Vector3) -> PackedVector3Array:
 		_pending = null
 		request.join()
 		if request.tick == Engine.get_physics_frames() and request.map == nav_map \
-				and request.origin == global_position and request.goal == goal:
+				and request.origin == global_position and request.goal == goal \
+				and request.iteration == NavigationServer3D.map_get_iteration_id(nav_map):
 			return request.result
 	return NavigationServer3D.map_get_path(nav_map, global_position, goal, true)
 
@@ -801,10 +853,11 @@ func _separation() -> Vector3:
 	var push := Vector3.ZERO
 	if Game.director == null:
 		return push
-	for o in Game.director.nearby_grannies(global_position, SEP_RADIUS):
+	var pos := global_position
+	for o: Granny in Game.director.nearby_grannies(pos, SEP_RADIUS):
 		if o == self:
 			continue
-		var d: Vector3 = global_position - o.global_position
+		var d := pos - o.global_position
 		d.y = 0.0
 		var l := d.length()
 		if l > 0.01:
@@ -879,9 +932,6 @@ func _animate(delta: float, hspeed: float) -> void:
 		# hips on the seat behind her body, legs stretched forward to the ground
 		body_y = -SIT_DROP
 		lean = -0.08
-	if legs > 0:
-		model.position.z = lerpf(model.position.z, SIT_BACK if sit else 0.0, delta * 8.0)
-
 	if state == S.WINDUP:
 		lean = 0.7
 		body_y = -0.15 * clampf(_state_t / 0.3, 0, 1)
@@ -902,13 +952,18 @@ func _animate(delta: float, hspeed: float) -> void:
 		body_pitch = 1.25
 
 	if legs > 0:
-		model.position.y = lerpf(model.position.y, body_y, delta * 12.0)
-	model.rotation.x = lerpf(model.rotation.x, -body_pitch, delta * 6.0)
+		var pos := model.position
+		if sit or pos.z != 0.0 or body_y != 0.0 or pos.y != 0.0:
+			pos.z = lerpf(pos.z, SIT_BACK if sit else 0.0, delta * 8.0)
+			pos.y = lerpf(pos.y, body_y, delta * 12.0)
+			model.position = pos
+	if body_pitch != 0.0 or model.rotation.x != 0.0:
+		model.rotation.x = lerpf(model.rotation.x, -body_pitch, delta * 6.0)
 
 	if parts.has("Torso"):
 		var t: Transform3D = rest["Torso"]
 		var flinch_rot := _flinch * 0.9 * _flinch_dir
-		var tr := Basis.from_euler(Vector3(-lean + flinch_rot + sin(_phase * 2.0) * 0.05, sin(_phase) * 0.12, sin(_phase) * 0.08))
+		var tr := Basis.from_euler(Vector3(-lean + flinch_rot + sin(_phase * 2.0) * 0.05, s * 0.12, s * 0.08))
 		parts["Torso"].transform = Transform3D(tr * t.basis, t.origin)
 	if parts.has("Head"):
 		var h: Transform3D = rest["Head"]
@@ -916,10 +971,10 @@ func _animate(delta: float, hspeed: float) -> void:
 		if blinded:
 			hb = Basis.from_euler(Vector3(0.42 + 0.12 * s, 0.25 * sin(_phase * 1.8), s * 0.12))
 		parts["Head"].transform = Transform3D(hb * h.basis, h.origin)
-	for side: String in ["L", "R"]:
-		var sgn := 1.0 if side == "L" else -1.0
-		var leg: String = "Leg_" + side
-		var arm: String = "Arm_" + side
+	for side in 2:
+		var sgn := 1.0 if side == 0 else -1.0
+		var leg := "Leg_L" if side == 0 else "Leg_R"
+		var arm := "Arm_L" if side == 0 else "Arm_R"
 		if parts.has(leg):
 			var lr: Transform3D = rest[leg]
 			var swing := s * sgn * 0.75 * run
@@ -999,7 +1054,8 @@ func _process_dead(delta: float) -> void:
 		else:
 			model.rotation.x = lerpf(model.rotation.x, 1.45 * _flinch_dir, k * 0.25)
 			model.position.y = lerpf(model.position.y, 0.15, k * 0.2)
-		if _state_t > 0.8:
+		# shot in mid-leap or thrown off a roof, she falls all the way before she stops
+		if _state_t > 0.8 and (is_on_floor() or _state_t > FALL_LIMIT):
 			state = S.DEAD
 			_state_t = 0.0
 			Effects.ground_splat(global_position + global_basis.z * 0.6 * _flinch_dir, 2.0)

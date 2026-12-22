@@ -172,6 +172,7 @@ func _complete(task: int) -> void:
 	hud.completed[task] = true
 	if not hud.completed.has(false):
 		hud.border.hide()
+		player.calm_down()   # Sonya is avenged
 		for g: Granny in director._living:
 			if g.wreck_target:
 				g.end_standoff()

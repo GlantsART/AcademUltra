@@ -23,6 +23,7 @@ static func make(item: int, in_hand := false) -> MeshInstance3D:
 		_hand(b, -0.37 if item == DRUM else -0.30)
 	var model := MeshInstance3D.new()
 	model.mesh = b.commit()
+	model.layers = Models.MOVING
 	if in_hand:
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://scripts/viewmodel_vc.gdshader")

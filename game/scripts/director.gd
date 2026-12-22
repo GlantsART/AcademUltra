@@ -217,7 +217,7 @@ func _physics_process(delta: float) -> void:
 # limbs, hitboxes or external references. Refill at most one slot per frame.
 var _models := [[], [], []]
 var _stock := 0
-const STOCK_PER_VARIANT := 4
+const STOCK_PER_VARIANT := 6
 
 
 func _prepare_model() -> void:
@@ -225,15 +225,15 @@ func _prepare_model() -> void:
 		return
 	for i in _models.size():
 		if _models[i].size() < STOCK_PER_VARIANT:
-			_models[i].append(Models.instance("granny_%d" % (i + 1)))
+			_models[i].append(Granny.prepare_rig(i + 1))
 			_stock += 1
 			break
 
 
 func _exit_tree() -> void:
 	for bucket in _models:
-		for model in bucket:
-			model.free()
+		for rig: Granny.Rig in bucket:
+			rig.dispose()
 		bucket.clear()
 	_stock = 0
 
@@ -337,8 +337,6 @@ func _route_logic() -> void:
 			start_duel()
 			return
 		if _is_store_wp() and not _front_cleared:
-			player.fury = 0.0
-			Game.hud.end_rage()
 			_start_arena(pos, FRONT_EXTRA, true)
 			Game.hud.set_objective("Отбей нападение на «Ярче!»")
 			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
@@ -567,9 +565,7 @@ func _show_waypoint() -> void:
 		_avenue_heading = Vector3.ZERO
 		_avenue_next_side = -1.0
 		_avenue_retry = 0.0
-		player.fury = 0.78
-		Game.hud.start_rage(false)
-		Game.hud.rage.border.hide()
+		Game.hud.end_rage()
 		_marker.global_position = _front_point() + Vector3(0, 40, 0)
 		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
 	else:
@@ -1113,14 +1109,45 @@ func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
 	return false
 
 
+# Godot scans every polygon for map_get_closest_point. The city is tiled:
+# only regions within sqrt(4² + 1.5²) can win a valid spawn. Keep map order
+# for ties, and include closer points even if they later fail the height test.
+var _nav_iteration := -1
+var _nav_regions: Array[RID] = []
+var _nav_bounds: Array[AABB] = []
+
+
+func _spawn_surface(p: Vector3) -> Vector3:
+	var nav := map.get_world_3d().navigation_map
+	var iteration := NavigationServer3D.map_get_iteration_id(nav)
+	if _nav_iteration != iteration:
+		_nav_iteration = iteration
+		_nav_regions.clear()
+		_nav_bounds.clear()
+		for region in NavigationServer3D.map_get_regions(nav):
+			var bounds := NavigationServer3D.region_get_bounds(region)
+			if bounds.has_surface() and NavigationServer3D.region_get_enabled(region):
+				_nav_regions.append(region)
+				_nav_bounds.append(bounds.grow(4.3))
+	var best := Vector3.INF
+	var dist := INF
+	for i in _nav_regions.size():
+		if _nav_bounds[i].has_point(p):
+			var q := NavigationServer3D.region_get_closest_point(_nav_regions[i], p)
+			var d := q.distance_squared_to(p)
+			if d < dist:
+				best = q
+				dist = d
+	return best
+
+
 ## Nearest walkable point to `p` (the point itself until the navmesh is ready); INF if none or inside a house.
 ## Only on p's level: a street point does not snap down into the bar's cellar.
 func _snap_nav(p: Vector3) -> Vector3:
 	var s := Vector3(p.x, 0.1, p.z)
 	if map.is_nav_ready:
-		var nav_map := map.get_world_3d().navigation_map
-		var c := NavigationServer3D.map_get_closest_point(nav_map, p)
-		if c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
+		var c := _spawn_surface(p)
+		if c == Vector3.INF or c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
 			return Vector3.INF
 		s = c + Vector3(0, 0.1, 0)
 	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) else s
@@ -1136,7 +1163,7 @@ func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> 
 	var g := Granny.new()
 	g.setup(variant if variant > 0 else randi_range(1, 3), player)
 	if g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
-		g.model = _models[g.variant - 1].pop_back()
+		g.prepared_rig = _models[g.variant - 1].pop_back()
 		_stock -= 1
 	g.state = start_state
 	g.home = pos

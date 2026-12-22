@@ -129,6 +129,7 @@ func _add(b: AkademKit.Builder, n: String, parent: Node3D = null) -> MeshInstanc
 	var mi := MeshInstance3D.new()
 	mi.name = n
 	mi.mesh = b.commit()
+	mi.layers = Models.MOVING
 	(parent if parent else self).add_child(mi)
 	return mi
 

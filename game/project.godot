@@ -131,6 +131,13 @@ skip={
 
 3d/physics_engine="Jolt Physics"
 
+[shader_globals]
+
+view_sun={
+"type": "float",
+"value": 1.0
+}
+
 [rendering]
 
 lights_and_shadows/directional_shadow/size=8192

@@ -11,6 +11,7 @@ var director: Director
 func _ready() -> void:
 	randomize()
 	Game.main = self
+	Audio.prepare_game()
 	Models.prepare_grannies()
 	Effects.reset(self)
 	_build_environment()
@@ -20,6 +21,8 @@ func _ready() -> void:
 	add_child(map)
 	map.build()
 	Game.map = map
+	Audio.finish_game_load()
+	_warm_bar()
 
 	hud = Hud.new()
 	hud.name = "HUD"
@@ -59,6 +62,26 @@ func _ready() -> void:
 		var dbg: Node = load("res://scripts/debug_tools.gd").new()
 		dbg.name = "Debug"
 		add_child(dbg)
+
+
+# The first view towards the bar, even from across town, compiles ~30
+# surface pipelines at once. Draw those materials once during the nav bake.
+# This viewport shares the world, never replaces the player's camera and
+# releases its render target immediately after the first draw.
+func _warm_bar() -> void:
+	if DisplayServer.get_name() == "headless" or not map.mission_props.has("bar"):
+		return
+	var view := SubViewport.new()
+	view.size = Vector2i(64, 64)
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(view)
+	var camera := Camera3D.new()
+	view.add_child(camera)
+	camera.position = (map.mission_props.bar.center as Vector3) + Vector3.UP * 28
+	camera.rotation.x = -PI * 0.5
+	camera.fov = 104
+	camera.far = 55
+	RenderingServer.frame_post_draw.connect(view.queue_free, CONNECT_ONE_SHOT)
 
 
 func _build_environment() -> void:

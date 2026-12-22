@@ -15,6 +15,7 @@ var lids: Array[Node3D] = []
 static func mesh_on(root: Node3D, b: B) -> MeshInstance3D:
 	var obj := MeshInstance3D.new()
 	obj.mesh = b.commit()
+	obj.layers = Models.MOVING
 	root.add_child(obj)
 	return obj
 

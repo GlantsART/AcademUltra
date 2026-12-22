@@ -53,6 +53,12 @@ func setup(heading: Font, font: Font) -> void:
 	gesture.hide()
 
 
+func quiet() -> void:
+	var tw := breathing.create_tween()
+	tw.tween_property(breathing, "volume_db", -50.0, 0.7)
+	tw.tween_callback(breathing.stop)
+
+
 func _process(_dt: float) -> void:
 	if is_instance_valid(Game.player):
 		var phase: float = Game.player.breath_clock*5.5

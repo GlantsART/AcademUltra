@@ -4,6 +4,14 @@ extends Node
 const DIR := "res://assets/audio/"
 const POOL_2D := 16
 const POOL_3D := 40
+const GAME_SOUNDS := [
+	"granny_cackle_1", "granny_cackle_2", "granny_jump", "granny_blind_1", "granny_blind_2", "granny_blind_3",
+	"footstep_snow_1", "footstep_snow_2", "footstep_snow_3", "footstep_snow_4", "land", "dash", "hint",
+	"car_door", "car_start", "car_hit", "car_crash", "door_bang", "door_open", "cider_gulp", "hiccup",
+	"minigun_spin_up", "minigun_spin_down", "pistol_shot", "heartbeat", "hero_whoosh", "bone_crack",
+	"rocket_launch", "sword_slash", "zipper_up", "zipper_down",
+]
+const GAME_LOOPS := ["car_engine_loop", "minigun_fire_loop", "rage_breath_loop", "drone_buzz_loop"]
 
 var _cache := {}
 var _pool2d: Array[AudioStreamPlayer] = []
@@ -31,14 +39,38 @@ func _ready() -> void:
 	add_child(_music)
 
 
+## Start before building the city. Keep all cache writes and WAV loop
+## configuration on the main thread; pair each request with exactly one get.
+var _loading: Dictionary[String, String] = {}
+
+
+func prepare_game() -> void:
+	for sound: String in GAME_SOUNDS + GAME_LOOPS:
+		var key := sound + ("#loop" if sound in GAME_LOOPS else "")
+		if _cache.has(key) or _loading.has(sound):
+			continue
+		var path := DIR + sound + ".wav"
+		if ResourceLoader.exists(path) and ResourceLoader.load_threaded_request(path) == OK:
+			_loading[sound] = path
+
+
+func finish_game_load() -> void:
+	for sound in _loading.keys():
+		get_stream(sound, sound in GAME_LOOPS)
+
+
 func get_stream(sound: String, loop := false) -> AudioStream:
 	var key := sound + ("#loop" if loop else "")
 	if _cache.has(key):
 		return _cache[key]
 	var path := DIR + sound + (".ogg" if sound == "menu_theme" else ".wav")
 	var s: AudioStream = null
-	if ResourceLoader.exists(path):
+	if _loading.has(sound):
+		s = ResourceLoader.load_threaded_get(path)
+		_loading.erase(sound)
+	elif ResourceLoader.exists(path):
 		s = load(path)
+	if s:
 		if s is AudioStreamOggVorbis:
 			s = s.duplicate()
 			(s as AudioStreamOggVorbis).loop = loop

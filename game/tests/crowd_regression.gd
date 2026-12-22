@@ -33,6 +33,11 @@ func _ready() -> void:
 	Models.prepare_grannies()
 	add_child(d)
 	Game.director = d
+	var floor_body := StaticBody3D.new()   # a body only settles once it lies on something
+	var cs := CollisionShape3D.new()
+	cs.shape = WorldBoundaryShape3D.new()
+	floor_body.add_child(cs)
+	add_child(floor_body)
 	await get_tree().physics_frame
 	for i in 35:
 		var g := d.spawn_granny(Vector3(i % 5 - 2, i % 3, floorf(i / 5.0) - 3), i % 3 + 1)

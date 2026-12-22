@@ -1,11 +1,11 @@
 extends Node
-## Headless-тест наказания за «сыр»: убийства с высоты (> 3.5 м) копятся в CheeseWatch, на 5-м приходит FPV-дрон и убивает игрока.
+## Headless-тест наказания за «сыр»: убийства с высоты (> 2.5 м) копятся в CheeseWatch, на 5-м приходит FPV-дрон и убивает игрока.
 ##   godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn [-- --case=drone|ground|landing|cleanup|death]
 ## drone (по умолчанию): платформа на y=8 → elevated; 4 убийства — дрона нет; 5-е — дрон спереди (±50°) и Game.intervention == "drone";
 ##         сообщение дрона не затирается «Двор зачищен!»; игрок неуязвим, но дрон его убивает (cause "drone"), на экране
 ##         дословная надпись про «свысока», дрон удалён.
-## ground: убийства на земле не считаются; сброс через 5 с на земле; прыжки по земле (ниже 3.5 м) не мешают сбросу, полёт выше
-##         3.5 м без высокого пола — мешает (часы стоят); короткий спуск не сбрасывает.
+## ground: убийства на земле не считаются; сброс через 5 с на земле; прыжки по земле (ниже 2.5 м) не мешают сбросу, полёт выше
+##         2.5 м без высокого пола — мешает (часы стоят); короткий спуск не сбрасывает.
 ## landing: убийство ровно в тик приземления: на крыше — считается, на земле после крыши — нет (убийство из узла с
 ##         приоритетом между Player и CheeseWatch, сразу после move_and_slide игрока).
 ## cleanup: дрон запущен, игрок по-настоящему садится в машину (фаза ESCAPE_FOOT, Director.on_interact) — дрон взрывается
@@ -301,7 +301,7 @@ func _case_ground() -> void:
 	await _wait(3.2)
 	_check(_cw.cheese_kills == 0, "6 s on the ground: the counter is reset", "counter %d" % _cw.cheese_kills)
 
-	# прыжки по земле (ниже 3.5 м) сброс не прерывают
+	# прыжки по земле (ниже 2.5 м) сброс не прерывают
 	await _go_up()
 	await _kill_grannies(4)
 	_check(_cw.cheese_kills == 4, "4 kills from the roof counted again", "counter %d" % _cw.cheese_kills)
@@ -310,7 +310,7 @@ func _case_ground() -> void:
 	_check(_hop_max - _spawn.y > 0.5 and _hop_max < CheeseWatch.HEIGHT, "the ground hops really left the floor (and stayed low)", "max y %.2f" % _hop_max)
 	_check(_cw.cheese_kills == 0, "6 s of ground hops: the counter is still reset", "counter %d" % _cw.cheese_kills)
 
-	# полёт выше 3.5 м без высокого пола часы останавливает: 6 с в воздухе, потом 3 с на земле — счёт ещё держится
+	# полёт выше 2.5 м без высокого пола часы останавливает: 6 с в воздухе, потом 3 с на земле — счёт ещё держится
 	await _go_up()
 	await _kill_grannies(4)
 	_check(_cw.cheese_kills == 4, "4 kills from the roof counted a third time", "counter %d" % _cw.cheese_kills)

@@ -359,6 +359,7 @@ func _settings() -> void:
 	_choice(box,"full","Режим экрана",["Оконный","Во весь экран"])
 	var limits := Prefs.CAPS.duplicate()
 	limits[0] = "Без ограничения"
+	_choice(box,"vsync","Верт. синхронизация",["Выключена","Включена"])
 	_choice(box,"cap","Ограничение FPS",limits)
 	_choice(box,"fps","Счётчик FPS",["Выключен","Включён"])
 	_footer(box)

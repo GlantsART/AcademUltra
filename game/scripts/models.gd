@@ -5,6 +5,10 @@ extends RefCounted
 
 const DIR := "res://assets/models/"
 
+## Visual layer of everything that moves. Blood and puddle decals only paint layer 1: ground, walls, furniture.
+const MOVING := 2
+const MOVING_MODELS := ["granny_", "car_", "anton", "ildar", "arkady", "minigun", "fpv_drone", "shotgun", "ak74"]
+
 static var _scene_cache := {}
 static var _parts_cache := {}
 static var _mat_cache := {}
@@ -40,8 +44,19 @@ static func instance(model: String) -> Node3D:
 	if ps:
 		var n := ps.instantiate() as Node3D
 		n.name = model
+		for prefix: String in MOVING_MODELS:
+			if model.begins_with(prefix):
+				mark_moving(n)
+				break
 		return n
 	return _fallback(model)
+
+
+static func mark_moving(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).layers = MOVING
+	for c in n.get_children():
+		mark_moving(c)
 
 
 ## Every mesh in a model with its transform relative to the model root (for MultiMesh).
