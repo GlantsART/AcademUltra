@@ -313,6 +313,8 @@ func _flow_test(d: Director, p: Player) -> void:
 	# Fast-forward each pack for the short escape smoke test. The separate
 	# yarche_balance scenario plays the entire raid at combat speed.
 	if d.phase == Director.Phase.ROUTE and d.raid and frame % 10 == 0:
+		if not d.arena_active and d.raid.alive_count() == 0:
+			p.global_position = d.map.yarche_door + Vector3.UP * 0.2
 		d.raid.delay = 0.0
 		for g in d._living:
 			if g.raider:

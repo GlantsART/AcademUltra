@@ -256,6 +256,9 @@ func run() -> void:
 		if g.raider:
 			g._die(p.forward(), false, true)
 	await wait_frames(4)
+	check(not d.arena_active and d._marker.visible, "defense waits for arrival at the entrance")
+	p.global_position = d.map.yarche_door + Vector3.UP * 0.2
+	await wait_frames(4)
 	check(d.arena_active and d.arena_target == d.raid.total and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
 	check(is_instance_valid(wrong) and wrong.is_alive() and first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous tasks and waves")
 	var yard := d._snap_nav(MapBuilder.v3(d.map.waypoints[1].pos))

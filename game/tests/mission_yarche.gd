@@ -122,11 +122,15 @@ func run() -> void:
 	check(not d.arena_active and d.raid.alive_count() == 1, "the last guard still blocks the raid")
 	guards[8]._die(p.forward(),false,true)
 	guards[8].queue_free()
-	await wait_frames(2)
+	await wait_frames(180)
+	check(not d.arena_active and d.raid.alive_count() == 0 and d._marker.visible
+		and d.objective_position().is_equal_approx(d.map.yarche_door)
+		and Game.hud._arrow.visible, "clearing guards leaves the entrance marked without spawning waves")
+	p.global_position = d.map.yarche_door + Vector3.UP * 0.2
+	await wait_frames(3)
 	check(d.arena_active and not d._front_cleared and d.arena_kills == 9
-		and Game.hud._obj_text.text == "Защитите «Ярче!»" and d._marker.visible
-		and d._marker.global_position.is_equal_approx(d.map.yarche_door + Vector3.UP * 40.0),
-		"killing the last guard starts the defense objective and marks the shop")
+		and Game.hud._obj_text.text == "Защитите «Ярче!»" and not d._marker.visible
+		and not Game.hud._arrow.visible, "reaching the entrance starts defense and hides both markers")
 	d.raid.delay = 1000
 	place(0,5)
 	key("interact")

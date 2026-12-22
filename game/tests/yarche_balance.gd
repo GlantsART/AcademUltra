@@ -57,6 +57,10 @@ func run() -> void:
 		if w.current != 2 or frame % 4 < 2:
 			Input.action_release("fire")
 		if not d.arena_active and raid.guards_alerted:
+			if raid.alive_count() == 0:
+				aim(d.map.yarche_door + Vector3.UP * 1.5)
+				Input.action_press("move_forward")
+				continue
 			guards_alerted_by_shooting = p.global_position.distance_to(capture) > d.STORE_CAPTURE_RADIUS
 		if d.arena_active and not grabbed:
 			if pos.z < -7.4:

@@ -19,6 +19,7 @@ const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it sta
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
 const STORE_CAPTURE_RADIUS := 5.0
+const STORE_DEFENSE_RADIUS := 2.5
 const AVENUE_GROUPS := [3, 2, 4, 1]
 const AVENUE_FIRST_DISTANCE := 22.0
 const AVENUE_GROUP_DISTANCE := 28.0
@@ -318,11 +319,17 @@ func _route_logic() -> void:
 		return   # the story stage runs the point itself
 	if _is_store_wp() and not _front_cleared:
 		if raid.alive_count() == 0:
+			var door_distance := _flat_dist(player.global_position, map.yarche_door)
+			if door_distance > STORE_DEFENSE_RADIUS:
+				if not _marker.visible:
+					_marker.global_position = map.yarche_door + Vector3.UP * 40.0
+					_marker.show()
+					Game.hud.set_objective("Подойдите ко входу в «Ярче!»")
+				Game.hud.set_objective_sub("%d м" % int(door_distance))
+				return
 			player.fury = 0.0
 			Game.hud.end_rage()
 			_start_arena(_front_point(), raid.total, true)
-			_marker.global_position = map.yarche_door + Vector3.UP * 40.0
-			_marker.show()
 			Game.hud.set_objective("Защитите «Ярче!»")
 			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 		elif not raid.guards_alerted:
@@ -641,7 +648,9 @@ func objective_position() -> Vector3:
 				if g != Vector3.INF:
 					return g
 			if _is_store_wp() and not _front_cleared:
-				return Vector3.INF if raid.guards_alerted else store_capture_point()
+				if _front_stage or not _marker.visible:
+					return Vector3.INF
+				return map.yarche_door if raid.guards_alerted else store_capture_point()
 			if wp_index < map.waypoints.size():
 				return MapBuilder.v3(map.waypoints[wp_index]["pos"])
 		Phase.BUTTON:
