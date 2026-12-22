@@ -53,8 +53,8 @@ func display() -> void:
 		return
 	var win := get_window()
 	var target:Vector2i = SIZES[clampi(values.size,0,SIZES.size()-1)]
-	# A frame per screen refresh: without it the rate jumps with every physics step and the picture tears.
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if values.vsync else DisplayServer.VSYNC_DISABLED)
+	# A frame per screen refresh. Adaptive: a late frame is shown at once instead of dropping the rate to a half.
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ADAPTIVE if values.vsync else DisplayServer.VSYNC_DISABLED)
 	if values.full:
 		win.mode = Window.MODE_FULLSCREEN
 		# Fullscreen stays at native output size. Scale the 3D render target.
