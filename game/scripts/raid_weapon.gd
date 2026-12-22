@@ -8,11 +8,11 @@ const DEFS := [
 	 "hint":"Зажми ЛКМ и веди огнём по толпе вблизи."},
 	{"title":"Гранатомёт", "capacity":4.0, "offset":Vector3(0.21,-0.22,-0.51),
 	 "hint":"ЛКМ — выстрел. Целься под ноги группе."},
-	{"title":"Лазеры из глаз", "pickup":"Лазерные очки", "capacity":2.5, "offset":Vector3.ZERO,
+	{"title":"Лазеры из глаз", "pickup":"Лазерные очки", "capacity":4.0, "offset":Vector3.ZERO,
 	 "hint":"Зажми ЛКМ и проведи лучами сквозь строй."},
 ]
 const REACH := 13.0
-const FLAME_DPS := 130.0
+const FLAME_DPS := 515.0
 const RADIUS := 6.5
 var held := -1
 var supply: Array[float] = []

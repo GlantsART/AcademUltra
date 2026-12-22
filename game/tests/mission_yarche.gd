@@ -75,19 +75,29 @@ func run() -> void:
 	p = d.player
 	w = p.weapons
 	shop = d.map.yarche
-	place(0,-39)
+	var capture := d.store_capture_point()
+	var approach := (capture - d._front_point()).normalized()
+	p.global_position = capture + approach * 10.0 + Vector3.UP * 0.2
 	d.skip_intro(d.map.waypoints.size()-1)
 	aim(shop.to_global(Vector3(0,1.6,-9)))
 	await wait_frames(10)
 	check(not d.arena_active and d.alive_count() == 9 and d._living.filter(func(g): return g.steroid).size() == 2, "7 + 2 guards already waiting")
+	check(not d.raid.guards_alerted and d.objective_position().is_equal_approx(capture)
+		and capture.distance_to(d.map.yarche_door) > d._front_point().distance_to(d.map.yarche_door)
+		and Game.hud._obj_text.text == "Отбейте «Ярче!»" and Game.hud._obj_sub.text.ends_with(" м"),
+		"capture objective marks the approach and shows distance only")
 	await shot("approach")
 	key("weapon_3")
 	await wait_frames(2)
 	check(w.current == 0, "no third slot before pickup")
-	place(-0.5,-24.5)
 	p.invulnerable_until = INF
+	p.global_position = capture + Vector3.UP * 0.2
+	p.velocity = Vector3.ZERO
 	await wait_frames(3)
-	check(not d.arena_active and d.raid.alive_count() == 9, "arriving leaves the raid locked while the guards are alive")
+	check(not d.arena_active and d.raid.guards_alerted and d.raid.alive_count() == 9
+		and d._living.all(func(g): return g.state == Granny.S.CHASE)
+		and not d._marker.visible and Game.hud._obj_sub.text.is_empty(),
+		"reaching the capture marker sends the guards charging before defense")
 	for g in d._living:
 		g.set_physics_process(false)
 	aim(shop.to_global(Vector3(0,1.5,-10)))
@@ -113,7 +123,10 @@ func run() -> void:
 	guards[8]._die(p.forward(),false,true)
 	guards[8].queue_free()
 	await wait_frames(2)
-	check(d.arena_active and not d._front_cleared and d.arena_kills == 9, "killing the last guard starts the raid")
+	check(d.arena_active and not d._front_cleared and d.arena_kills == 9
+		and Game.hud._obj_text.text == "Защитите «Ярче!»" and d._marker.visible
+		and d._marker.global_position.is_equal_approx(d.map.yarche_door + Vector3.UP * 40.0),
+		"killing the last guard starts the defense objective and marks the shop")
 	d.raid.delay = 1000
 	place(0,5)
 	key("interact")
@@ -148,13 +161,14 @@ func run() -> void:
 	await wait_frames(6)
 	await shot("torch")
 	Input.action_press("fire")
-	await wait_frames(22)
+	await wait_frames(6)
 	check(normal.is_alive() and normal.torso_hp < Granny.TORSO_HP and heavy.is_alive(), "a short burst burns without instantly killing")
 	await shot("fire")
-	await wait_frames(38)
+	await wait_frames(54)
 	Input.action_release("fire")
 	await wait_frames(2)
-	check(not normal.is_alive() and heavy.is_alive() and heavy.torso_hp < Granny.HEAVY_HP and away.is_alive(), "sustained fire kills a regular granny, wounds a heavy and spares the flank")
+	check(not normal.is_alive() and heavy.is_alive() and absf(heavy.torso_hp - 199.0) < 9.0 and away.is_alive(),
+		"one second of fire deals 515 damage across the cone and spares the flank")
 	heavy.queue_free()
 	var fuel := s.remaining()
 	check(absf(fuel - 11.0) < 0.02 and not s._active, "one second of fuel used")
@@ -180,7 +194,7 @@ func run() -> void:
 	await wait_frames(22)
 	check(w.current == 2 and s.remaining() == 3 and w._reload_t < 0, "R and re-equipping do not refill grenades")
 	await take(Art.EYES)
-	check(s.remaining() == 2.5, "laser glasses start with two and a half seconds")
+	check(s.remaining() == 4.0, "laser glasses start with four seconds")
 	place(0,2)
 	var line := [dummy(0,-2),dummy(0,-4,true),dummy(0,-6)]
 	aim(shop.to_global(Vector3(0,1.45,-9)))
@@ -197,7 +211,7 @@ func run() -> void:
 	await take(Art.FIRE)
 	check(s.remaining() == fuel, "fuel survives a round trip to the counter")
 	await take(Art.EYES)
-	check(s.remaining() < 2.5 and s.remaining() > 2.25, "laser retains its exact time")
+	check(s.remaining() < 4.0 and s.remaining() > 3.75, "laser retains its exact time")
 	if "--shots-raid" in OS.get_cmdline_user_args():
 		Exit.quit(get_tree(),errors,p)
 		return
@@ -206,9 +220,9 @@ func run() -> void:
 	aim(shop.to_global(Vector3(3,1.55,-10)))
 	await wait_frames(5)
 	Input.action_press("fire")
-	await wait_frames(155)
+	await wait_frames(245)
 	Input.action_release("fire")
-	check(behind.is_alive() and s.remaining() == 0 and not Game.hud.laser_tint.visible, "wall blocks lasers, two and a half seconds total")
+	check(behind.is_alive() and s.remaining() == 0 and not Game.hud.laser_tint.visible, "wall blocks lasers, four seconds total")
 	await take(Art.FIRE)
 	Input.action_press("fire")
 	await wait_frames(665)

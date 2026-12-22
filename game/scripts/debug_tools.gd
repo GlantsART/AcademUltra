@@ -94,7 +94,7 @@ func _process(_delta: float) -> void:
 		if args.has("flowtest"):
 			d.wp_index = Game.map.waypoints.size() - 1
 			d._show_waypoint()
-			p.global_position = d._front_point() + Vector3(0, 0.2, 0)
+			p.global_position = d.store_capture_point() + Vector3(0, 0.2, 0)
 		if args.has("cartest"):
 			p.global_position = Game.car.global_position + Vector3(2, 0, 0)
 			if args.has("crowd"):
@@ -533,8 +533,8 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	if idx >= 0:
 		# outside the activation radius, on the side of the previous point (the start for the first one)
 		var front := idx == last
-		var target := d._front_point() if front else MapBuilder.v3(m.waypoints[idx]["pos"])
-		var radius := Director.FRONT_RADIUS if front else float(m.waypoints[idx].get("radius", 12.0))
+		var target := d.store_capture_point() if front else MapBuilder.v3(m.waypoints[idx]["pos"])
+		var radius := Director.STORE_CAPTURE_RADIUS if front else float(m.waypoints[idx].get("radius", 12.0))
 		var prev := m.spawn_xf.origin if idx == 0 else MapBuilder.v3(m.waypoints[idx - 1]["pos"])
 		var back := out if front else prev - target
 		back.y = 0.0

@@ -304,9 +304,11 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 		return
 	Audio.play_at(Audio.pick("hit_flesh", 3), point, -2.0)
 	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
-	# The shop guards hold their positions until the player gets close.
-	if state == S.WANDER and not (raider and standing):
-		start_chase(true)
+	if state == S.WANDER:
+		if raider and standing and crowd and crowd.raid:
+			crowd.alert_store_guards()
+		else:
+			start_chase(true)
 	if steroid:
 		# Count every pellet once, including hits to the head and limbs. Do
 		# not let the ordinary headshot or torso gib threshold bypass armour.
@@ -610,7 +612,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _catch_player() -> void:
-	if crowd and crowd._front_stage and crowd.raid.break_free():
+	if crowd and crowd.raid and (crowd._front_stage or (raider and crowd.raid.guards_alerted)) \
+			and crowd.raid.break_free():
 		return
 	target.kill("granny", self)
 

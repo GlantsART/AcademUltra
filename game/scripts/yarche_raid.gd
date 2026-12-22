@@ -7,9 +7,9 @@ const GUARDS := [
 	Vector2(6, -14.7), Vector2(-1.65, -12.8), Vector2(1.65, -12.8),
 ]
 # Each row is a wave. Entries give the heavy count in each successive pack.
-const PACKS := [[0, 0, 0, 0], [0, 0, 1, 0, 1], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2]]
-const SIZES := [6, 6, 7, 8]
-const MAX_ACTIVE := 20
+const PACKS := [[0, 0, 0, 0], [0, 0, 1, 0, 1], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]
+const SIZES := [5, 5, 6, 7]
+const MAX_ACTIVE := 15
 const MIN_DISTANCE := 34.0
 const LANES := [
 	Vector2(-25, -37), Vector2(34, -46),
@@ -25,7 +25,8 @@ var rack: Rack
 var total := GUARDS.size()
 var wave := 0
 var group := 0
-var delay := 1.8
+var delay := 2.4
+var guards_alerted := false
 var side := 0
 var escapes := 0
 var _safe := 0.0
@@ -54,8 +55,15 @@ func _init(director: Director) -> void:
 		var g := d.spawn_granny(shop.to_global(Vector3(pt.x, 0.1, pt.y)), 0, Granny.S.WANDER)
 		g.join_raid(i < 2)
 		g.standing = true
-		g.aggro_radius = 5.0
+		g.aggro_radius = 0.0
 		g.rotation.y = shop.global_rotation.y
+
+
+func alert_guards() -> void:
+	guards_alerted = true
+	for g in d._living:
+		if g.raider:
+			g.start_chase()
 
 
 func begin() -> void:
@@ -102,7 +110,6 @@ func break_free() -> bool:
 
 func tick(dt: float) -> void:
 	_safe = maxf(0, _safe - dt)
-	Game.hud.set_prompt(prompt())
 	_guide_t -= dt
 	if _guide_t <= 0.0:
 		_guide_t = 0.16
@@ -110,6 +117,9 @@ func tick(dt: float) -> void:
 		for g in d._living:
 			if g.raider:
 				_guide(g, target)
+	if not d._front_stage:
+		return
+	Game.hud.set_prompt(prompt())
 	if d.arena_budget == 0:
 		return
 	delay -= dt
@@ -133,7 +143,7 @@ func tick(dt: float) -> void:
 		_guide(g, shop.to_local(d.player.global_position))
 		g.look_at(Vector3(d.player.global_position.x, spots[i].y, d.player.global_position.z))
 	group += 1
-	delay = 2.7 if group == PACKS[wave].size() else randf_range(1.7, 2.4)
+	delay = 3.4 if group == PACKS[wave].size() else randf_range(2.8, 3.4) + 0.2 * wave
 
 
 # Try the two streets behind the buildings first. When the player runs out

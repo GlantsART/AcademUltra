@@ -249,9 +249,14 @@ func run() -> void:
 			break
 	check(saw_leap, "a road granny jumps when Anton comes within range")
 	check(first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "passed enemies remain alive")
-	p.global_position = d._front_point() + Vector3.UP*0.1
+	p.global_position = d.store_capture_point() + Vector3.UP*0.1
 	await wait_frames(4)
-	check(d.arena_active and d.arena_target == Director.FRONT_EXTRA and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
+	check(d.raid.guards_alerted and not d.arena_active, "approach triggers the store guards before the raid")
+	for g in d._living.duplicate():
+		if g.raider:
+			g._die(p.forward(), false, true)
+	await wait_frames(4)
+	check(d.arena_active and d.arena_target == d.raid.total and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
 	check(is_instance_valid(wrong) and wrong.is_alive() and first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous tasks and waves")
 	var yard := d._snap_nav(MapBuilder.v3(d.map.waypoints[1].pos))
 	var yard_entry := false

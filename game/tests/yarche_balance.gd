@@ -22,13 +22,17 @@ func run() -> void:
 	p = d.player
 	shop = d.map.yarche
 	seed(721)
-	p.global_position = shop.to_global(Vector3(-0.5,0.2,-30))
+	var capture := d.store_capture_point()
+	p.global_position = capture + (capture - d._front_point()).normalized() * 10.0 + Vector3.UP * 0.2
 	d.skip_intro(d.map.waypoints.size()-1)
 	aim(shop.to_global(Vector3(0,1.35,0)))
+	# Keep the stationary test player alive to exercise the guards and every pack.
+	p.invulnerable_until = INF
 	var raid := d.raid
 	var w := p.weapons
 	var grabbed := false
 	var at_line := false
+	var guards_alerted_by_shooting := false
 	var overlapping_packs := false
 	var last := d._spawn_order
 	var counts := [Vector2i.ZERO,Vector2i.ZERO,Vector2i.ZERO,Vector2i.ZERO]
@@ -52,6 +56,8 @@ func run() -> void:
 			last = d._spawn_order
 		if w.current != 2 or frame % 4 < 2:
 			Input.action_release("fire")
+		if not d.arena_active and raid.guards_alerted:
+			guards_alerted_by_shooting = p.global_position.distance_to(capture) > d.STORE_CAPTURE_RADIUS
 		if d.arena_active and not grabbed:
 			if pos.z < -7.4:
 				aim(shop.to_global(Vector3(0,1.4,-2)))
@@ -73,8 +79,6 @@ func run() -> void:
 				continue
 			Input.action_release("move_forward")
 			at_line = true
-			# Keep the stationary test player alive to exercise every pack.
-			p.invulnerable_until = INF
 		var best := INF
 		var target: Granny
 		for g in d._living:
@@ -104,8 +108,11 @@ func run() -> void:
 	Input.action_release("fire")
 	Input.action_release("move_forward")
 	print("TOTAL ",counts," kills=",d.arena_kills," escapes=",raid.escapes," button=",d.phase == Director.Phase.BUTTON)
-	if not overlapping_packs or counts != [Vector2i(24,0),Vector2i(28,2),Vector2i(30,5),Vector2i(36,12)] \
-			or d.phase != Director.Phase.BUTTON or d.arena_kills != 146:
+	if not guards_alerted_by_shooting:
+		print("FAIL shooting did not alert the guards before reaching the capture marker")
+		errors += 1
+	if not overlapping_packs or counts != [Vector2i(20,0),Vector2i(23,2),Vector2i(25,5),Vector2i(25,10)] \
+			or d.phase != Director.Phase.BUTTON or d.arena_kills != 119:
 		errors += 1
 		for g in d._living:
 			print("REMAINING ", shop.to_local(g.global_position), " home=", shop.to_local(g.home),
