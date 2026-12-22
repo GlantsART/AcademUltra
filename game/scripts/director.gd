@@ -860,9 +860,9 @@ func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector
 	return Vector3.INF
 
 
-func _avenue_path_clear(a: Vector3, b: Vector3, radius := Granny.BODY_RADIUS) -> bool:
+func _avenue_path_clear(a: Vector3, b: Vector3) -> bool:
 	var space := player.get_world_3d().direct_space_state
-	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * radius
+	var edge := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP) * Granny.BODY_RADIUS
 	for shift: Vector3 in [-edge, edge]:
 		var lift := Vector3.UP * 0.72 + shift
 		var ray := PhysicsRayQueryParameters3D.create(a+lift, b+lift, Game.LAYER_WORLD | Game.LAYER_PROP)

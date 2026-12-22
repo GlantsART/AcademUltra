@@ -12,9 +12,9 @@ const SIZES := [6, 6, 7, 8]
 const MAX_ACTIVE := 20
 const MIN_DISTANCE := 34.0
 const LANES := [
-	Vector2(-25, -37), Vector2(34, -43),
-	Vector2(-32, -40), Vector2(41, -46),
-	Vector2(-40, -38), Vector2(50, -44)
+	Vector2(-25, -37), Vector2(34, -46),
+	Vector2(-32, -40), Vector2(41, -49),
+	Vector2(-40, -38), Vector2(50, -47)
 ]
 const LEFT_CORNER := Vector3(-4, 0, -37)
 const RIGHT_CORNER := Vector3(15, 0, -46)
@@ -31,6 +31,7 @@ var escapes := 0
 var _safe := 0.0
 var _guide_t := 0.0
 var _windows: Array[RID] = []
+var _entry_query := PhysicsShapeQueryParameters3D.new()
 
 
 func _init(director: Director) -> void:
@@ -39,6 +40,11 @@ func _init(director: Director) -> void:
 	rack = Rack.new(shop, d.player)
 	for i in PACKS.size():
 		total += PACKS[i].size() * SIZES[i]
+	var clearance := CapsuleShape3D.new()
+	clearance.radius = Granny.BODY_RADIUS * 2.0 + 0.12
+	clearance.height = 2.32
+	_entry_query.shape = clearance
+	_entry_query.collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	# The window colliders stop bullets, but are transparent to the player.
 	for body: StaticBody3D in shop.find_children("Window*", "StaticBody3D", true, false):
 		_windows.append(body.get_rid())
@@ -168,7 +174,7 @@ func _scatter(center: Vector3, along: Vector3, count: int, entry: Vector3) -> Ar
 		if spots.any(func(other: Vector3) -> bool: return other.distance_squared_to(s) < 1.6 * 1.6):
 			continue
 		# The first turn uses direct steering, including for the wider steroid grannies.
-		if entry != Vector3.INF and not d._avenue_path_clear(s, entry, Granny.BODY_RADIUS * 2.0):
+		if entry != Vector3.INF and not _entry_clear(s, entry):
 			continue
 		if not hidden(s):
 			continue
@@ -176,6 +182,17 @@ func _scatter(center: Vector3, along: Vector3, count: int, entry: Vector3) -> Ar
 		if spots.size() == count:
 			return spots
 	return []
+
+
+func _entry_clear(spot: Vector3, entry: Vector3) -> bool:
+	var space := shop.get_world_3d().direct_space_state
+	var center := Vector3(spot.x, shop.global_position.y + 1.22, spot.z)
+	_entry_query.transform = Transform3D(Basis.IDENTITY, center)
+	_entry_query.motion = Vector3.ZERO
+	if not space.intersect_shape(_entry_query, 1).is_empty():
+		return false
+	_entry_query.motion = (entry - spot).slide(Vector3.UP)
+	return space.cast_motion(_entry_query)[0] == 1.0
 
 
 # Check the full height and both shoulders, including the larger silhouette.
