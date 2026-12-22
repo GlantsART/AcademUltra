@@ -18,8 +18,8 @@ const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from thi
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
-const FRONT_EXTRA := Raid.TOTAL
-const FRONT_RADIUS := 15.0
+const STORE_CAPTURE_RADIUS := 5.0
+const STORE_DEFENSE_RADIUS := 2.5
 const AVENUE_GROUPS := [3, 2, 4, 1]
 const AVENUE_FIRST_DISTANCE := 22.0
 const AVENUE_GROUP_DISTANCE := 28.0
@@ -263,7 +263,10 @@ func _process(delta: float) -> void:
 			elif arena_active:
 				_arena_spawn(delta)
 			elif _is_store_wp() and not _front_cleared:
-				_avenue_spawn(delta)
+				if raid.guards_alerted:
+					raid.tick(delta)
+				else:
+					_avenue_spawn(delta)
 			elif player.vehicle and mission == null and _is_ride_wp():
 				_ride_spawn(delta)
 				_despawn_strays(delta)
@@ -314,14 +317,33 @@ func _route_logic() -> void:
 		return
 	if mission:
 		return   # the story stage runs the point itself
+	if _is_store_wp() and not _front_cleared:
+		if raid.alive_count() == 0:
+			var door_distance := _flat_dist(player.global_position, map.yarche_door)
+			if door_distance > STORE_DEFENSE_RADIUS:
+				if not _marker.visible:
+					_marker.global_position = map.yarche_door + Vector3.UP * 40.0
+					_marker.show()
+					Game.hud.set_objective("Подойдите ко входу в «Ярче!»")
+				Game.hud.set_objective_sub("%d м" % int(door_distance))
+				return
+			player.fury = 0.0
+			Game.hud.end_rage()
+			_start_arena(_front_point(), raid.total, true)
+			Game.hud.set_objective("Защитите «Ярче!»")
+			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
+		elif not raid.guards_alerted:
+			var distance := _flat_dist(player.global_position, store_capture_point())
+			if distance < STORE_CAPTURE_RADIUS:
+				alert_store_guards()
+			else:
+				Game.hud.set_objective_sub("%d м" % int(distance))
+		return
 	var wp: Dictionary = map.waypoints[wp_index]
 	if bool(wp.get("ride", false)):
 		_ride_prompt()
 	var pos := MapBuilder.v3(wp["pos"])
 	var radius := float(wp.get("radius", 12.0))
-	if _is_store_wp() and not _front_cleared:
-		pos = _front_point()
-		radius = FRONT_RADIUS
 	var d := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
 	Game.hud.set_objective_sub("%d м" % int(d))
 	var k := int(wp.get("arena_kills", 0))
@@ -335,13 +357,6 @@ func _route_logic() -> void:
 	if d < radius:
 		if wp.get("id") == "dom_uchenyh":
 			start_duel()
-			return
-		if _is_store_wp() and not _front_cleared:
-			player.fury = 0.0
-			Game.hud.end_rage()
-			_start_arena(pos, FRONT_EXTRA, true)
-			Game.hud.set_objective("Отбей нападение на «Ярче!»")
-			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 			return
 		if k > 0:
 			if player.vehicle:
@@ -421,7 +436,20 @@ func _meeting_alarmed(center: Vector3, d: float) -> bool:
 
 
 func on_player_fired() -> void:
-	if phase != Phase.ROUTE or arena_active or _meeting.is_empty() or _meeting_wp != wp_index:
+	if phase != Phase.ROUTE or arena_active:
+		return
+	if _is_store_wp() and raid and not raid.guards_alerted:
+		var cam := player.camera
+		for g in _living:
+			if not g.raider:
+				continue
+			var to_guard := g.global_position + Vector3.UP * 1.2 - cam.global_position
+			if to_guard.length() <= MEETING_SHOT_DIST and (-cam.global_basis.z).dot(to_guard.normalized()) > 0.97 \
+					and _visible_from_player(g.global_position):
+				alert_store_guards()
+				break
+		return
+	if _meeting.is_empty() or _meeting_wp != wp_index:
 		return
 	var c := MapBuilder.v3(map.waypoints[wp_index]["pos"])
 	if player.global_position.distance_to(c) > MEETING_SHOT_DIST:
@@ -449,11 +477,23 @@ func _is_store_wp() -> bool:
 	return wp_index == map.waypoints.size() - 1
 
 
+func alert_store_guards() -> void:
+	if raid.guards_alerted:
+		return
+	raid.alert_guards()
+	_marker.hide()
+	Game.hud.set_objective_sub("")
+
+
+func store_capture_point() -> Vector3:
+	return _front_point(22.0)
+
+
 ## Square in front of the store entrance, where the last fight happens.
-func _front_point() -> Vector3:
+func _front_point(distance := 9.0) -> Vector3:
 	var out := map.yarche_door - map.yarche.global_position if map.yarche else Vector3.FORWARD
 	out.y = 0.0
-	var p := map.yarche_door + out.normalized() * 9.0
+	var p := map.yarche_door + out.normalized() * distance
 	return Vector3(p.x, 0.0, p.z)
 
 
@@ -570,8 +610,9 @@ func _show_waypoint() -> void:
 		player.fury = 0.78
 		Game.hud.start_rage(false)
 		Game.hud.rage.border.hide()
-		_marker.global_position = _front_point() + Vector3(0, 40, 0)
-		Game.hud.set_objective("Подойди к «Ярче!» и зачисти площадку у входа")
+		_marker.global_position = store_capture_point() + Vector3.UP * 40.0
+		Game.hud.set_objective("Отбейте «Ярче!»")
+		Game.hud.set_objective_sub("")
 	else:
 		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
 		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
@@ -607,7 +648,9 @@ func objective_position() -> Vector3:
 				if g != Vector3.INF:
 					return g
 			if _is_store_wp() and not _front_cleared:
-				return _front_point()
+				if _front_stage or not _marker.visible:
+					return Vector3.INF
+				return map.yarche_door if raid.guards_alerted else store_capture_point()
 			if wp_index < map.waypoints.size():
 				return MapBuilder.v3(map.waypoints[wp_index]["pos"])
 		Phase.BUTTON:
@@ -914,13 +957,7 @@ func _is_behind(p: Vector3) -> bool:
 
 
 func _arena_alive_count() -> int:
-	if not _front_stage:
-		return alive_count()
-	var count := 0
-	for g in _living:
-		if g.raider:
-			count += 1
-	return count
+	return raid.alive_count() if _front_stage else alive_count()
 
 
 func _arena_spawn(delta: float) -> void:

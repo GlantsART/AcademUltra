@@ -36,6 +36,7 @@ var state := S.CHASE
 ## Set by the director before add_child.
 var arena := false            # part of an arena wave: never gives up the chase
 var raider := false
+var raid_lane_offset := 0.0    # spreads raiders across the open square before the doorway
 var steroid := false
 var _duck := 0.0
 var aggro_radius := AGGRO_RADIUS # a wandering granny notices the player this close
@@ -174,7 +175,7 @@ func join_raid(big: bool) -> void:
 	windup_time = 0.52
 	_flank = 0.0
 	_flank_t = INF
-	_weave_a = 0.16
+	_weave_a = randf_range(0.18, 0.32)
 	steroid = big
 	if big:
 		model.scale *= 2.0  # hit areas are children of the animated parts
@@ -304,7 +305,10 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 	Audio.play_at(Audio.pick("hit_flesh", 3), point, -2.0)
 	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
 	if state == S.WANDER:
-		start_chase(true)
+		if raider and standing and crowd and crowd.raid:
+			crowd.alert_store_guards()
+		else:
+			start_chase(true)
 	if steroid:
 		# Count every pellet once, including hits to the head and limbs. Do
 		# not let the ordinary headshot or torso gib threshold bypass armour.
@@ -608,7 +612,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _catch_player() -> void:
-	if crowd and crowd._front_stage and crowd.raid.break_free():
+	if crowd and crowd.raid and (crowd._front_stage or (raider and crowd.raid.guards_alerted)) \
+			and crowd.raid.break_free():
 		return
 	target.kill("granny", self)
 
