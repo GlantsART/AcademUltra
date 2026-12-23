@@ -342,7 +342,19 @@ func _run() -> void:
 		pistol_t += 1
 	_check(crawler.legs_left() == 0 and not crawler.is_alive() and far.is_alive(), "Ildar shoots a crawler that got close",
 		"%.1f s, far alive=%s" % [pistol_t / 60.0, far.is_alive()])
-	await _step(30)
+	# A survivor below the world and one trapped behind the bus must re-enter the firing lane.
+	_kill_all()
+	var fallen := _d.spawn_granny(gun.global_position + Vector3.DOWN * 5.0)
+	var trapped := _d.spawn_granny(bus.global_position + (bus.global_position - gun.global_position).normalized() * 5.0)
+	for survivor in [fallen, trapped]:
+		survivor.arena = true
+		survivor.set_physics_process(false)
+	var kills_before_recovery := Game.kills
+	await _step(60 * 10)
+	for survivor in [fallen, trapped]:
+		_check(survivor.is_alive() and survivor.global_position.y >= 0.0 and md._in_fire_lane(md._aim_point(survivor)),
+			"stranded survivor returns to the firing lane")
+	_check(Game.kills == kills_before_recovery and _d.arena_active, "recovering survivors does not grant kills or end the raid")
 	_d.arena_cap = MissionDorm.RAID_CAP
 	_d.arena_budget = mini(_d.arena_budget, 10)
 	await _clear_arena(60 * 60)
@@ -372,7 +384,9 @@ func _run() -> void:
 	await _step(55)
 	_check(Game.hud.subtitle_text().contains("грех") and bar._gulps == 0, "glass raised before the first gulp")
 	await _skip_dialogue(bar)
-	await _step(135)
+	await _step(80)
+	_check(bar._gulps == 3 and bar._glass.basis.y.y < -0.2, "base of the glass rises above the rim at the last gulp")
+	await _step(55)
 	_check(bar.state == MissionBar.St.TIPSY and Game.hud.subtitle_text().contains("штормит"), "dizzy after the last gulp")
 	await _skip_dialogue(bar)
 	_p.sober_up(0.1)

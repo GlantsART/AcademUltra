@@ -143,16 +143,20 @@ static func prepare_rig(v: int) -> Rig:
 	return rig
 
 
+static func body_capsule() -> CapsuleShape3D:
+	if _capsule == null:
+		_capsule = CapsuleShape3D.new()
+		_capsule.radius = BODY_RADIUS
+		_capsule.height = BODY_HEIGHT
+	return _capsule
+
+
 func _ready() -> void:
 	collision_layer = Game.LAYER_ENEMY
 	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	floor_snap_length = 0.5
 	var cs := CollisionShape3D.new()
-	if _capsule == null:
-		_capsule = CapsuleShape3D.new()
-		_capsule.radius = BODY_RADIUS
-		_capsule.height = BODY_HEIGHT
-	cs.shape = _capsule
+	cs.shape = body_capsule()
 	cs.position.y = BODY_HEIGHT * 0.5
 	add_child(cs)
 
@@ -480,6 +484,18 @@ func pounce() -> void:
 	interceptor = true
 	speed = maxf(speed, 6.8)
 	aggro_radius = 40.0  # waiting by the road, she sets off while he is still ~2.5 s away
+
+
+## Reuse a stranded enemy without changing wounds or kill counts.
+func resume_at(spot: Vector3) -> void:
+	global_position = spot
+	home = spot
+	velocity = Vector3.ZERO
+	_path.clear()
+	_path_i = 0
+	_repath_t = 0.0
+	_detour = false
+	start_chase()
 
 
 func start_chase(alarm := false) -> void:
