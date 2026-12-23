@@ -7,7 +7,7 @@ const TEXT_DEATH := "Дни Академа сочтены"
 const TEXT_FOREST := "Ваш страх обрёк Академ на гибель"
 const TEXT_TIMEOUT := "Не успел. Умер героем..."
 const TEXT_DRONE := "Не смотри на других свысока, иначе жизнь посмотрит на тебя сверху вниз."
-const TEXT_WIN := "Родной Академ спасён"
+const TEXT_WIN := "Академ уничтожен"
 
 const LAYER_WORLD := 1
 const LAYER_PLAYER := 2
@@ -28,6 +28,7 @@ signal kills_changed(kills: int)
 
 var state: int = State.INTRO
 var kills := 0
+var deaths := 0
 var play_time := 0.0
 var mouse_sensitivity := 0.0022
 var skip_intro_next := false  # after a restart the phone call is shorter to skip
@@ -89,6 +90,7 @@ func checkpoint() -> Dictionary:
 func reset_run() -> void:
 	Engine.time_scale = 1.0
 	kills = 0
+	deaths = 0
 	intervention = ""
 	play_time = 0.0
 	skip_intro_next = true

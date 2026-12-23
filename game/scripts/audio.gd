@@ -158,6 +158,7 @@ func stop_loop(sound: String) -> void:
 func play_music(sound: String, loop := true, volume_db := -6.0) -> void:
 	var s := get_stream(sound, loop)
 	_music.stop()
+	_music.pitch_scale = 1.0
 	if s == null:
 		return
 	_music.stream = s

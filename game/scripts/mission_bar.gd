@@ -34,6 +34,8 @@ var _kit: Dictionary
 var _t := 0.0
 var _glass: Node3D           # the glass in his hand while he drinks (first person)
 var _liquid: Node3D
+var _noticed := false
+var _toast := false
 var _gulps := 0
 var _stray_t := 2.0
 
@@ -86,6 +88,9 @@ func tick(delta: float) -> void:
 	match state:
 		St.APPROACH:
 			var d := _flat(pos, _kit["door_out"])
+			if not _noticed and d < 19.0:
+				_noticed = true
+				Dialogue.play(self, ["bar_enter"])
 			Game.hud.set_objective_sub("%d м" % int(d))
 			Game.hud.set_prompt("[E] Открыть дверь" if d < OPEN_R and pos.y > -0.5 else "")
 		St.INSIDE:
@@ -169,6 +174,8 @@ func _drink() -> void:
 	_glass.add_child(mi)
 	_liquid = mi
 	_glass_pose(0.0)
+	_toast = true
+	Dialogue.play(self, ["bar_toast"], func(): _toast = false)
 
 
 static func _view_mat() -> ShaderMaterial:
@@ -186,6 +193,10 @@ func _glass_pose(t: float) -> void:
 
 
 func _drink_anim(delta: float) -> void:
+	if _toast:
+		_t = minf(_t + delta, 0.35)
+		_glass_pose(_t)
+		return
 	_t += delta
 	_glass_pose(_t)
 	# three gulps while it is tipped up
@@ -203,6 +214,7 @@ func _drink_anim(delta: float) -> void:
 		var p := director.player
 		p.weapons.set_holstered(false)
 		p.get_drunk(5.0)
+		Dialogue.play(self, ["bar_dizzy"])
 		Audio.play("hiccup", -4.0, 0.05)
 		state = St.TIPSY
 		_t = 0.0

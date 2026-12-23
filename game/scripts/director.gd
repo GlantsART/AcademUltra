@@ -63,6 +63,7 @@ var scooter: Scooter = null     # the yellow scooter, once the bar stage has giv
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
 var raid: Raid
+var _store_seen := false
 var _front_cleared := false
 var _crowd_spawned := false
 var _despawn_t := 1.0
@@ -97,7 +98,14 @@ func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
 	car = c
 
 
+func _record_death(_cause: String) -> void:
+	Game.deaths += 1
+	if not Game.respawn.is_empty():
+		Game.respawn["deaths"] = Game.deaths
+
+
 func _ready() -> void:
+	player.died.connect(_record_death)
 	_marker = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.6
@@ -129,6 +137,7 @@ func _ready() -> void:
 		player.global_position = Vector3(saved.x,saved.y,saved.z)
 		player.set_look(saved.yaw)
 		player.controls_enabled = true
+		Game.deaths = int(saved.get("deaths", 0))
 		Game.kills = int(saved.kills)
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
@@ -345,6 +354,9 @@ func _route_logic() -> void:
 	if mission:
 		return   # the story stage runs the point itself
 	if _is_store_wp() and not _front_cleared:
+		if not _store_seen and _flat_dist(player.global_position, map.yarche_door) < 55.0:
+			_store_seen = true
+			Dialogue.play(self, ["store_seen"])
 		if raid.alive_count() == 0:
 			var door_distance := _flat_dist(player.global_position, map.yarche_door)
 			if door_distance > STORE_DEFENSE_RADIUS:
@@ -589,8 +601,14 @@ func finish_mission() -> void:
 
 
 func _advance() -> void:
+	var previous := String(map.waypoints[wp_index].get("id", ""))
 	wp_index += 1
 	_show_waypoint()
+	match previous:
+		"tsvetnoy_stop":
+			Dialogue.call_agent(self, ["call_yard"])
+		"ngu_new":
+			Dialogue.call_agent(self, ["call_dorm"])
 
 
 ## Shows the current waypoint; past the last one the button phase starts instead.
@@ -599,7 +617,7 @@ func _save_route() -> void:
 		return
 	var pos := player.global_position
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time}
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Не удалось сохранить маршрут")
@@ -1423,6 +1441,7 @@ func _press_button() -> void:
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y - 0.06, 0.08)
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y, 0.2)
 	timer_left = ESCAPE_TIME
+	Dialogue.call_agent(self, ["call_escape"])
 	if map is AkademMap:
 		EndingSequence.request_bake()  # the baked cloud loads in the background while the clock runs
 	Audio.start_loop("siren_loop", -14.0)
@@ -1589,5 +1608,7 @@ func _finish(won: bool) -> void:
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car, true)
 	else:
+		if car.active:
+			_record_death("timeout")
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car if car.active else null, false)

@@ -22,7 +22,7 @@ var candidates: Array[Granny] = []
 var legs_shot := {} # spawn order -> physics tick when the second leg was shot
 var shot_target: Granny
 var spawn_t := 0.0
-var finish_t := 0.0
+var calling := false
 var wheel := false
 var age := 0.0
 var index := 0
@@ -73,12 +73,11 @@ func tick(dt: float, farewell_over: bool) -> void:
 	if busy():
 		return
 	if not hud.completed.has(false):
-		if farewell_over:
-			finish_t += dt
-			if finish_t >= 0.85:
-				player.rage = null
-				view.queue_free()
-				director.finish_mission()
+		if farewell_over and not calling:
+			calling = true
+			player.rage = null
+			hud.panel.hide()
+			Dialogue.call_agent(self, ["call_rage", "calm"], _calm)
 		return
 	spawn_t -= dt
 	if spawn_t <= 0:
@@ -88,6 +87,14 @@ func tick(dt: float, farewell_over: bool) -> void:
 		Game.hud.set_prompt("Вернитесь к горящей машине")
 	else:
 		Game.hud.set_prompt("")
+
+
+func _calm() -> void:
+	player.calm_down()
+	await get_tree().create_timer(0.72, false).timeout
+	if not player.is_dead:
+		view.queue_free()
+		director.finish_mission()
 
 
 func _reinforce() -> void:
@@ -171,8 +178,6 @@ func _shot(_part: String, g: Granny) -> void:
 func _complete(task: int) -> void:
 	hud.completed[task] = true
 	if not hud.completed.has(false):
-		hud.border.hide()
-		player.calm_down()   # Sonya is avenged
 		for g: Granny in director._living:
 			if g.wreck_target:
 				g.end_standoff()

@@ -372,7 +372,7 @@ func _start_talk() -> void:
 	director._marker.visible = false
 	Game.hud.set_objective("Ильдар!")
 	Game.hud.set_objective_sub("")
-	Dialogue.play(self, ["anton_dorm_1", "ildar_1", "ildar_2", "ildar_3", "ildar_4", "ildar_5"], _start_raid)
+	Dialogue.play(self, ["anton_dorm_1", "ildar_1", "ildar_2", "ildar_3", "ildar_4", "anton_dorm_no", "ildar_5"], _start_raid)
 
 
 func _start_raid() -> void:

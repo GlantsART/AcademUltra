@@ -150,6 +150,12 @@ func _run() -> void:
 	_check(_barricade_path_ok(dorm_kit), "grannies' paths go round the front barricade, through the gap on the left")
 	_check(_side_path_ok(dorm_kit), "from the right side they go round the far end of the wall, not past the corner")
 
+	_d.skip_intro(0)
+	_d._advance()
+	await _step(55)
+	_check(Game.hud._phone.visible and Game.hud._phone_text.text.contains("во дворе"), "yard call after the first arena")
+	await _skip_dialogue(_d)
+
 	# --- 2. алтарь
 	_d.skip_intro(2)
 	await _step(2)
@@ -212,6 +218,9 @@ func _run() -> void:
 	_check(is_instance_valid(ma) and ma.state == MissionAltar.St.DONE, "he takes the ticket")
 	await _skip_dialogue(ma)
 	await _step(3)
+	await _step(55)
+	_check(Game.hud._phone.visible and Game.hud._phone_text.text.contains("общаге"), "dorm call after collecting the ticket")
+	await _skip_dialogue(_d)
 	var md := _d.mission as MissionDorm
 	_check(_d.wp_index == 3 and md != null, "on to dormitory No.4", "wp=%d" % _d.wp_index)
 	if md == null:
@@ -351,6 +360,23 @@ func _run() -> void:
 	await _step(3)
 	_check(_d.wp_index == 4 and _d.mission is MissionBar, "the route goes on to Co.Mein", "wp=%d" % _d.wp_index)
 
+	var bar := _d.mission as MissionBar
+	_put(bar._kit.door_out)
+	await _step(3)
+	_check(Game.hud.subtitle_text().contains("Камин"), "Anton notices the bar")
+	await _skip_dialogue(bar)
+	bar.interact()
+	_p.global_position = bar._kit.drink_at
+	_p.velocity = Vector3.ZERO
+	bar.interact()
+	await _step(55)
+	_check(Game.hud.subtitle_text().contains("грех") and bar._gulps == 0, "glass raised before the first gulp")
+	await _skip_dialogue(bar)
+	await _step(135)
+	_check(bar.state == MissionBar.St.TIPSY and Game.hud.subtitle_text().contains("штормит"), "dizzy after the last gulp")
+	await _skip_dialogue(bar)
+	_p.sober_up(0.1)
+
 	# --- 4. билет утрачен
 	ticket.show()
 	_d.skip_intro(2)
@@ -374,6 +400,7 @@ func _run() -> void:
 		if _p.is_dead:
 			break
 		await _step(1)
+	_check(Game.deaths == 1, "one death counted for the failed mission")
 	_check(_p.is_dead and _death_cause == "fail" and ticket.get_parent() == thief, "a granny takes the ticket while he is away: game over",
 		"dead=%s cause=%s" % [_p.is_dead, _death_cause])
 	await _step(60 * 3)

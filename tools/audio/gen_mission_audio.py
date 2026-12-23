@@ -1,12 +1,6 @@
 #!/usr/bin/env python
-"""Sounds of stages 3-4: Anton's and Ildar's voices (from the raw TTS of gen_mission_voice.ps1), the minigun and
-Ildar's pistol.
-
-Usage:  powershell -File tools/audio/gen_mission_voice.ps1
-        python tools/audio/gen_mission_audio.py
-        python tools/audio/gen_mission_audio.py sounds pistol_shot   (only the named sounds)
-Writes game/assets/audio/voice/<id>.wav, game/assets/audio/minigun_*.wav, pistol_shot.wav and game/data/mission_lines.json
-({id: {speaker, text, file, duration}}). Deterministic; numpy + gen_audio.py helpers only.
+"""Postprocess mission dialogue from gen_mission_voice.ps1 and synthesize mission effects.
+Run python tools/audio/gen_mission_audio.py voice to rebuild only the dialogue.
 """
 import csv
 import json
@@ -25,40 +19,22 @@ LINES = os.path.join(HERE, "mission_lines.tsv")
 JSON_OUT = os.path.join(ga.ROOT, "game", "data", "mission_lines.json")
 
 
-def resample(x, sr, factor):
-    """To 44.1 kHz, stretched by `factor` (>1: slower and lower)."""
-    n_out = int(len(x) * SR / sr * factor)
-    return np.interp(np.linspace(0, len(x) - 1, n_out), np.arange(len(x)), x)
-
-
-def anton(x, sr, seed):
-    x = resample(x, sr, 0.95)                      # a little higher and quicker: young
-    x = hp(lp(x, 9000), 90)
-    x = x / (np.max(np.abs(x)) + 1e-9)
-    return reverb(x, 0.35, 0.08, 6000, seed)       # outdoors between the houses: a short, faint echo
-
-
-def ildar(x, sr, seed):
-    x = resample(x, sr, 1.06)                      # lower, slower: he is fading
-    x = lp(x, 4200)
-    n = len(x)
-    t = T(n)
-    env = lp(np.abs(x), 25)
-    env = env / (np.max(env) + 1e-9)
-    shake = 1.0 - 0.14 * (0.5 + 0.5 * np.sin(2 * np.pi * 5.2 * t + 1.3))      # weak, trembling voice
-    breath = bp(white(n, rngs(seed)), 600, 3500) * (0.05 + 0.22 * env)       # breathy
-    y = x / (np.max(np.abs(x)) + 1e-9) * shake + breath * 0.5
-    return reverb(y, 0.3, 0.06, 5000, seed)
-
-
-def sonya(x, sr, seed, shout):
-    x = hp(resample(x, sr, 0.92), 120)
-    x /= np.max(np.abs(x)) + 1e-9
-    x = np.tanh((2.3 if shout else 1.6) * (x + 0.35 * bp(x, 1400, 3800)))
-    if shout:
-        x = np.pad(x, (0, N(0.32)))
-        x[N(0.16):] += x[:-N(0.16)] * 0.24
-    return reverb(x, 0.55, 0.16 if shout else 0.065, 6600, seed)
+def process_take(x, row, seed):
+    speaker = row["speaker"]
+    mood = row["mood"]
+    x = norm(x)
+    if speaker == "agent":
+        return ga.phone_fx(x, seed)
+    if speaker == "ildar":
+        # A soft, unsteady exhale following the strength of the voice.
+        envelope = lp(abs(x), 24)
+        breath = bp(white(len(x), rngs(seed)), 650, 3800) * envelope
+        return lp(x, 6500) * (1 + .045*np.sin(32*T(len(x)))) + .18*breath
+    if speaker == "anton":
+        x = x - .38*lp(x, 330, 2)
+    if mood in ("anger", "shout", "scold"):
+        x = sat(x + .35*bp(x, 1300, 3600), 2.2 if mood == "anger" else 1.65)
+    return hp(x, 85)
 
 
 def voices():
@@ -72,16 +48,12 @@ def voices():
         if not os.path.exists(src):
             raise SystemExit(f"missing {src}: run tools/audio/gen_mission_voice.ps1 first")
         x, sr = read_wav(src)
-        if lid.startswith("rescue_"):
-            # Trim SAPI's variable pauses so the cutscene can cue motion on the voice.
-            voiced = np.flatnonzero(np.abs(x) > np.max(np.abs(x)) * 0.008)
-            x = x[max(0, voiced[0] - sr // 40):voiced[-1] + sr // 20]
-        if speaker == "sonya":
-            y = sonya(x, sr, 700 + i, lid == "rescue_duck")
-        else:
-            y = ildar(x, sr, 700 + i) if speaker == "ildar" else anton(x, sr, 700 + i)
-        y = np.concatenate([np.zeros(N(0.08)), y, np.zeros(N(0.15))])
-        y = norm(fade(y, 0.01, 0.08), -3.0 if speaker == "ildar" else -2.0)
+        assert sr == SR, f"Regenerate {lid} at {SR} Hz"
+        y = process_take(x, row, 700 + i)
+        y = np.pad(y, (N(.035), N(.065)))
+        y = norm(fade(y, .01, .06), -1.5)
+        target = {"weak": -19, "sad": -18, "anger": -15, "shout": -15}.get(row["mood"], -17)
+        y *= min(1.0, 10 ** (target / 20) / max(np.sqrt(np.mean(y ** 2)), 1e-9))
         write_wav(os.path.join(ga.VOICE_OUT, lid + ".wav"), y)
         out[lid] = {"speaker": speaker, "text": row["subtitle"], "file": f"res://assets/audio/voice/{lid}.wav",
                     "duration": round(len(y) / SR, 3)}
