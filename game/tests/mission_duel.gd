@@ -228,6 +228,7 @@ func run() -> void:
 	check(hit.get("collider") in shooter.hitboxes.values(), "clear shooting line to launcher")
 	p.weapons.switch_to(1)
 	await wait_frames(28)
+	seed(12)   # the AK spread is random: without this the kill sometimes takes longer than the loop
 	Input.action_press("fire")
 	for i in 120:
 		if not shooter.is_alive():

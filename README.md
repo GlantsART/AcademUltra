@@ -325,6 +325,7 @@ godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --l
 godot --headless --fixed-fps 60 --path game res://tests/mission_yarche.tscn
 godot --headless --fixed-fps 60 --path game res://tests/yarche_balance.tscn
 godot --headless --path game --script res://tests/duel_balance.gd
+godot --headless --path game res://tests/duel_pose.tscn   # удары бабки: кулак, корпус, шаги; -- --strips=папка рисует раскадровки
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=drone
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=ground
 godot --headless --fixed-fps 60 --path game res://tests/cheese_drone.tscn -- --case=landing

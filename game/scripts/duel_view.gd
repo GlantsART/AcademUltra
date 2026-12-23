@@ -1,5 +1,5 @@
 extends Node3D
-## First-person gloves and boot, and the champion's rigid GLB limbs.
+## First-person gloves and boot, and the cheering crowd. The champion moves in duel_rig.gd.
 const Duel := preload("res://scripts/duel.gd")
 const M := Duel.Move
 var gloves: Array[MeshInstance3D] = []
@@ -82,38 +82,3 @@ static func spectator(g: Granny, dt: float, t: float, player_pos: Vector3) -> vo
 		var tr: Transform3D = g.rest[arm]
 		var angle := lerpf(0.12 + (cheer * 2.18 if arm == "Arm_L" else 0.0), 1.72, shove)
 		g.parts[arm].transform = Transform3D(Basis(Vector3.RIGHT, angle) * tr.basis, tr.origin)
-
-
-static func opponent(g: Granny, f: Duel.Fighter, dt: float, speed: float) -> void:
-	g._animate(dt, speed)
-	var swing := f.swing()
-	var charge := minf(f.age / Duel.CHARGE_TIME, 1.0) if f.action == M.CHARGE else 0.0
-	var lean := -0.16 - swing * 0.29
-	if f.action == M.STUN:
-		lean = 0.36 * (1.0 - f.age / f.duration)
-	elif f.action == M.KICK:
-		lean = 0.22
-	var prep := smoothstep(0.0, 0.2, f.age) * (1.0 - swing) if f.action == M.JAB and not f.landed else 0.0
-	var twist := charge * 0.84 - prep * 0.46 - swing * (0.67 if f.action == M.HEAVY else -0.45)
-	var torso: Transform3D = g.rest.Torso
-	g.parts.Torso.transform = Transform3D(Basis.from_euler(Vector3(lean, twist, 0)) * torso.basis, torso.origin)
-	for left in [false, true]:
-		var key := "Arm_L" if left else "Arm_R"
-		var s := -1.0 if left else 1.0
-		var tr: Transform3D = g.rest[key]
-		var palm := Vector3(s * 0.14, -0.43, -0.17)
-		var end := Vector3(-s * 0.13, 0.02, -0.34)
-		if f.action == M.GUARD:
-			end = Vector3(-s * 0.19, 0.28, -0.28)
-		elif left and prep > 0 and swing == 0:
-			end = end.lerp(Vector3(-0.28, 0.21, -0.12), prep)
-		elif not left and charge > 0:
-			end = end.lerp(Vector3(0.26, 0.29, 0.1), charge)
-		elif (left and f.action == M.JAB) or (not left and f.action in [M.HEAVY, M.COUNTER]):
-			end = end.lerp(Vector3(-s * 0.2, 0.19, -0.84), swing)
-		tr.basis = Basis(Quaternion(palm.normalized(), end.normalized())).scaled(Vector3.ONE * end.length() / palm.length())
-		g.parts[key].transform = tr
-	if f.action == M.KICK:
-		var leg: Transform3D = g.rest.Leg_R
-		var lift := smoothstep(0.0, f.windup, f.age) * (1 - smoothstep(f.windup, f.windup + 0.35, f.age))
-		g.parts.Leg_R.transform = Transform3D(Basis(Vector3.RIGHT, 0.86 * lift + 0.89 * swing) * leg.basis, leg.origin)

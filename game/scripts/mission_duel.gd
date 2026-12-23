@@ -2,6 +2,7 @@ extends Node
 ## The ride hands off here only once Anton reaches the front steps.
 const Duel := preload("res://scripts/duel.gd")
 const View := preload("res://scripts/duel_view.gd")
+const Rig := preload("res://scripts/duel_rig.gd")
 const SonyaRescue := preload("res://scripts/sonya_rescue.gd")
 const Rage := preload("res://scripts/mission_rage.gd")
 const M := Duel.Move
@@ -26,6 +27,7 @@ var player: Player
 var center: Vector3
 var front: Vector3
 var boss: Granny
+var rig: Rig
 var ring: Array[Granny] = []
 var duel := Duel.new()
 var view := View.new()
@@ -210,6 +212,7 @@ func _surround() -> void:
 	boss.model.scale = Vector3.ONE * 1.13
 	boss.set_physics_process(false)
 	boss.look_at(center)
+	rig = Rig.new(boss)
 
 
 func _fight() -> void:
@@ -264,12 +267,13 @@ func step(dt: float) -> void:
 			_fall(dt)
 			return
 		Stage.INTRO:
-			boss._animate(dt, 0.0)
+			rig.talk(dt)
 			if dialogue_done:
 				_fight()
 		Stage.FIGHT:
 			_box(dt, wish)
 		Stage.DOWN:
+			rig.fall(dt)
 			_finish_step(dt, wish)
 	if not player.is_dead:
 		player._bob_t += dt * wish.length() * 4.0
@@ -336,7 +340,7 @@ func _box(dt: float, wish: Vector3) -> void:
 	boss.global_position = center + (pos - center).limit_length(RADIUS - 0.2)
 	dist = Director._flat_dist(boss.global_position, player.global_position)
 	boss.look_at(boss.global_position + dir)
-	View.opponent(boss, b, dt, walk.length())
+	rig.fight(b, dt, walk, player.eye_position())
 	view.pose(dt, h)
 	var face := (-player.global_basis.z).dot(-dir) > 0.55 and absf(player._pitch) < 1.12
 	if h.strikes():
@@ -414,8 +418,6 @@ func _down() -> void:
 	# Keep her real hitboxes with the fallen limbs. No automatic corpse timer.
 	if (boss.global_position + boss.global_basis.z * 1.9).distance_to(center) > RADIUS:
 		boss.look_at(boss.global_position + (boss.global_position - center))
-	for part in boss.parts:
-		boss.parts[part].transform = boss.rest[part]
 	var tw := boss.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_property(boss.model, "rotation:x", PI / 2, 0.56)
 	tw.parallel().tween_property(boss.model, "position:y", 0.24, 0.56)
