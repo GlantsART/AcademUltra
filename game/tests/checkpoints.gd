@@ -1,5 +1,5 @@
 extends SceneTree
-## Run with --script res://tests/checkpoints.gd -- --mission=4 --fight (or 3, 5, scooter).
+## Run with --script res://tests/checkpoints.gd -- --mission=4 --fight (or 3, 5, scooter, wreck).
 var game
 var failures := 0
 
@@ -14,6 +14,7 @@ func check(ok: bool, label: String):
 func settle():
 	for i in 20:
 		await process_frame
+	game.player.invulnerable_until = INF   # the grannies must not kill him before the test does
 	for i in 900:
 		if game.map.is_nav_ready:
 			return
@@ -34,11 +35,30 @@ func retry(label: String):
 	check(game.player.global_position.distance_to(pos) < 2.0, label + " location")
 	check((game.player.vehicle != null) == snapshot.get("riding", false), label + " vehicle")
 
+## The rage tasks end at the wreck, 145 m from their route point: he comes back there, not to the duel's square.
+func after_wreck():
+	game = root.get_node("Game")
+	change_scene_to_file("res://scenes/main.tscn")
+	await scene_changed
+	await settle()
+	load("res://scripts/story_start.gd").rage(game.director)
+	await physics_frame
+	var wreck: Vector3 = game.player.global_position
+	game.director.finish_mission()
+	check(game.respawn.wp == 7 and not game.respawn.reached, "the way to the store begins")
+	await retry("after the tasks")
+	check(game.player.global_position.distance_to(wreck) < 5.0, "back at the wreck")
+	print("CHECKPOINT FAILURES ", failures)
+	await load("res://tests/test_exit.gd").quit(self, failures, game.player)
+
 func run():
 	var launch := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--mission="):
 			launch = arg.trim_prefix("--mission=")
+	if launch == "wreck":
+		await after_wreck()
+		return
 	var stages := {"1": 0, "2": 1, "3": 2, "4": 3, "5": 4, "scooter": 5, "6": 6, "7": 6, "yarche": 7}
 	if not stages.has(launch):
 		printerr("Specify a route mission")

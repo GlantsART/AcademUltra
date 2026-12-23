@@ -636,9 +636,11 @@ func _save_route(completed_previous := false) -> void:
 	if Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
-	if completed_previous:
+	var previous: Dictionary = map.waypoints[wp_index - 1] if completed_previous else {}
+	if int(previous.get("arena_kills", 0)) > 0 and not previous.has("mission"):
 		# A last kill from a distance must not move the checkpoint out of the cleared area.
-		var center := MapBuilder.v3(map.waypoints[wp_index - 1].pos)
+		# Story stages end where Anton finishes them: the last one at the wreck, far from its route point.
+		var center := MapBuilder.v3(previous.pos)
 		if _flat_dist(pos, center) > 30.0:
 			var toward := center.direction_to(Vector3(pos.x, center.y, pos.z))
 			var nearby := StoryStart.free_spot(player, center + toward * 8.0, toward, false)

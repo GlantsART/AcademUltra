@@ -322,6 +322,9 @@ godot --path game res://tests/combat_smoke.tscn
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
+godot --headless --path game res://tests/playthrough.tscn -- --from=0 --to=6            # бот проходит маршрут пешком: застревания, спавн, бои
+godot --headless --path game res://tests/playthrough.tscn -- --from=rage --die=35       # дорога к «Ярче!»: группы бабок, смерть и возврат
+godot --headless --fixed-fps 60 --path game --script res://tests/checkpoints.gd -- --mission=wreck   # чекпоинты (1–6, scooter, yarche, wreck)
 godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --test
 godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --lose
 godot --headless --fixed-fps 60 --path game res://tests/mission_yarche.tscn
