@@ -368,6 +368,7 @@ func tick(delta: float) -> void:
 
 
 func _start_talk() -> void:
+	director.reach_mission()
 	state = St.TALK
 	director._marker.visible = false
 	Game.hud.set_objective("Ильдар!")

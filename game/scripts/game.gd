@@ -70,7 +70,7 @@ func is_playing() -> bool:
 
 
 var continuing := false
-## Where the current run comes back after a death: the start of the mission being played. Empty: a new game.
+## Last route checkpoint: the place where the player finished an objective or reached a mission.
 var respawn := {}
 const SAVE := "user://route.json"
 

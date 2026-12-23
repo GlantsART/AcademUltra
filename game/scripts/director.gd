@@ -18,6 +18,7 @@ const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from thi
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
+const STORE_APPROACH_RADIUS := 55.0
 const STORE_CAPTURE_RADIUS := 5.0
 const STORE_DEFENSE_RADIUS := 2.5
 const AVENUE_GROUPS := [3, 2, 4, 1]
@@ -45,6 +46,7 @@ var _living: Array[Granny] = []
 var _cells: Dictionary[Vector2i, Array] = {}
 var _spawn_order := 0
 var wp_index := 0
+var _mission_reached := false
 var arena_active := false
 var arena_kills := 0
 var arena_target := 0
@@ -142,13 +144,14 @@ func _ready() -> void:
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
 		_front_cleared = saved.front
-		if died:
+		_mission_reached = saved.get("reached", false) == true
+		if died and (saved.has("rage") or saved.has("escape")):
 			_come_back(saved)
 		else:
 			_end_intro(int(saved.wp))
 
 
-## After a death: right before the mission he died in, not where the previous one ended.
+## Resume the two late-game sequences that have their own restart points.
 func _come_back(saved: Dictionary) -> void:
 	var wp := int(saved.wp)
 	set_process(false)
@@ -158,15 +161,9 @@ func _come_back(saved: Dictionary) -> void:
 	if saved.has("rage"):
 		StoryStart.rage(self)
 		return
-	if saved.has("escape"):
-		StoryStart.at_escape(self)
-	elif _front_cleared:
-		StoryStart.at_button(self)
-	elif not (wp < map.waypoints.size() and map.waypoints[wp]["id"] == "ilyich"):   # the ride starts at the scooter, where he was
-		StoryStart.at_mission(self, wp)
+	StoryStart.at_escape(self)
 	_end_intro(wp)
-	if saved.has("escape"):
-		_press_button()
+	_press_button()
 
 
 # ------------------------------------------------------------------ intro phone call
@@ -333,6 +330,17 @@ func _update_mutter() -> void:
 func _route_logic() -> void:
 	if wp_index >= map.waypoints.size():
 		return
+	var wp: Dictionary = map.waypoints[wp_index]
+	if not _mission_reached and mission == null:
+		if _is_store_wp():
+			if _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
+				reach_mission()
+		elif int(wp.get("arena_kills", 0)) > 0 or wp.get("id") == "dom_uchenyh":
+			var radius := float(wp.get("radius", 12.0))
+			if int(wp.get("meeting", 0)) > 0:
+				radius = maxf(radius, MEETING_NOTICE)
+			if _flat_dist(player.global_position, MapBuilder.v3(wp.pos)) < radius:
+				reach_mission()
 	if arena_active:
 		# no granny counter: the point is clear when every one of them is dead
 		if arena_budget <= 0 and _arena_alive_count() == 0:
@@ -354,7 +362,7 @@ func _route_logic() -> void:
 	if mission:
 		return   # the story stage runs the point itself
 	if _is_store_wp() and not _front_cleared:
-		if not _store_seen and _flat_dist(player.global_position, map.yarche_door) < 55.0:
+		if not _store_seen and _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
 			_store_seen = true
 			Dialogue.play(self, ["store_seen"])
 		if raid.alive_count() == 0:
@@ -378,7 +386,6 @@ func _route_logic() -> void:
 			else:
 				Game.hud.set_objective_sub("%d м" % int(distance))
 		return
-	var wp: Dictionary = map.waypoints[wp_index]
 	if bool(wp.get("ride", false)):
 		_ride_prompt()
 	var pos := MapBuilder.v3(wp["pos"])
@@ -426,7 +433,6 @@ func start_duel(skip_intro_lines := false) -> void:
 	mission = preload("res://scripts/mission_duel.gd").new()
 	add_child(mission)
 	mission.begin(self, center, toward, skip_intro_lines)
-	_save_route()
 
 
 func _show_clear_objective() -> void:
@@ -603,6 +609,7 @@ func finish_mission() -> void:
 func _advance() -> void:
 	var previous := String(map.waypoints[wp_index].get("id", ""))
 	wp_index += 1
+	_mission_reached = false
 	_show_waypoint()
 	match previous:
 		"tsvetnoy_stop":
@@ -611,12 +618,19 @@ func _advance() -> void:
 			Dialogue.call_agent(self, ["call_dorm"])
 
 
-## Shows the current waypoint; past the last one the button phase starts instead.
+## Keep the last completion point until the player reaches the current mission.
+func reach_mission() -> void:
+	if _mission_reached:
+		return
+	_mission_reached = true
+	_save_route()
+
+
 func _save_route() -> void:
 	if not OS.get_cmdline_user_args().is_empty() or Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
-	Game.respawn = {"wp":wp_index,"front":_front_cleared,
+	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
 		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time}
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
@@ -628,6 +642,7 @@ func _save_route() -> void:
 		push_warning("Не удалось обновить сохранение")
 
 
+## Shows the current waypoint; past the last one the button phase starts instead.
 func _show_waypoint() -> void:
 	_save_route()
 	if wp_index >= map.waypoints.size():

@@ -151,6 +151,7 @@ func _spawn_guards() -> void:
 
 
 func _start_reading() -> void:
+	director.reach_mission()
 	state = St.READING
 	director._marker.visible = false
 	Game.hud.set_objective("Что это на алтаре?")

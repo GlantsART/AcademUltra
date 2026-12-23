@@ -89,6 +89,7 @@ func tick(delta: float) -> void:
 		St.APPROACH:
 			var d := _flat(pos, _kit["door_out"])
 			if not _noticed and d < 19.0:
+				director.reach_mission()
 				_noticed = true
 				Dialogue.play(self, ["bar_enter"])
 			Game.hud.set_objective_sub("%d м" % int(d))
@@ -137,6 +138,7 @@ func interact() -> bool:
 
 
 func _open_door() -> void:
+	director.reach_mission()
 	state = St.INSIDE
 	var hinge: Node3D = _kit["door"]
 	for c in hinge.find_children("*", "CollisionShape3D", true, false):
