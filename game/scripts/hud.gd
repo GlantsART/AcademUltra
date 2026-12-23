@@ -463,12 +463,14 @@ func set_arrow(on: bool, angle: float, dist: float) -> void:
 
 
 func show_phone_ringing() -> void:
+	_phone_name.text = "СПЕЦАГЕНТ"
 	_phone.visible = true
 	_phone_text.text = "Входящий звонок…\n[E] — ответить"
 	_phone_skip.visible = false
 
 
-func show_phone_line(text: String) -> void:
+func show_phone_line(text: String, speaker: String) -> void:
+	_phone_name.text = speaker
 	_phone.visible = true
 	_phone_text.text = text
 	_phone_skip.visible = true

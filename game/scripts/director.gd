@@ -193,7 +193,7 @@ func _process_intro(delta: float) -> void:
 		skip_intro()
 		return
 	var line: Dictionary = _intro_lines[_intro_i]
-	if _intro_t > float(line.get("duration", 4.0)) + 0.35:
+	if _intro_t > float(line.get("duration", 4.0)) + float(line.get("pause", 0.35)):
 		_next_line()
 
 
@@ -208,7 +208,7 @@ func _next_line() -> void:
 	if f != "":
 		var snd := f.trim_prefix("res://assets/audio/").trim_suffix(".wav")
 		Audio.play(snd, 0.0, 0.0)
-	Game.hud.show_phone_line(String(line.get("text", "")))
+	Game.hud.show_phone_line(String(line.get("text", "")), String(line.get("speaker", "СПЕЦАГЕНТ")))
 
 
 ## Ends the phone call at once (skip key, debug launch); stop_all kills the ambient loops, so they restart.

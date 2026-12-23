@@ -21,15 +21,16 @@ VOICE_OUT = os.path.join(OUT, "voice")
 TTS_DIR = os.path.join(HERE, "_tts")
 JSON_OUT = os.path.join(ROOT, "game", "data", "agent_lines.json")
 
-AGENT_LINES = [
-    "Антон? Слушай внимательно, времени мало.",
-    "Говорит спецагент. Фамилия не важна. Бабки Академгородка окончательно озверели и нападают на всех подряд.",
-    "Мирных жителей и студентов мы вывели из зоны поражения. В районе остались только они. И ты.",
-    "В магазине «Ярче» на другом конце района лежит детонатор. Бомба уже заложена.",
-    "Прорвись к магазину и нажми красную кнопку — пойдёт отсчёт. Потом садись в машину у входа и гони по шоссе из города.",
-    "У тебя дробовик и автомат. Патроны бесконечные, но магазин перезаряжай вовремя.",
-    "И главное: не подпускай их близко. Если бабка прыгает — уворачивайся рывком. Одно касание, и тебе конец.",
-    "Удачи, студент. Академ на тебя рассчитывает.",
+# Speaker, subtitle, pause before next line (seconds). Keep existing WAV IDs.
+INTRO_LINES = [
+    ("СПЕЦАГЕНТ", "Антон! Времени мало!", 0.19),
+    ("СПЕЦАГЕНТ", "Бабки Академа совсем обнаглели и нападают на всех подряд.", 0.23),
+    ("СПЕЦАГЕНТ", "Я спецагент и помогу тебе спасти родной дом от старой рухляди.", 0.26),
+    ("СПЕЦАГЕНТ", "Тебе нужно добраться до магазина «Ярче» и нажать на детонатор,", 0.06),
+    ("СПЕЦАГЕНТ", "который опустит на город ядовитый газ и убьёт бабок.", 0.24),
+    ("СПЕЦАГЕНТ", "Мирных жителей уже вывезли из города.", 0.2),
+    ("СПЕЦАГЕНТ", "Разберись с теми, кто будет тебе мешать.", 0.28),
+    ("АНТОН", "Понял!", 0.35),
 ]
 
 # ----------------------------------------------------------------- basics
@@ -1423,8 +1424,8 @@ def render(name, fn):
 # ---------------------------------------------------------------- voice post
 def phone_fx(x, seed):
     r = rngs(seed)
-    x = bp(x, 300, 3400, 3)
-    x = sat(x / (np.max(np.abs(x)) + 1e-9), 2.2)
+    x = bp(x, 165, 5500, 3)
+    x = sat(x / (np.max(np.abs(x)) + 1e-9), 1.65)
     n = len(x); t = T(n)
     noise = lp(white(n, r), 4000) * 0.012 + 0.004 * np.sin(2 * np.pi * 50 * t) + 0.002 * np.sin(2 * np.pi * 100 * t)
     for _ in range(int(n / SR * 2)):          # faint crackle
@@ -1440,12 +1441,11 @@ def process_voice():
     if os.path.exists(p):
         used = open(p, encoding="utf-8-sig").read().strip()
     fallback = False
-    for i, text in enumerate(AGENT_LINES, 1):
+    for i, (speaker, text, pause) in enumerate(INTRO_LINES, 1):
         src = os.path.join(TTS_DIR, f"agent_{i:02d}.wav")
         if os.path.exists(src):
             x, sr = read_wav(src)
-            # upsample to 44.1k, then pitch down ~8% by resampling (slightly slower, deeper)
-            n_out = int(len(x) * SR / sr * 1.08)
+            n_out = round(len(x) * SR / sr)
             x = np.interp(np.linspace(0, len(x) - 1, n_out), np.arange(len(x)), x)
             x = lp(x, 8000, 2)
         else:
@@ -1461,13 +1461,14 @@ def process_voice():
             x = glottal_voice(d, [(0, 110), (d / 2, 130), (d, 100)], [(0, "a"), (d / 3, "o"), (2 * d / 3, "e"), (d, "u")],
                               r, 0.05, (4, 0.02), 0.5, 1.5, np.clip(syl, 0, 1), 0.85, 0)
         x = x / (np.max(np.abs(x)) + 1e-9)
-        x = np.concatenate([np.zeros(N(0.12)), x, np.zeros(N(0.18))])
-        y = phone_fx(x, 600 + i)
+        x = np.concatenate([np.zeros(N(0.14 if i == 1 else 0.025)), x, np.zeros(N(0.06))])
+        y = phone_fx(x, 600 + i) if speaker == "СПЕЦАГЕНТ" else sat(x, 1.6)
         y = fade(y, 0.01, 0.06)
-        y = norm(y, -2.0)
+        y = norm(y, -1.5)
+        y *= min(1.0, 10 ** (-17 / 20) / max(np.sqrt(np.mean(y ** 2)), 1e-9))
         write_wav(os.path.join(VOICE_OUT, f"agent_{i:02d}.wav"), y)
         entries.append({"file": f"res://assets/audio/voice/agent_{i:02d}.wav", "text": text,
-                        "duration": round(len(y) / SR, 3)})
+                        "speaker": speaker, "pause": pause, "duration": round(len(y) / SR, 3)})
     os.makedirs(os.path.dirname(JSON_OUT), exist_ok=True)
     with open(JSON_OUT, "w", encoding="utf-8") as f:
         json.dump(entries, f, ensure_ascii=False, indent=2)
