@@ -1433,6 +1433,15 @@ def phone_fx(x, seed):
         noise[i:i + 20] += r.normal(0, 0.03, 20) * np.hanning(20)
     return x + bp(noise, 200, 3800)
 
+def anton_reply(x):
+    # "Понял!" — lift the stressed vowel and soften the steep fall on the last syllable.
+    t = np.arange(len(x)) / SR
+    rate = np.interp(t, [0, 0.06, 0.14, 0.21, 0.32, 0.39], [1.04, 1.07, 1.13, 1.12, 1.22, 1.25])
+    out_time = np.cumsum(1 / rate)
+    y = np.interp(np.arange(1, out_time[-1]), out_time, x)
+    return sat(y - 0.38 * lp(y, 330, 2), 1.1)
+
+
 def process_voice():
     os.makedirs(VOICE_OUT, exist_ok=True)
     entries = []
@@ -1461,8 +1470,10 @@ def process_voice():
             x = glottal_voice(d, [(0, 110), (d / 2, 130), (d, 100)], [(0, "a"), (d / 3, "o"), (2 * d / 3, "e"), (d, "u")],
                               r, 0.05, (4, 0.02), 0.5, 1.5, np.clip(syl, 0, 1), 0.85, 0)
         x = x / (np.max(np.abs(x)) + 1e-9)
+        if speaker == "АНТОН":
+            x = anton_reply(x)
         x = np.concatenate([np.zeros(N(0.14 if i == 1 else 0.025)), x, np.zeros(N(0.06))])
-        y = phone_fx(x, 600 + i) if speaker == "СПЕЦАГЕНТ" else sat(x, 1.6)
+        y = phone_fx(x, 600 + i) if speaker == "СПЕЦАГЕНТ" else x
         y = fade(y, 0.01, 0.06)
         y = norm(y, -1.5)
         y *= min(1.0, 10 ** (-17 / 20) / max(np.sqrt(np.mean(y ** 2)), 1e-9))
