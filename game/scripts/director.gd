@@ -148,7 +148,7 @@ func _ready() -> void:
 		if died and (saved.has("rage") or saved.has("escape")):
 			_come_back(saved)
 		else:
-			_end_intro(int(saved.wp))
+			_end_intro(int(saved.wp), saved.get("riding", false) == true)
 
 
 ## Resume the two late-game sequences that have their own restart points.
@@ -225,13 +225,18 @@ func skip_intro(start_index := 0) -> void:
 	_end_intro(start_index)
 
 
-func _end_intro(start_index := 0) -> void:
+func _end_intro(start_index := 0, resume_ride := false) -> void:
 	Audio.play("phone_hangup", -6.0, 0.0)
 	Game.hud.hide_phone()
 	phase = Phase.ROUTE
 	Game.set_state(Game.State.PLAY)
 	Audio.play_music("music_combat_loop", true, -11.0)
 	wp_index = start_index
+	if resume_ride and _is_ride_wp() and map.mission_props.has("bar"):
+		scooter = map.mission_props["bar"]["scooter"]
+		# ride() moves the rider 5 cm above the deck. Undo that offset on every retry.
+		scooter.follow(player.global_position - Vector3.UP * 0.05, player.rotation.y, 0.0, 0.0, 0.0)
+		player.ride(scooter)
 	_show_waypoint()
 
 
@@ -331,7 +336,8 @@ func _route_logic() -> void:
 	if wp_index >= map.waypoints.size():
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
-	if not _mission_reached and mission == null:
+	# Count the courtyard before the conversation. The bar has its own entrance trigger.
+	if not _mission_reached and (mission == null or mission is MissionDorm or mission is MissionAltar):
 		if _is_store_wp():
 			if _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
 				reach_mission()
@@ -610,7 +616,7 @@ func _advance() -> void:
 	var previous := String(map.waypoints[wp_index].get("id", ""))
 	wp_index += 1
 	_mission_reached = false
-	_show_waypoint()
+	_show_waypoint(true)
 	match previous:
 		"tsvetnoy_stop":
 			Dialogue.call_agent(self, ["call_yard"])
@@ -626,12 +632,26 @@ func reach_mission() -> void:
 	_save_route()
 
 
-func _save_route() -> void:
-	if not OS.get_cmdline_user_args().is_empty() or Game.main == null or get_tree().current_scene != Game.main:
+func _save_route(completed_previous := false) -> void:
+	if Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
+	if completed_previous:
+		# A last kill from a distance must not move the checkpoint out of the cleared area.
+		var center := MapBuilder.v3(map.waypoints[wp_index - 1].pos)
+		if _flat_dist(pos, center) > 30.0:
+			var toward := center.direction_to(Vector3(pos.x, center.y, pos.z))
+			var nearby := StoryStart.free_spot(player, center + toward * 8.0, toward, false)
+			if nearby != Vector3.INF:
+				pos = nearby
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
 		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time}
+	if player.vehicle and _is_ride_wp() and not _mission_reached:
+		Game.respawn["riding"] = true
+		Game.respawn["yaw"] = player.vehicle.global_rotation.y
+	# Command-line runs have their own in-memory checkpoint, never overwrite Continue.
+	if not OS.get_cmdline_user_args().is_empty():
+		return
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Не удалось сохранить маршрут")
@@ -643,8 +663,8 @@ func _save_route() -> void:
 
 
 ## Shows the current waypoint; past the last one the button phase starts instead.
-func _show_waypoint() -> void:
-	_save_route()
+func _show_waypoint(completed_previous := false) -> void:
+	_save_route(completed_previous)
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true

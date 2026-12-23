@@ -105,6 +105,11 @@ func reset_run() -> void:
 
 
 func restart() -> void:
+	# Keep the current map valid until the old scene finishes its last frame.
+	_reload_run.call_deferred()
+
+
+func _reload_run() -> void:
 	continuing = not respawn.is_empty()
 	reset_run()
-	get_tree().call_deferred("reload_current_scene")
+	get_tree().reload_current_scene()
