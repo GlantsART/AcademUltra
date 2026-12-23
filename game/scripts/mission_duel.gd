@@ -94,9 +94,8 @@ func tick(delta: float) -> void:
 			_push()
 	elif stage == Stage.LAUNCHER:
 		if not is_instance_valid(rescue.gunner) or not rescue.gunner.is_alive():
-			start_rage(rescue.car)
 			stage = Stage.GRIEF
-			rescue.mourn(func(): stage = Stage.RAGE)
+			rescue.mourn(func(): start_rage(rescue.car))
 	elif rage:
 		rage.tick(delta, stage == Stage.RAGE)
 

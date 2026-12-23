@@ -202,7 +202,7 @@ func body_half() -> Vector3:
 	return _body_half
 
 
-func enter() -> void:
+func enter(rolling := false) -> void:
 	active = true
 	_engaged = true
 	Breakables.ignore_by(self)
@@ -218,8 +218,9 @@ func enter() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_update_camera(0.0)
 	cam.make_current()
-	Audio.play("car_start", 0.0, 0.0)
-	_engine_snd = Audio.start_loop("car_engine_loop", -8.0)
+	if not rolling:
+		Audio.play("car_start", 0.0, 0.0)
+	_engine_snd = Audio.start_loop("car_engine_loop", -16.0 if rolling else -8.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:

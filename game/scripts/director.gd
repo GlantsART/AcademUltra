@@ -18,6 +18,7 @@ const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from thi
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
+const STORE_APPROACH_RADIUS := 55.0
 const STORE_CAPTURE_RADIUS := 5.0
 const STORE_DEFENSE_RADIUS := 2.5
 const AVENUE_GROUPS := [3, 2, 4, 1]
@@ -45,6 +46,7 @@ var _living: Array[Granny] = []
 var _cells: Dictionary[Vector2i, Array] = {}
 var _spawn_order := 0
 var wp_index := 0
+var _mission_reached := false
 var arena_active := false
 var arena_kills := 0
 var arena_target := 0
@@ -63,6 +65,7 @@ var scooter: Scooter = null     # the yellow scooter, once the bar stage has giv
 var _arena_wave_t := 0.0
 var _front_stage := false       # the running arena is the one in front of the store
 var raid: Raid
+var _store_seen := false
 var _front_cleared := false
 var _crowd_spawned := false
 var _despawn_t := 1.0
@@ -97,7 +100,14 @@ func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
 	car = c
 
 
+func _record_death(_cause: String) -> void:
+	Game.deaths += 1
+	if not Game.respawn.is_empty():
+		Game.respawn["deaths"] = Game.deaths
+
+
 func _ready() -> void:
+	player.died.connect(_record_death)
 	_marker = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.6
@@ -129,17 +139,19 @@ func _ready() -> void:
 		player.global_position = Vector3(saved.x,saved.y,saved.z)
 		player.set_look(saved.yaw)
 		player.controls_enabled = true
+		Game.deaths = int(saved.get("deaths", 0))
 		Game.kills = int(saved.kills)
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
 		_front_cleared = saved.front
-		if died:
+		_mission_reached = saved.get("reached", false) == true
+		if died and (saved.has("rage") or saved.has("escape")):
 			_come_back(saved)
 		else:
-			_end_intro(int(saved.wp))
+			_end_intro(int(saved.wp), saved.get("riding", false) == true)
 
 
-## After a death: right before the mission he died in, not where the previous one ended.
+## Resume the two late-game sequences that have their own restart points.
 func _come_back(saved: Dictionary) -> void:
 	var wp := int(saved.wp)
 	set_process(false)
@@ -149,15 +161,9 @@ func _come_back(saved: Dictionary) -> void:
 	if saved.has("rage"):
 		StoryStart.rage(self)
 		return
-	if saved.has("escape"):
-		StoryStart.at_escape(self)
-	elif _front_cleared:
-		StoryStart.at_button(self)
-	elif not (wp < map.waypoints.size() and map.waypoints[wp]["id"] == "ilyich"):   # the ride starts at the scooter, where he was
-		StoryStart.at_mission(self, wp)
+	StoryStart.at_escape(self)
 	_end_intro(wp)
-	if saved.has("escape"):
-		_press_button()
+	_press_button()
 
 
 # ------------------------------------------------------------------ intro phone call
@@ -193,7 +199,7 @@ func _process_intro(delta: float) -> void:
 		skip_intro()
 		return
 	var line: Dictionary = _intro_lines[_intro_i]
-	if _intro_t > float(line.get("duration", 4.0)) + 0.35:
+	if _intro_t > float(line.get("duration", 4.0)) + float(line.get("pause", 0.35)):
 		_next_line()
 
 
@@ -208,7 +214,7 @@ func _next_line() -> void:
 	if f != "":
 		var snd := f.trim_prefix("res://assets/audio/").trim_suffix(".wav")
 		Audio.play(snd, 0.0, 0.0)
-	Game.hud.show_phone_line(String(line.get("text", "")))
+	Game.hud.show_phone_line(String(line.get("text", "")), String(line.get("speaker", "СПЕЦАГЕНТ")))
 
 
 ## Ends the phone call at once (skip key, debug launch); stop_all kills the ambient loops, so they restart.
@@ -219,13 +225,18 @@ func skip_intro(start_index := 0) -> void:
 	_end_intro(start_index)
 
 
-func _end_intro(start_index := 0) -> void:
+func _end_intro(start_index := 0, resume_ride := false) -> void:
 	Audio.play("phone_hangup", -6.0, 0.0)
 	Game.hud.hide_phone()
 	phase = Phase.ROUTE
 	Game.set_state(Game.State.PLAY)
 	Audio.play_music("music_combat_loop", true, -11.0)
 	wp_index = start_index
+	if resume_ride and _is_ride_wp() and map.mission_props.has("bar"):
+		scooter = map.mission_props["bar"]["scooter"]
+		# ride() moves the rider 5 cm above the deck. Undo that offset on every retry.
+		scooter.follow(player.global_position - Vector3.UP * 0.05, player.rotation.y, 0.0, 0.0, 0.0)
+		player.ride(scooter)
 	_show_waypoint()
 
 
@@ -324,6 +335,18 @@ func _update_mutter() -> void:
 func _route_logic() -> void:
 	if wp_index >= map.waypoints.size():
 		return
+	var wp: Dictionary = map.waypoints[wp_index]
+	# Count the courtyard before the conversation. The bar has its own entrance trigger.
+	if not _mission_reached and (mission == null or mission is MissionDorm or mission is MissionAltar):
+		if _is_store_wp():
+			if _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
+				reach_mission()
+		elif int(wp.get("arena_kills", 0)) > 0 or wp.get("id") == "dom_uchenyh":
+			var radius := float(wp.get("radius", 12.0))
+			if int(wp.get("meeting", 0)) > 0:
+				radius = maxf(radius, MEETING_NOTICE)
+			if _flat_dist(player.global_position, MapBuilder.v3(wp.pos)) < radius:
+				reach_mission()
 	if arena_active:
 		# no granny counter: the point is clear when every one of them is dead
 		if arena_budget <= 0 and _arena_alive_count() == 0:
@@ -345,6 +368,9 @@ func _route_logic() -> void:
 	if mission:
 		return   # the story stage runs the point itself
 	if _is_store_wp() and not _front_cleared:
+		if not _store_seen and _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
+			_store_seen = true
+			Dialogue.play(self, ["store_seen"])
 		if raid.alive_count() == 0:
 			var door_distance := _flat_dist(player.global_position, map.yarche_door)
 			if door_distance > STORE_DEFENSE_RADIUS:
@@ -366,7 +392,6 @@ func _route_logic() -> void:
 			else:
 				Game.hud.set_objective_sub("%d м" % int(distance))
 		return
-	var wp: Dictionary = map.waypoints[wp_index]
 	if bool(wp.get("ride", false)):
 		_ride_prompt()
 	var pos := MapBuilder.v3(wp["pos"])
@@ -414,7 +439,6 @@ func start_duel(skip_intro_lines := false) -> void:
 	mission = preload("res://scripts/mission_duel.gd").new()
 	add_child(mission)
 	mission.begin(self, center, toward, skip_intro_lines)
-	_save_route()
 
 
 func _show_clear_objective() -> void:
@@ -589,17 +613,45 @@ func finish_mission() -> void:
 
 
 func _advance() -> void:
+	var previous := String(map.waypoints[wp_index].get("id", ""))
 	wp_index += 1
-	_show_waypoint()
+	_mission_reached = false
+	_show_waypoint(true)
+	match previous:
+		"tsvetnoy_stop":
+			Dialogue.call_agent(self, ["call_yard"])
+		"ngu_new":
+			Dialogue.call_agent(self, ["call_dorm"])
 
 
-## Shows the current waypoint; past the last one the button phase starts instead.
-func _save_route() -> void:
-	if not OS.get_cmdline_user_args().is_empty() or Game.main == null or get_tree().current_scene != Game.main:
+## Keep the last completion point until the player reaches the current mission.
+func reach_mission() -> void:
+	if _mission_reached:
+		return
+	_mission_reached = true
+	_save_route()
+
+
+func _save_route(completed_previous := false) -> void:
+	if Game.main == null or get_tree().current_scene != Game.main:
 		return
 	var pos := player.global_position
-	Game.respawn = {"wp":wp_index,"front":_front_cleared,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}
+	if completed_previous:
+		# A last kill from a distance must not move the checkpoint out of the cleared area.
+		var center := MapBuilder.v3(map.waypoints[wp_index - 1].pos)
+		if _flat_dist(pos, center) > 30.0:
+			var toward := center.direction_to(Vector3(pos.x, center.y, pos.z))
+			var nearby := StoryStart.free_spot(player, center + toward * 8.0, toward, false)
+			if nearby != Vector3.INF:
+				pos = nearby
+	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time}
+	if player.vehicle and _is_ride_wp() and not _mission_reached:
+		Game.respawn["riding"] = true
+		Game.respawn["yaw"] = player.vehicle.global_rotation.y
+	# Command-line runs have their own in-memory checkpoint, never overwrite Continue.
+	if not OS.get_cmdline_user_args().is_empty():
+		return
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Не удалось сохранить маршрут")
@@ -610,8 +662,9 @@ func _save_route() -> void:
 		push_warning("Не удалось обновить сохранение")
 
 
-func _show_waypoint() -> void:
-	_save_route()
+## Shows the current waypoint; past the last one the button phase starts instead.
+func _show_waypoint(completed_previous := false) -> void:
+	_save_route(completed_previous)
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true
@@ -1423,6 +1476,7 @@ func _press_button() -> void:
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y - 0.06, 0.08)
 	tw.tween_property(map.red_button, "position:y", map.red_button.position.y, 0.2)
 	timer_left = ESCAPE_TIME
+	Dialogue.call_agent(self, ["call_escape"])
 	if map is AkademMap:
 		EndingSequence.request_bake()  # the baked cloud loads in the background while the clock runs
 	Audio.start_loop("siren_loop", -14.0)
@@ -1589,5 +1643,7 @@ func _finish(won: bool) -> void:
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car, true)
 	else:
+		if car.active:
+			_record_death("timeout")
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car if car.active else null, false)

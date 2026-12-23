@@ -1,6 +1,6 @@
 extends Node
 ## Интеграционный тест финала: кнопка → «Нива» → Director._finish(won), одна петля до результата.
-## Проверяет отсчёт 3/2/1, детонацию (3 с), WON (+7.5 с), надпись, камеру, шейдер взрыва, лес, дороги, снег и route.json.
+## Проверяет отсчёт 3/2/1, детонацию (3 с), эпилог и статистику, надпись, камеру, шейдер взрыва, лес, дороги, снег и route.json.
 ## Коды: 0 — PASS, 1 — провалы, 2 — лимит времени. Режим обязателен (иначе Director._save_route пишет route.json):
 ##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --escape-win
 ##   godot --headless --fixed-fps 60 --path game res://tests/ending_sequence.tscn -- --timeout-loss
@@ -193,6 +193,10 @@ func _loop(map: MapBuilder) -> void:
 	var seq: Array = []
 	var clock := 0.0
 	var boom := -1.0
+	var driving := false
+	var phone_seen := false
+	var vow_seen := false
+	var braking := false
 	var won_at := -1.0
 	var cap_at := -1.0
 	var ending: EndingSequence = null
@@ -221,6 +225,16 @@ func _loop(map: MapBuilder) -> void:
 				_plan(pending, "%02d_detonation_plus_%.2fs" % [i + 1, CAPTURE_TIMES[i]], clock + CAPTURE_TIMES[i])
 		if mid < 0 and boom >= 0.0 and clock - boom >= 1.0:
 			mid = ending.destroyed_count
+		if _win and ending.car.active and ending.car.cam.current:
+			if not driving:
+				_expect(Game.state == Game.State.ENDING and Game.hud._big.text.is_empty(), "статистика скрыта до финала")
+				Input.action_press("move_back")
+				driving = true
+			if ending.car.linear_velocity.length() < 12.0:
+				braking = true
+				Input.action_release("move_back")
+			phone_seen = phone_seen or Game.hud._phone_text.text.contains("НГТУ")
+			vow_seen = vow_seen or Game.hud.subtitle_text().contains("отомщу")
 		if won_at < 0.0 and Game.state == Game.State.WON:
 			won_at = clock
 		if cap_at < 0.0 and String(Game.hud._big.text) == _text:
@@ -229,7 +243,7 @@ func _loop(map: MapBuilder) -> void:
 		while not pending.is_empty() and clock >= float((pending[0] as Array)[1]):
 			await RenderingServer.frame_post_draw
 			_save_shot(String((pending.pop_front() as Array)[0]))
-		if clock >= BOOM_AT + BLAST_AT + 4.0 and pending.is_empty():
+		if (clock > 60.0 or (won_at > 0 and clock > won_at + 4.0)) and pending.is_empty():
 			break
 	if _done:
 		return
@@ -245,12 +259,18 @@ func _loop(map: MapBuilder) -> void:
 	_expect(endings == 1, "ровно один EndingSequence в сцене: %d" % endings)
 	_expect(seq == COUNTDOWN, "отсчёт 3/2/1: %s" % str(seq))
 	_expect(absf(boom - BOOM_AT) <= TOL, "детонация через 3 с после старта: %.3f" % boom)
-	_expect(absf(won_at - boom - BLAST_AT) <= TOL, "WON через 7.5 с после детонации: %.3f" % (won_at - boom))
+	if _win:
+		Input.action_release("move_back")
+		_expect(driving and braking and absf(ending.car.global_position.y) < 1.0, "машина на трассе, тормоза работают")
+		_expect(phone_seen and vow_seen and won_at > boom + BLAST_AT + 25, "звонок и обещание мести до статистики")
+		_expect(Game.hud._small.text.contains("Смертей:") and cap_at >= won_at, "статистика после затемнения")
+	else:
+		_expect(absf(won_at - boom - BLAST_AT) <= TOL, "поражение после взрыва")
 	_expect(cap_at >= boom + BLAST_AT - TOL, "надпись «%s» не раньше результата" % _text)
 	_expect(mid > 0 and mid < map.buildings.size(), "через 1 с после взрыва рушатся не все и не ноль: %d из %d" % [mid, map.buildings.size()])
 	_expect(ending.destroyed_count == map.buildings.size(), "к результату разрушены все здания: %d из %d" % [ending.destroyed_count, map.buildings.size()])
 	_expect(ending.won == _win and ending.map == map and not _p.is_dead, "исход, режим и жизнь игрока согласованы")
-	_expect(get_viewport().get_camera_3d() == cam, "камера финала текущая")
+	_expect(get_viewport().get_camera_3d() == (ending.car.cam if _win else cam), "камера финала текущая")
 	_expect(cam.global_position.distance_to(cam_start) > 1.0, "камера сменила позицию за финал")
 	# в финале в кадре основание (эпицентр на земле) и вершина облака
 	_expect(cam.is_position_in_frustum(ending.center), "камера видит основание облака (эпицентр)")

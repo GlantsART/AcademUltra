@@ -102,13 +102,45 @@ func _process(delta: float) -> void:
 	if age < BLAST_DURATION:
 		return
 	set_process(false)
-	Game.set_state(Game.State.WON)
 	if won:
-		Audio.play_music("music_victory", false, -10.0)
-		var tm := int(Game.play_time)
-		Game.hud.show_victory(Game.TEXT_WIN, "Время: %d:%02d   ·   Бабок упокоено: %d" % [tm / 60, tm % 60, Game.kills])
+		_epilogue()
 	else:
+		Game.set_state(Game.State.WON)
 		Game.hud.show_death(Game.TEXT_TIMEOUT, 0.2)
+
+
+func _epilogue() -> void:
+	Audio.play_music("music_victory", false, -10.0)
+	var tape := create_tween()
+	tape.tween_interval(2.6)
+	# Uneven capstan speed, two sudden catches and a final dropout.
+	for beat in [[0.81, 0.83], [0.48, 0.24], [0.91, 0.13], [0.59, 0.44],
+			[0.29, 0.12], [0.69, 0.09], [0.18, 1.25]]:
+		tape.tween_property(Audio._music, "pitch_scale", beat[0], beat[1])
+		tape.parallel().tween_property(Audio._music, "volume_db", -10.0 if beat[0] > 0.35 else -33.0, beat[1])
+	await tape.finished
+	Audio.stop_music()
+	Audio._music.pitch_scale = 1.0
+	cam.hide() # the blast quad belongs to the aerial camera
+	var road := preload("res://scripts/epilogue_road.gd").new()
+	road.name = "EpilogueRoad"
+	road.position = Vector3(8000, 0, 0)
+	add_child(road)
+	car.global_transform = Transform3D(Basis.IDENTITY, road.global_position + Vector3(3, 0.32, 0))
+	car.linear_velocity = Vector3.FORWARD * 24.0
+	car.angular_velocity = Vector3.ZERO
+	car.cam.far = 600.0
+	car.enter(true)
+	await get_tree().create_timer(0.65, false).timeout
+	await Dialogue.play(self, ["final_blast", "final_lie"]).finished
+	await Dialogue.call_agent(self, ["final_laugh", "final_secret", "final_thanks"]).finished
+	await get_tree().create_timer(0.65, false).timeout
+	await Dialogue.play(self, ["final_shock", "final_vow"]).finished
+	car.active = false
+	Audio.stop_loop("car_engine_loop")
+	Game.set_state(Game.State.WON)
+	var tm := int(Game.play_time)
+	Game.hud.show_victory(Game.TEXT_WIN, "Время: %d:%02d   ·   Бабок убито: %d   ·   Смертей: %d" % [tm / 60, tm % 60, Game.kills, Game.deaths])
 
 
 func _boom() -> void:

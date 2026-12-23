@@ -24,6 +24,7 @@ const RAID_PACK := Vector2i(3, 6)
 const RAID_WAVE := Vector2(0.9, 1.4)      # seconds between packs
 const SPAWN_ANG := Vector2(-55.0, 20.0)   # degrees from the dormitory's front, + = left (the barricade is right)
 const SPAWN_DIST := Vector2(48.0, 75.0)   # from the minigun
+const STUCK_SECONDS := 6.0
 const WIRE_SLOW := 0.45         # grannies wade through the barbed wire this much slower
 const WIRE_HALF := Vector2(1.5, 0.55)     # a coil: half length (along its local X), half width
 # the bus with the first grannies (its path: the route point's "bus", from -> stop)
@@ -101,6 +102,9 @@ var ildar: Node3D
 var ildar_pos := Vector3.ZERO
 var wire: Array = []            # [centre: Vector3, along: Vector3 (unit)] for each coil
 var _kit: Dictionary
+var _check_t := 0.0
+var _best_distance := {}
+var _last_progress := {}
 var _breath := 0.0
 var _torso: Node3D
 var _spawn_from := Vector3.ZERO
@@ -361,6 +365,10 @@ func tick(delta: float) -> void:
 			_wire_slow()
 			_pistol(delta)
 			_bus_unload(delta)
+			_check_t -= delta
+			if _check_t <= 0.0:
+				_check_t = 1.0
+				_return_strays()
 		St.FAREWELL_WALK:
 			Game.hud.set_objective_sub("%d м" % int(d))
 			if d < FAREWELL_R:
@@ -368,11 +376,12 @@ func tick(delta: float) -> void:
 
 
 func _start_talk() -> void:
+	director.reach_mission()
 	state = St.TALK
 	director._marker.visible = false
 	Game.hud.set_objective("Ильдар!")
 	Game.hud.set_objective_sub("")
-	Dialogue.play(self, ["anton_dorm_1", "ildar_1", "ildar_2", "ildar_3", "ildar_4", "ildar_5"], _start_raid)
+	Dialogue.play(self, ["anton_dorm_1", "ildar_1", "ildar_2", "ildar_3", "ildar_4", "anton_dorm_no", "ildar_5"], _start_raid)
 
 
 func _start_raid() -> void:
@@ -423,7 +432,7 @@ func _spawn_one(base: float) -> bool:
 			t = randf()
 			continue
 		var s := director._snap_nav(p)
-		if s == Vector3.INF or behind_bus(s):
+		if s == Vector3.INF or behind_bus(s) or not _clear_spawn(s):
 			t = randf()
 			continue
 		var g := director.spawn_granny(s)
@@ -608,6 +617,61 @@ func behind_bus(p: Vector3) -> bool:
 	if to_p.length() < to_bus.length() - 3.0:
 		return false
 	return absf(to_bus.signed_angle_to(to_p, Vector3.UP)) < atan2(BUS_SHADOW, to_bus.length())
+
+
+## Navmesh points can still overlap street furniture, tree trunks or the parked bus.
+func _clear_spawn(spot: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = Granny.body_capsule()
+	query.transform.origin = spot + Vector3.UP * Granny.BODY_HEIGHT * 0.5
+	query.collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	var floor_ray := PhysicsRayQueryParameters3D.create(spot, spot + Vector3.DOWN, Game.LAYER_WORLD)
+	return not space.intersect_ray(floor_ray).is_empty()
+
+
+func _in_fire_lane(point: Vector3) -> bool:
+	var eye := _spawn_from + Vector3.UP * Player.EYE_HEIGHT
+	var offset := point - eye
+	var flat := Vector3(offset.x, 0, offset.z)
+	if absf(_front.signed_angle_to(flat, Vector3.UP)) > Minigun.YAW_LIMIT:
+		return false
+	var pitch := atan2(offset.y, flat.length() + Minigun.SEAT_BACK)
+	if pitch < Minigun.PITCH_MIN or pitch > Minigun.PITCH_MAX:
+		return false
+	var ray := PhysicsRayQueryParameters3D.create(eye, point, Game.LAYER_WORLD, [minigun._body.get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func _return_strays() -> void:
+	for g: Granny in director._living:
+		if not g.arena:
+			continue
+		var distance := _flat(g.global_position, _spawn_from)
+		var id := g.spawn_order
+		if g.global_position.y > -2.0:
+			if distance < float(_best_distance.get(id, INF)) - 1.0:
+				_best_distance[id] = distance
+				_last_progress[id] = director.elapsed
+				continue
+			if director.elapsed - _last_progress[id] < STUCK_SECONDS:
+				continue
+			if _in_fire_lane(_aim_point(g)) or (not minigun.user and director._visible_from_player(g.global_position)):
+				continue
+		# Bring one survivor at a time back through the open side of the barricades.
+		for attempt in 12:
+			var dir := _front.rotated(Vector3.UP, randf_range(-0.2, 0.35))
+			var spot := director._snap_nav(_spawn_from + dir * randf_range(19.0, 30.0))
+			if spot == Vector3.INF or spot.distance_to(director.player.global_position) < 14.0:
+				continue
+			if not _clear_spawn(spot) or not _in_fire_lane(spot + Vector3.UP * 0.65):
+				continue
+			g.resume_at(spot)
+			_best_distance.erase(id)
+			_last_progress.erase(id)
+			return
 
 
 func _wire_slow() -> void:

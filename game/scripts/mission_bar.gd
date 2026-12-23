@@ -22,6 +22,9 @@ const SOBER_TIME := 26.0
 const STRAY_AFTER := 14.0     # a raid granny still outside this long after she came is lost...
 const STRAY_R := 14.0         # ...if she is this far from the door: she is put back before the porch
 const DRINK_TIME := 2.4
+const GULPS := [0.75, 1.15, 1.55]
+const GLASS_SCALE := 1.15
+const GLASS_HEIGHT := 0.165 * GLASS_SCALE
 const DOOR_OPEN := 1.66      # rad: the door (in the porch's right side) swings out into the street
 
 enum St { APPROACH, INSIDE, DRINK, TIPSY, RAID, SOBER, DONE }
@@ -34,6 +37,8 @@ var _kit: Dictionary
 var _t := 0.0
 var _glass: Node3D           # the glass in his hand while he drinks (first person)
 var _liquid: Node3D
+var _noticed := false
+var _toast := false
 var _gulps := 0
 var _stray_t := 2.0
 
@@ -86,6 +91,10 @@ func tick(delta: float) -> void:
 	match state:
 		St.APPROACH:
 			var d := _flat(pos, _kit["door_out"])
+			if not _noticed and d < 19.0:
+				director.reach_mission()
+				_noticed = true
+				Dialogue.play(self, ["bar_enter"])
 			Game.hud.set_objective_sub("%d м" % int(d))
 			Game.hud.set_prompt("[E] Открыть дверь" if d < OPEN_R and pos.y > -0.5 else "")
 		St.INSIDE:
@@ -132,6 +141,7 @@ func interact() -> bool:
 
 
 func _open_door() -> void:
+	director.reach_mission()
 	state = St.INSIDE
 	var hinge: Node3D = _kit["door"]
 	for c in hinge.find_children("*", "CollisionShape3D", true, false):
@@ -165,10 +175,12 @@ func _drink() -> void:
 	mi.material_override = _view_mat()
 	(mi.material_override as ShaderMaterial).set_shader_parameter("glow", 0.45)   # the cellar is dim: keep the cider amber
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.scale = Vector3.ONE * 1.15
+	mi.scale = Vector3.ONE * GLASS_SCALE
 	_glass.add_child(mi)
 	_liquid = mi
 	_glass_pose(0.0)
+	_toast = true
+	Dialogue.play(self, ["bar_toast"], func(): _toast = false)
 
 
 static func _view_mat() -> ShaderMaterial:
@@ -180,21 +192,30 @@ static func _view_mat() -> ShaderMaterial:
 ## The glass in his hand: comes up from below the view, tips to his mouth, the cider goes, back down.
 func _glass_pose(t: float) -> void:
 	var up := smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(DRINK_TIME - 0.45, DRINK_TIME, t))
-	var tip := smoothstep(0.35, 0.8, t) * (1.0 - smoothstep(DRINK_TIME - 0.6, DRINK_TIME - 0.25, t))
-	_glass.position = Vector3(0.1 - 0.07 * tip, -0.5 + 0.3 * up + 0.06 * tip, -0.42 + 0.08 * tip)
-	_glass.rotation = Vector3(1.0 * tip, 0.0, 0.2 * tip)
+	var tip := smoothstep(0.35, GULPS[0], t) * (1.0 - smoothstep(DRINK_TIME - 0.6, DRINK_TIME - 0.25, t))
+	# Keep the rim at the mouth while the base rises with each gulp.
+	var angle := 68.0
+	for gulp in GULPS:
+		angle += 14.0 * smoothstep(gulp - 0.12, gulp + 0.1, t)
+	var rim := Vector3(0.1, -0.5 + 0.3 * up + GLASS_HEIGHT, -0.42)
+	rim = rim.lerp(Vector3(0.02, -0.105, -0.165), tip)
+	_glass.rotation = Vector3(deg_to_rad(angle) * tip, -0.46 * tip, 0.12 * tip)
+	_glass.position = rim - _glass.basis.y * GLASS_HEIGHT
 
 
 func _drink_anim(delta: float) -> void:
+	if _toast:
+		_t = minf(_t + delta, 0.35)
+		_glass_pose(_t)
+		return
 	_t += delta
 	_glass_pose(_t)
 	# three gulps while it is tipped up
-	var gulp_at := [0.75, 1.15, 1.55]
-	if _gulps < gulp_at.size() and _t >= float(gulp_at[_gulps]):
+	if _gulps < GULPS.size() and _t >= GULPS[_gulps]:
 		_gulps += 1
 		Audio.play("cider_gulp", -3.0, 0.08)
 		director.player.add_trauma(0.05)
-		if _gulps == gulp_at.size() and is_instance_valid(_liquid):
+		if _gulps == GULPS.size() and is_instance_valid(_liquid):
 			_liquid.mesh = BarSet.cider_mesh(false)
 	if _t >= DRINK_TIME:
 		_glass.queue_free()
@@ -203,6 +224,7 @@ func _drink_anim(delta: float) -> void:
 		var p := director.player
 		p.weapons.set_holstered(false)
 		p.get_drunk(5.0)
+		Dialogue.play(self, ["bar_dizzy"])
 		Audio.play("hiccup", -4.0, 0.05)
 		state = St.TIPSY
 		_t = 0.0

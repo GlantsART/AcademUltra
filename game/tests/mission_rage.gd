@@ -191,11 +191,13 @@ func run() -> void:
 	check(not other.is_alive() and p.weapons.mags[0] == maxi(0, shotgun_ammo - 1), "one automatic shot removes the close threat")
 	check(p.weapons.current == 1, "the player's previous weapon returns after the shot")
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
-	check(not m.hud.border.visible, "third task ends red border immediately")
+	check(m.hud.border.visible and p.fury > 0, "red border remains until the call ends")
 	check(wrong.standoff == 0.0 and wrong.aggro_radius == Granny.AGGRO_RADIUS and wrong.leap_range == Granny.LEAP_RANGE, "survivors recover normal combat behaviour")
 	# Keep the runner alive long enough to observe attacks from successive groups.
 	p.invulnerable_until = INF
-	await wait_frames(65)
+	await wait_frames(75)
+	check(Game.hud._phone.visible and p.fury > 0, "agent calls before Anton calms down")
+	await wait_frames(300)
 	check(d.wp_index == 7 and d.mission == null and d._marker.visible and Game.hud._arrow.visible and not p.rage, "Yarche unlocked")
 	check(Game.hud.rage == null and p.fury == 0.0, "no red border and no rage shake on the way to Yarche")
 	p.set_look(atan2(-road.x, -road.z), -0.05)

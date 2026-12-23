@@ -463,12 +463,15 @@ func set_arrow(on: bool, angle: float, dist: float) -> void:
 
 
 func show_phone_ringing() -> void:
+	_phone_name.text = "СПЕЦАГЕНТ"
 	_phone.visible = true
 	_phone_text.text = "Входящий звонок…\n[E] — ответить"
 	_phone_skip.visible = false
 
 
-func show_phone_line(text: String) -> void:
+func show_phone_line(text: String, speaker: String, skip_call := true) -> void:
+	_phone_skip.text = "Enter — пропустить звонок" if skip_call else "Enter — пропустить реплику"
+	_phone_name.text = speaker
 	_phone.visible = true
 	_phone_text.text = text
 	_phone_skip.visible = true
@@ -521,16 +524,16 @@ func show_death(text: String, delay := 2.6) -> void:
 
 func show_victory(text: String, stats: String) -> void:
 	hide_gameplay()
-	_overlay.color = Color(1, 1, 1, 0)
+	_overlay.color = Color(0, 0, 0, 0)
 	var tw := create_tween()
-	tw.tween_property(_overlay, "color", Color(1, 1, 1, 1), 0.6)
+	tw.tween_property(_overlay, "color", Color.BLACK, 1.15)
 	tw.tween_callback(func():
 		_big.text = text
 		_big.add_theme_color_override("font_color", Color(1.0, 0.78, 0.05))
 		_small.text = stats + "\n\nНажмите ЛКМ, чтобы сыграть ещё раз"
-		_small.add_theme_color_override("font_color", Color(0.15, 0.15, 0.2)))
-	tw.tween_property(_overlay, "color", Color(0.93, 0.96, 1.0, 0.75), 2.0)
-	tw.parallel().tween_property(_big, "modulate:a", 1.0, 1.5)
+		_small.add_theme_color_override("font_color", Color(0.88, 0.9, 0.94)))
+	tw.tween_property(_big, "modulate:a", 1.0, 0.8)
+	tw.parallel().tween_property(_small, "modulate:a", 1.0, 1.0)
 	tw.tween_callback(func(): _end_wait = 0.0)
 
 

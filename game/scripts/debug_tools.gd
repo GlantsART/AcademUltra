@@ -25,7 +25,7 @@ extends Node
 ##   --walkin  with --mission=5: opens the bar's door and walks down to the counter by himself, drinks
 ##   --god  grannies cannot kill him (route and ride tests)
 ##   --navprobe=N  at frame N: the navigation round the bar's door and stairs, and a path from the street to the bar
-##   --mission=1..N|rage|yarche|button|escape|drive  start right before that part of the story (skips the intro;
+##   --mission=1..N|scooter|rage|yarche|button|escape|drive  start right before that part of the story (skips the intro;
 ##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 ## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
@@ -43,6 +43,10 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ("" if kv[0] == "mission" else "1")   # bare --mission is a mistake
+	# The scene is recreated after a death. Only the first load uses the launch position.
+	if args.has("mission") and not Game.respawn.is_empty():
+		for key in ["mission", "fight", "ride", "rescue", "walkin", "clearraid", "skipintro"]:
+			args.erase(key)
 	print("DEBUG args: ", args)
 
 
@@ -182,6 +186,7 @@ func _process(_delta: float) -> void:
 		if d.scooter:
 			d.scooter.global_transform = Transform3D(Basis(Vector3.UP, p.rotation.y), p.global_position * Vector3(1, 0, 1))
 			p.ride(d.scooter)
+			d._save_route()
 	if args.has("clearraid") and d.mission is MissionBar:
 		_clear_raid(d, p, frame - int(args["clearraid"]))
 	if (args.has("ride") or args.has("clearraid")) and frame > 14 and frame % 60 == 0 and p.vehicle:
@@ -555,6 +560,9 @@ func _escape_test(d: Director, p: Player) -> void:
 ## --fight (with --mission=3 or 4): straight into the stage's fight, past the talk — the ambush at the altar
 ## (he stands by it), the raid at the dormitory (he stands at the minigun). For tuning the balance.
 func _start_fight(d: Director, p: Player) -> void:
+	# Keep the approach as the retry point, not the minigun seat or the cellar.
+	if d.mission is MissionAltar or d.mission is MissionDorm or d.mission is MissionBar or d._is_ride_wp():
+		d.reach_mission()
 	if d.wp_index < d.map.waypoints.size() and d.map.waypoints[d.wp_index].get("id") == "dom_uchenyh":
 		d.start_duel(true)
 	elif d.mission is MissionAltar:
@@ -664,6 +672,15 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	var key := value.to_lower()
 	var last := m.waypoints.size() - 1
 	var idx := -1
+	if key == "scooter":
+		idx = m.waypoints.find_custom(func(w): return w.get("id") == "ilyich")
+		if idx < 0 or not m.mission_props.has("bar"):
+			push_warning("This route has no scooter stage")
+			return false
+		d.skip_intro(idx)
+		p.ride(d.scooter)
+		d._save_route()
+		return true
 	if key == "rage":
 		StoryStart.rage(d)
 		return true
@@ -674,7 +691,7 @@ func _start_mission(d: Director, p: Player, value: String) -> bool:
 	elif key == "yarche":
 		idx = last
 	elif not ["button", "escape", "drive"].has(key):
-		push_warning("--mission='%s' is unknown. Use 1..%d, rage, yarche, button, escape or drive. Normal start." % [value, last + 1])
+		push_warning("--mission='%s' is unknown. Use 1..%d, scooter, rage, yarche, button, escape or drive. Normal start." % [value, last + 1])
 		return false
 	if idx >= 0:
 		if not StoryStart.at_mission(d, idx):

@@ -1,146 +1,248 @@
 {
+  "call_yard": {
+    "speaker": "agent",
+    "text": "Похоже, бабки что-то задумали и собрались во дворе. Помешай им!",
+    "file": "res://assets/audio/voice/call_yard.wav",
+    "duration": 3.572
+  },
   "anton_ngu_1": {
     "speaker": "anton",
     "text": "Это что… билет? «Автомат по ОРГ»!",
     "file": "res://assets/audio/voice/anton_ngu_1.wav",
-    "duration": 3.711
+    "duration": 3.102
   },
   "anton_ngu_2": {
     "speaker": "anton",
     "text": "Настоящий автомат! Я за ним весь семестр охотился. Бабкам его не отдам!",
     "file": "res://assets/audio/voice/anton_ngu_2.wav",
-    "duration": 6.399
+    "duration": 5.632
   },
   "anton_ngu_3": {
     "speaker": "anton",
     "text": "Всё, стою здесь. Защищаю автомат до последнего.",
     "file": "res://assets/audio/voice/anton_ngu_3.wav",
-    "duration": 4.632
+    "duration": 3.699
   },
   "anton_ngu_4": {
     "speaker": "anton",
     "text": "Автомат по ОРГ — мой. Теперь в общагу.",
     "file": "res://assets/audio/voice/anton_ngu_4.wav",
-    "duration": 4.001
+    "duration": 3.21
+  },
+  "call_dorm": {
+    "speaker": "agent",
+    "text": "Похоже, в четвёртой общаге кто-то остался. Помоги ему!",
+    "file": "res://assets/audio/voice/call_dorm.wav",
+    "duration": 3.389
   },
   "anton_dorm_1": {
     "speaker": "anton",
-    "text": "Ильдар?! Ильдар, держись, я здесь!",
+    "text": "Ильдар?.. Ильдар, ты живой?!",
     "file": "res://assets/audio/voice/anton_dorm_1.wav",
-    "duration": 3.831
+    "duration": 2.34
   },
   "ildar_1": {
     "speaker": "ildar",
-    "text": "Антон… ты пришёл…",
+    "text": "Антон… Это ты…",
     "file": "res://assets/audio/voice/ildar_1.wav",
-    "duration": 3.106
+    "duration": 2.533
   },
   "ildar_2": {
     "speaker": "ildar",
-    "text": "Бабки недавно совсем озверели… кидаются на всех подряд.",
+    "text": "Бабки недавно совсем озверели, кидаются на всех подряд.",
     "file": "res://assets/audio/voice/ildar_2.wav",
-    "duration": 6.482
+    "duration": 5.156
   },
   "ildar_3": {
     "speaker": "ildar",
     "text": "Мы держали общагу, сколько могли. Я прикрывал, пока все не ушли.",
     "file": "res://assets/audio/voice/ildar_3.wav",
-    "duration": 8.526
+    "duration": 6.686
   },
   "ildar_4": {
     "speaker": "ildar",
     "text": "Меня зацепили… Мне недолго осталось.",
     "file": "res://assets/audio/voice/ildar_4.wav",
-    "duration": 5.439
+    "duration": 4.424
+  },
+  "anton_dorm_no": {
+    "speaker": "anton",
+    "text": "Не говори так…",
+    "file": "res://assets/audio/voice/anton_dorm_no.wav",
+    "duration": 1.522
   },
   "ildar_5": {
     "speaker": "ildar",
-    "text": "Слышишь? Они идут… У входа миниган. Задай им, брат.",
+    "text": "Слышишь? Они уже идут. Возьми миниган и накорми их по самый Советский Союз.",
     "file": "res://assets/audio/voice/ildar_5.wav",
-    "duration": 9.201
+    "duration": 8.467
   },
   "anton_dorm_2": {
     "speaker": "anton",
-    "text": "Ильдар, всё! Мы их отбили!",
+    "text": "Всё! Ильдар, мы отбились!",
     "file": "res://assets/audio/voice/anton_dorm_2.wav",
-    "duration": 3.234
+    "duration": 2.255
   },
   "ildar_6": {
     "speaker": "ildar",
-    "text": "Я видел… Спасибо, брат.",
+    "text": "Да… Я видел…",
     "file": "res://assets/audio/voice/ildar_6.wav",
-    "duration": 4.953
+    "duration": 2.467
   },
   "ildar_7": {
     "speaker": "ildar",
-    "text": "Прощай, Антон… Спаси Академ…",
+    "text": "Спасибо, брат. Спаси Академ!",
     "file": "res://assets/audio/voice/ildar_7.wav",
-    "duration": 5.385
+    "duration": 3.791
   },
   "anton_dorm_3": {
     "speaker": "anton",
     "text": "Ильдар… Прощай, друг.",
     "file": "res://assets/audio/voice/anton_dorm_3.wav",
-    "duration": 3.139
+    "duration": 2.892
+  },
+  "bar_enter": {
+    "speaker": "anton",
+    "text": "Это же святое место! Камин! Нужно зайти.",
+    "file": "res://assets/audio/voice/bar_enter.wav",
+    "duration": 3.714
+  },
+  "bar_toast": {
+    "speaker": "anton",
+    "text": "Не бухнуть — грех.",
+    "file": "res://assets/audio/voice/bar_toast.wav",
+    "duration": 1.513
+  },
+  "bar_dizzy": {
+    "speaker": "anton",
+    "text": "Ох, штормит…",
+    "file": "res://assets/audio/voice/bar_dizzy.wav",
+    "duration": 1.919
   },
   "anton_duel_1": {
     "speaker": "anton",
-    "text": "СТОЙТЕ! Это не по-человечески!",
+    "text": "СТОЙТЕ! Нападаете толпой, где ваша честь?",
     "file": "res://assets/audio/voice/anton_duel_1.wav",
-    "duration": 3.373
+    "duration": 3.694
   },
   "anton_duel_2": {
-    "speaker": "anton",
-    "text": "Давай по-честному! Ты и я. Один на один, на кулаках!",
+    "speaker": "granny",
+    "text": "Бездельник!",
     "file": "res://assets/audio/voice/anton_duel_2.wav",
-    "duration": 5.389
+    "duration": 1.111
   },
   "anton_duel_3": {
     "speaker": "anton",
-    "text": "Или в Советском Союзе даже за люлями надо было всей очередью ходить?",
+    "text": "Раскудахталась. Или в Советском Союзе даже за люлями надо было всей очередью ходить?",
     "file": "res://assets/audio/voice/anton_duel_3.wav",
-    "duration": 4.598
+    "duration": 5.876
   },
   "rescue_duck": {
     "speaker": "sonya",
     "text": "ПРИГНИСЬ!",
     "file": "res://assets/audio/voice/rescue_duck.wav",
-    "duration": 1.106
+    "duration": 0.717
   },
   "rescue_getin": {
     "speaker": "sonya",
-    "text": "Антон, садись! Быстро!",
+    "text": "Антон, садись быстрее!",
     "file": "res://assets/audio/voice/rescue_getin.wav",
-    "duration": 2.406
+    "duration": 1.643
   },
   "rescue_thanks": {
     "speaker": "anton",
-    "text": "Соня! Спасибо… Ты мне жизнь спасла!",
+    "text": "С-Соня! Спасибо… Ты мне жизнь спасла!",
     "file": "res://assets/audio/voice/rescue_thanks.wav",
-    "duration": 3.815
+    "duration": 3.119
   },
   "rescue_kiss": {
     "speaker": "anton",
     "text": "Как выберемся, я тебя так засосу!",
     "file": "res://assets/audio/voice/rescue_kiss.wav",
-    "duration": 2.529
+    "duration": 2.285
   },
   "rescue_out": {
     "speaker": "sonya",
-    "text": "Антон, вон из машины!",
+    "text": "Антон! Берегись!",
     "file": "res://assets/audio/voice/rescue_out.wav",
-    "duration": 1.693
+    "duration": 1.539
   },
   "rescue_grief": {
     "speaker": "anton",
-    "text": "Сонь?.. Соня, ну ответь…",
+    "text": "Сонь? Соня, как же так?! Как это могло произойти!",
     "file": "res://assets/audio/voice/rescue_grief.wav",
-    "duration": 3.241
+    "duration": 4.714
   },
   "rescue_goodbye": {
     "speaker": "anton",
-    "text": "Ты же меня второй раз спасла… Прости меня, Сонь.",
+    "text": "Сраные бабки!!!",
     "file": "res://assets/audio/voice/rescue_goodbye.wav",
-    "duration": 5.155
+    "duration": 1.445
+  },
+  "call_rage": {
+    "speaker": "agent",
+    "text": "Антон, приди в себя, у тебя есть цель!",
+    "file": "res://assets/audio/voice/call_rage.wav",
+    "duration": 2.023
+  },
+  "calm": {
+    "speaker": "anton",
+    "text": "Д-да, понял!",
+    "file": "res://assets/audio/voice/calm.wav",
+    "duration": 1.294
+  },
+  "store_seen": {
+    "speaker": "anton",
+    "text": "А вот и он!",
+    "file": "res://assets/audio/voice/store_seen.wav",
+    "duration": 1.054
+  },
+  "call_escape": {
+    "speaker": "agent",
+    "text": "Быстрее покинь город!",
+    "file": "res://assets/audio/voice/call_escape.wav",
+    "duration": 1.273
+  },
+  "final_blast": {
+    "speaker": "anton",
+    "text": "СТОП! Какой взрыв?! Я хотел спасти Академ!",
+    "file": "res://assets/audio/voice/final_blast.wav",
+    "duration": 3.839
+  },
+  "final_lie": {
+    "speaker": "anton",
+    "text": "Это всё он! Спецагент меня обманул!",
+    "file": "res://assets/audio/voice/final_lie.wav",
+    "duration": 3.078
+  },
+  "final_laugh": {
+    "speaker": "agent",
+    "text": "Ха-ха-ха! Как же ты наивен!",
+    "file": "res://assets/audio/voice/final_laugh.wav",
+    "duration": 2.649
+  },
+  "final_secret": {
+    "speaker": "agent",
+    "text": "Я секретный агент НГТУ НЭТИ и с твоей помощью я смог уничтожить НГУ!",
+    "file": "res://assets/audio/voice/final_secret.wav",
+    "duration": 4.721
+  },
+  "final_thanks": {
+    "speaker": "agent",
+    "text": "Спасибо тебе! Ха-ха-ха!",
+    "file": "res://assets/audio/voice/final_thanks.wav",
+    "duration": 2.77
+  },
+  "final_shock": {
+    "speaker": "anton",
+    "text": "Как же так… Этого не может быть!",
+    "file": "res://assets/audio/voice/final_shock.wav",
+    "duration": 2.748
+  },
+  "final_vow": {
+    "speaker": "anton",
+    "text": "Я обязательно отомщу!",
+    "file": "res://assets/audio/voice/final_vow.wav",
+    "duration": 1.995
   }
 }
