@@ -6,6 +6,8 @@ const GUARDS := [
 	Vector2(-6, -14.7), Vector2(-3, -15.5), Vector2(0, -16.4), Vector2(3, -15.5),
 	Vector2(6, -14.7), Vector2(-1.65, -12.8), Vector2(1.65, -12.8),
 ]
+# A bigger crowd (difficulty) stands in a second line behind them.
+const MORE_GUARDS := [Vector2(-4.5, -18.4), Vector2(4.5, -18.4), Vector2(-1.5, -19.2), Vector2(1.5, -19.2), Vector2(-7.4, -17.2)]
 # Each row is a wave. Entries give the heavy count in each successive pack.
 const PACKS := [[0, 0, 0, 0], [0, 0, 1, 0, 1], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]
 const SIZES := [5, 5, 6, 7]
@@ -22,7 +24,9 @@ const RIGHT_CORNER := Vector3(15, 0, -46)
 var d: Director
 var shop: Node3D
 var rack: Rack
-var total := GUARDS.size()
+var guards: Array = GUARDS + MORE_GUARDS.slice(0, Game.crowd(GUARDS.size()) - GUARDS.size())
+var total := guards.size()
+var packs: Array = []             # PACKS with as many packs as the difficulty asks for
 var wave := 0
 var group := 0
 var delay := 2.4
@@ -40,7 +44,12 @@ func _init(director: Director) -> void:
 	shop = d.map.yarche
 	rack = Rack.new(shop, d.player)
 	for i in PACKS.size():
-		total += PACKS[i].size() * SIZES[i]
+		# Packs keep their size, or there would be no room to place them out of sight. Round up and down in turn.
+		var row := []
+		for j in floori(PACKS[i].size() * Game.crowd_scale() + 0.5 * (1 - i % 2)):
+			row.append(PACKS[i][j % PACKS[i].size()])
+		packs.append(row)
+		total += row.size() * SIZES[i]
 	var clearance := CapsuleShape3D.new()
 	clearance.radius = Granny.BODY_RADIUS * 2.0 + 0.12
 	clearance.height = 2.32
@@ -50,8 +59,8 @@ func _init(director: Director) -> void:
 	for body: StaticBody3D in shop.find_children("Window*", "StaticBody3D", true, false):
 		_windows.append(body.get_rid())
 	# Place the sentries as soon as the route opens. They can be shot from afar.
-	for i in GUARDS.size():
-		var pt: Vector2 = GUARDS[i]
+	for i in guards.size():
+		var pt: Vector2 = guards[i]
 		var g := d.spawn_granny(shop.to_global(Vector3(pt.x, 0.1, pt.y)), 0, Granny.S.WANDER)
 		g.join_raid(i < 2)
 		g.standing = true
@@ -67,8 +76,8 @@ func alert_guards() -> void:
 
 
 func begin() -> void:
-	d.arena_budget = total - GUARDS.size()
-	d.arena_kills = GUARDS.size()
+	d.arena_budget = total - guards.size()
+	d.arena_kills = guards.size()
 	d.player.dash_charges = Player.DASH_CHARGES
 
 
@@ -125,12 +134,12 @@ func tick(dt: float) -> void:
 	delay -= dt
 	if delay > 0.0:
 		return
-	if group == PACKS[wave].size():
+	if group == packs[wave].size():
 		wave += 1
 		group = 0
 	var size: int = SIZES[wave]
 	# Never split a pack at the cap, or count a failed placement as a kill.
-	if alive_count() + size > MAX_ACTIVE:
+	if alive_count() + size > Game.crowd(MAX_ACTIVE):
 		return
 	var spots := _pack_sites(size)
 	if spots.is_empty():
@@ -138,12 +147,12 @@ func tick(dt: float) -> void:
 		return
 	for i in size:
 		var g := d.spawn_arena_granny(spots[i])
-		g.join_raid(i < PACKS[wave][group])
+		g.join_raid(i < packs[wave][group])
 		g.raid_lane_offset = randf_range(-2.2, 2.2)
 		_guide(g, shop.to_local(d.player.global_position))
 		g.look_at(Vector3(d.player.global_position.x, spots[i].y, d.player.global_position.z))
 	group += 1
-	delay = 3.4 if group == PACKS[wave].size() else randf_range(2.8, 3.4) + 0.2 * wave
+	delay = (3.4 if group == packs[wave].size() else randf_range(2.8, 3.4) + 0.2 * wave) / Game.crowd_scale()
 
 
 # Try the two streets behind the buildings first. When the player runs out

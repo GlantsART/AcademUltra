@@ -95,11 +95,10 @@ func _poster_input(event:InputEvent) -> void:
 		action.click(event.position)
 
 func _start(load_save:bool) -> void:
-	Game.reset_run()
-	Game.respawn = {}
-	Game.skip_intro_next = false
-	Game.continuing = load_save
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	if load_save:
+		Game.continue_game()
+	else:
+		get_tree().change_scene_to_file("res://scenes/difficulty.tscn")
 
 func _unhandled_input(event:InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and page:

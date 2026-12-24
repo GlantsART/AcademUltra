@@ -27,6 +27,7 @@ extends Node
 ##   --navprobe=N  at frame N: the navigation round the bar's door and stairs, and a path from the street to the bar
 ##   --mission=1..N|scooter|rage|yarche|button|escape|drive  start right before that part of the story (skips the intro;
 ##     N = number of waypoints, the last one is "yarche"; everything is played by hand)
+##   --difficulty=casual|normal|nightmare|aleskey  the level of difficulty (read by game.gd; normal without it)
 ## Example: godot --path game -- --view=grannies --grannies=6 --shot=D:/x.png --frames=240
 ## Video of the ending: godot --path game --write-movie D:/end.avi --fixed-fps 30 -- --skipintro --escapetest --frames=1500
 

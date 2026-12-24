@@ -1,6 +1,8 @@
 extends Node
 ## Global game state (autoload "Game").
 
+const Difficulty := preload("res://scripts/difficulty.gd")
+
 enum State { INTRO, PLAY, DRIVE, ENDING, DEAD, WON }
 
 const TEXT_DEATH := "Дни Академа сочтены"
@@ -46,6 +48,13 @@ var car: Node3D
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--difficulty="):
+			var level := Difficulty.find(arg.trim_prefix("--difficulty="))
+			if level < 0:
+				push_warning("Нет такого уровня сложности: " + arg)
+			else:
+				difficulty = level
 
 
 func _process(delta: float) -> void:
@@ -69,6 +78,8 @@ func is_playing() -> bool:
 	return state == State.PLAY
 
 
+## The chosen level (scripts/difficulty.gd). Kept through restarts, saved with the route.
+var difficulty := Difficulty.NORMAL
 var continuing := false
 ## Last route checkpoint: the place where the player finished an objective or reached a mission.
 var respawn := {}
@@ -85,6 +96,41 @@ func checkpoint() -> Dictionary:
 			if data.wp >= 0 and data.front is bool:
 				return data
 	return {}
+
+
+## How fast grannies run on this level, 1 is normal.
+func granny_pace() -> float:
+	return Difficulty.LEVELS[difficulty].pace
+
+
+func crowd_scale() -> float:
+	return Difficulty.LEVELS[difficulty].crowd
+
+
+## n grannies of the normal level on this one.
+func crowd(n: int) -> int:
+	return roundi(n * crowd_scale())
+
+
+func has_checkpoints() -> bool:
+	return Difficulty.LEVELS[difficulty].checkpoints
+
+
+func fair_spawns() -> bool:
+	return Difficulty.LEVELS[difficulty].fair
+
+
+## From the difficulty screen. A save of an earlier run stays until this one reaches its own checkpoint.
+func new_game(level: int) -> void:
+	difficulty = level
+	load_level(false)
+
+
+func continue_game() -> void:
+	# Saves made before there were levels are of the normal one.
+	var level := Difficulty.find(str(checkpoint().get("difficulty", "")))
+	difficulty = level if level >= 0 else Difficulty.NORMAL
+	load_level(true)
 
 
 func reset_run() -> void:
@@ -113,3 +159,14 @@ func _reload_run() -> void:
 	continuing = not respawn.is_empty()
 	reset_run()
 	get_tree().reload_current_scene()
+
+
+## The only way from the menus into the level. THE LOADING SCREEN GOES HERE, after the choice of difficulty:
+## Начать игру -> difficulty.tscn -> new_game() -> load_level(false); Продолжить игру -> continue_game() -> load_level(true).
+## When the branch with the loading screen is merged, its load_level() replaces this one.
+func load_level(load_save: bool) -> void:
+	reset_run()
+	respawn = {}
+	skip_intro_next = false
+	continuing = load_save
+	get_tree().change_scene_to_file("res://scenes/main.tscn")

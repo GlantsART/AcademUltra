@@ -134,8 +134,9 @@ func _spawn_guards() -> void:
 	var to_p := director.player.global_position - center
 	var base := atan2(to_p.z, to_p.x)
 	var made := 0
-	for attempt in GUARDS * 4:
-		if made >= GUARDS:
+	var guards := Game.crowd(GUARDS)
+	for attempt in guards * 4:
+		if made >= guards:
 			break
 		var a := base + randf_range(-0.7, 0.7)
 		var p := center + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 48.0)

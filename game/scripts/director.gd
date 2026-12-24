@@ -16,6 +16,7 @@ const MEETING_RADIUS := 3.6
 const MEETING_NOTICE := 18.0     # they notice him this close
 const MEETING_SHOT_DIST := 130.0 # a shot fired in sight of the meeting from this close starts the fight
 const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it starts, the rest vanish
+const FAIR_DIST := 34.0          # on a level with fair spawns nobody appears behind him closer than this
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
 const STORE_APPROACH_RADIUS := 55.0
@@ -402,7 +403,7 @@ func _route_logic() -> void:
 	var meet := int(wp.get("meeting", 0))
 	if meet > 0:
 		if _meeting_wp != wp_index:
-			_spawn_meeting(pos, meet)
+			_spawn_meeting(pos, Game.crowd(meet))
 		if _meeting_alarmed(pos, d):
 			_start_meeting_fight(pos, k)
 			return
@@ -457,10 +458,11 @@ func _spawn_meeting(center: Vector3, n: int) -> void:
 			g.queue_free()
 	_meeting.clear()
 	var a0 := randf() * TAU
+	var ring := MEETING_RADIUS * Game.crowd_scale()
 	for i in n:
 		var a := a0 + TAU * i / n
 		var s := Vector3.INF
-		for r: float in [MEETING_RADIUS, MEETING_RADIUS + 1.5, MEETING_RADIUS - 1.2]:
+		for r: float in [ring, ring + 1.5, ring - 1.2]:
 			s = _snap_nav(center + Vector3(cos(a), 0, sin(a)) * r)
 			if s != Vector3.INF:
 				break
@@ -563,6 +565,7 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 		arena_target = k
 		raid.begin()
 		return
+	k = Game.crowd(k)
 	var adopted := 0
 	for g in grannies:
 		if not is_instance_valid(g) or not g.is_alive():
@@ -575,7 +578,7 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 			g.queue_free()
 	arena_target = adopted + k if not keep.is_empty() else maxi(k, adopted)
 	arena_budget = arena_target - adopted
-	_spawn_arena_pack(mini(arena_first, arena_budget))
+	_spawn_arena_pack(mini(Game.crowd(arena_first), arena_budget))
 	_arena_wave_t = 2.0
 
 
@@ -635,6 +638,8 @@ func reach_mission() -> void:
 func _save_route(completed_previous := false) -> void:
 	if Game.main == null or get_tree().current_scene != Game.main:
 		return
+	if not Game.has_checkpoints():
+		return   # Game.respawn stays empty: a death starts the game again
 	var pos := player.global_position
 	var previous: Dictionary = map.waypoints[wp_index - 1] if completed_previous else {}
 	if int(previous.get("arena_kills", 0)) > 0 and not previous.has("mission"):
@@ -647,7 +652,8 @@ func _save_route(completed_previous := false) -> void:
 			if nearby != Vector3.INF:
 				pos = nearby
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time}
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time,
+		"difficulty":Game.Difficulty.LEVELS[Game.difficulty].id}
 	if player.vehicle and _is_ride_wp() and not _mission_reached:
 		Game.respawn["riding"] = true
 		Game.respawn["yaw"] = player.vehicle.global_rotation.y
@@ -839,7 +845,7 @@ func _ambient_spawn(delta: float) -> void:
 	if _spawn_t > 0.0:
 		return
 	var t := clampf(elapsed / 540.0, 0.0, 1.0)  # ramps up over ~9 minutes
-	var cap := int(lerpf(5.0, 10.0, t))
+	var cap := Game.crowd(int(lerpf(5.0, 10.0, t)))
 	_spawn_t = lerpf(5.5, 3.0, t) * randf_range(0.7, 1.3)
 	var alive := alive_count() - _meeting.size()   # the meeting waits at its point, it is not a stray
 	if alive >= cap:
@@ -849,7 +855,7 @@ func _ambient_spawn(delta: float) -> void:
 	if obj != Vector3.INF and player.global_position.distance_to(obj) < 60.0:
 		if _is_store_wp() or int(map.waypoints[wp_index].get("arena_kills", 0)) > 0:
 			return
-	var group := mini(randi_range(1, 2) + (1 if randf() < t else 0), cap - alive)
+	var group := mini(Game.crowd(randi_range(1, 2) + (1 if randf() < t else 0)), cap - alive)
 	var spot := _pick_spot(obj)
 	if spot >= 0:
 		_spawn_at_spot(spot, group, Granny.S.WANDER)
@@ -881,7 +887,7 @@ func _avenue_spawn(delta: float) -> void:
 	var ahead := travel.normalized()
 	var side := ahead.cross(Vector3.UP) * _avenue_next_side
 	var first := _spawn_order + 1
-	var count: int = AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()]
+	var count := Game.crowd(AVENUE_GROUPS[_avenue_group % AVENUE_GROUPS.size()])
 	if _spawn_avenue_group(at, ahead, side, count):
 		_avenue_next_side *= -1.0
 	elif _flat_dist(at, _avenue_anchor) < _avenue_distance + 12 or not _spawn_avenue_group(at, ahead, -side, count):
@@ -1053,12 +1059,21 @@ func _arena_spawn(delta: float) -> void:
 	_arena_wave_t -= delta
 	if _arena_wave_t > 0.0:
 		return
-	var cap := arena_cap if arena_cap > 0 else clampi(6 + arena_target / 4, 8, 16)
+	var cap := Game.crowd(arena_cap if arena_cap > 0 else clampi(6 + int(arena_target / Game.crowd_scale()) / 4, 8, 16))
 	if alive >= cap:
 		_arena_wave_t = 0.5
 		return
 	_arena_wave_t = randf_range(arena_wave.x, arena_wave.y)
-	_spawn_arena_pack(mini(randi_range(arena_pack.x, arena_pack.y), cap - alive))
+	_spawn_arena_pack(mini(randi_range(Game.crowd(arena_pack.x), Game.crowd(arena_pack.y)), cap - alive))
+
+
+## False only on a level with fair spawns: p is close and behind his back.
+func fair_spot(p: Vector3) -> bool:
+	if not Game.fair_spawns():
+		return true
+	var to := (p - player.global_position) * Vector3(1, 0, 1)
+	var ahead := player.forward() * Vector3(1, 0, 1)
+	return to.length() > FAIR_DIST or to.normalized().dot(ahead.normalized()) > 0.1
 
 
 ## A pack runs in from one side; the next pack picks another side.
@@ -1071,6 +1086,9 @@ func _spawn_arena_pack(n: int) -> void:
 			arena_spawner.call(base)
 			arena_budget -= 1   # placed or not: the arena must be able to end
 		return
+	if Game.fair_spawns():
+		var ahead := player.forward()
+		base = atan2(ahead.z, ahead.x) + randf_range(-1.0, 1.0)
 	for i in n:
 		if arena_budget <= 0:
 			return
@@ -1104,7 +1122,7 @@ func _pick_spawn_point(obj: Vector3) -> Vector3:
 		if not map.in_town(c) or map.in_yarche(c, 2.0):
 			continue
 		var snapped := _snap_nav(c)
-		if snapped == Vector3.INF:
+		if snapped == Vector3.INF or not fair_spot(snapped):
 			continue
 		var to := (snapped - pp)
 		to.y = 0
@@ -1127,7 +1145,7 @@ func _pick_spot(obj: Vector3) -> int:
 	var to_obj := (obj - pp) if obj != Vector3.INF else player.forward()
 	to_obj.y = 0
 	to_obj = to_obj.normalized()
-	var cands := _spots_near(pp, 32.0, 80.0)
+	var cands := _spots_near(pp, 32.0, 80.0).filter(func(i: int) -> bool: return fair_spot(map.spots[i][0]))
 	cands.shuffle()
 	var best := -1
 	var best_score := -INF
@@ -1209,7 +1227,7 @@ func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
 	var best_score := -INF
 	for i in _spots_near(center, maxf(min_r - 8.0, 10.0), min_r + 26.0):
 		var p: Vector3 = map.spots[i][0]
-		if p.distance_to(player.global_position) < 16.0:
+		if p.distance_to(player.global_position) < 16.0 or not fair_spot(p):
 			continue
 		var a := atan2(p.z - center.z, p.x - center.x)
 		var score := cos(a - angle) + randf() * 0.6
@@ -1218,13 +1236,13 @@ func _spawn_near_arena(center: Vector3, angle: float, min_r := 24.0) -> bool:
 			best = i
 	if best >= 0 and best_score > 0.2 and _spawn_at_spot(best, 1, Granny.S.CHASE, true) > 0:
 		return true
-	for attempt in 6:
+	for attempt in 18 if Game.fair_spawns() else 6:
 		var a := angle + randf_range(-0.35, 0.35) * attempt
 		var p := center + Vector3(cos(a), 0, sin(a)) * randf_range(min_r, min_r + 16.0)
 		if p.distance_to(player.global_position) < 16.0 or not map.in_town(p) or map.in_yarche(p, 2.0):
 			continue
 		var s := _snap_nav(p)
-		if s != Vector3.INF:
+		if s != Vector3.INF and fair_spot(s):
 			var g := spawn_granny(s)
 			g.arena = true
 			return true
@@ -1289,6 +1307,7 @@ func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> 
 		_stock -= 1
 	g.state = start_state
 	g.home = pos
+	g.entry = pos
 	get_parent().add_child(g)
 	g.global_position = pos
 	g.rotation.y = randf() * TAU
@@ -1362,8 +1381,8 @@ func _ride_spawn(delta: float) -> void:
 	_ride_t -= delta
 	if _ride_t > 0.0:
 		return
-	_ride_t = randf_range(RIDE_WAVE.x, RIDE_WAVE.y)
-	if alive_count() >= RIDE_CAP:
+	_ride_t = randf_range(RIDE_WAVE.x, RIDE_WAVE.y) / Game.crowd_scale()
+	if alive_count() >= Game.crowd(RIDE_CAP):
 		return
 	var pp := player.global_position
 	var dir := Vector3(player.velocity.x, 0.0, player.velocity.z)
@@ -1505,11 +1524,14 @@ func _spawn_escape_crowd() -> void:
 	away.y = 0.0
 	var base := atan2(away.z, away.x)
 	var n := 0
+	var size := Game.crowd(CROWD_SIZE)
 	# they pour out of the doors and get up off the benches around the store's yard
 	var near := _spots_near(car_p, 14.0, 48.0)
 	near.shuffle()
 	for i in near:
-		if n >= CROWD_SIZE:
+		if not fair_spot(map.spots[i][0]):
+			continue
+		if n >= size:
 			break
 		var first := grannies.size()
 		n += _spawn_at_spot(i, randi_range(2, 3), Granny.S.WANDER)
@@ -1520,15 +1542,15 @@ func _spawn_escape_crowd() -> void:
 			g.wake_delay = randf_range(1.8, 4.0)
 			g.look_at(Vector3(car_p.x, g.global_position.y, car_p.z), Vector3.UP)
 			g.rotate_y(PI)
-	for attempt in CROWD_SIZE * 3:
-		if n >= CROWD_SIZE:
+	for attempt in size * 3:
+		if n >= size:
 			break
 		var a := base + randf_range(-1.7, 1.7)
 		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(16.0, 38.0)
 		if p.distance_to(player.global_position) < 18.0 or map.in_yarche(p, 3.0):
 			continue
 		var s := _snap_nav(p)
-		if s == Vector3.INF:
+		if s == Vector3.INF or not fair_spot(s):
 			continue
 		var g := spawn_granny(s, 0, Granny.S.WANDER)
 		g.leash = INF
@@ -1545,23 +1567,23 @@ func _escape_trickle(delta: float) -> void:
 	if _spawn_t > 0.0:
 		return
 	_spawn_t = randf_range(2.5, 3.5)
-	if alive_count() >= CROWD_SIZE + 6:
+	if alive_count() >= Game.crowd(CROWD_SIZE + 6):
 		return
 	var car_p := car.global_position
-	var near := _spots_near(car_p, 26.0, 55.0)
+	var near := _spots_near(car_p, 26.0, 55.0).filter(func(i: int) -> bool: return fair_spot(map.spots[i][0]))
 	if not near.is_empty():
 		var first := grannies.size()
-		_spawn_at_spot(near.pick_random(), randi_range(2, 3), Granny.S.CHASE)
+		_spawn_at_spot(near.pick_random(), Game.crowd(randi_range(2, 3)), Granny.S.CHASE)
 		for g in grannies.slice(first):
 			g.leash = INF
 		return
-	for i in randi_range(2, 3):
+	for i in Game.crowd(randi_range(2, 3)):
 		var a := randf() * TAU
 		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(28.0, 45.0)
 		if p.distance_to(player.global_position) < 20.0 or map.in_yarche(p, 3.0) or not map.in_town(p):
 			continue
 		var s := _snap_nav(p)
-		if s != Vector3.INF:
+		if s != Vector3.INF and fair_spot(s):
 			var g := spawn_granny(s)
 			g.leash = INF
 

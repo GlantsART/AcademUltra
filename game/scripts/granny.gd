@@ -17,6 +17,7 @@ const KILL_RADIUS := 1.05
 const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
 const BODY_RADIUS := 0.32     # capsule radius (also used by the director to keep spawns out of houses)
 const SEP_RADIUS := 1.9
+const ABYSS := -12.0           # below the map (the bar's cellar is at -3): nobody comes back from there
 const FALL_LIMIT := 8.0       # s: a body that has found no ground by then stops falling
 const GIB_DAMAGE := 160.0     # one blast this strong on the torso bursts her apart
 const HEAVY_HP := 714.0       # 21 hits at 34, just over two full shotgun blasts
@@ -43,6 +44,7 @@ var _duck := 0.0
 var aggro_radius := AGGRO_RADIUS # a wandering granny notices the player this close
 var leash := 55.0             # a chasing granny gives up when the player is this far
 var wake_delay := -1.0        # >0: a wandering granny starts the chase after this many seconds
+var entry := Vector3.INF      # where she came into the world: one that falls through it comes in again
 var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
@@ -61,6 +63,7 @@ var windup_time := 0.32       # the crouch before the leap: the player's warning
 var leap_reach := KILL_RADIUS + 0.35   # how close the flying granny must pass to take him
 var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
+var pace := Game.granny_pace()   # difficulty: a factor on her running speed
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
 var lost := {}           # part name -> true
@@ -547,6 +550,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if target == null or not is_instance_valid(target):
 		return
+	if global_position.y < ABYSS and entry != Vector3.INF:
+		resume_at(entry)   # an arena would wait for her death for ever
+		reset_physics_interpolation()
 	if avenue_entry_time > 0.0:
 		avenue_entry_time -= delta
 		var spotted := global_position.distance_squared_to(target.global_position) < 8.0*8.0 and not _wall_between()
@@ -592,7 +598,7 @@ func _physics_process(delta: float) -> void:
 			if _burst_t <= 0.0:
 				_burst_t = randf_range(0.6, 2.2)
 				_burst = randf_range(0.8, 1.3)
-			var sp := speed * _burst * (1.0 - _flinch * 0.8) * slow
+			var sp := speed * pace * _burst * (1.0 - _flinch * 0.8) * slow
 			if standoff > 0:
 				sp *= smoothstep(standoff, standoff + 1.1, dist)
 				if dist < standoff + 0.6:
@@ -842,8 +848,8 @@ func _intercept_steer(delta: float, goal: Vector3) -> Vector3:
 		if ahead > 1.0:
 			var lat := (rel - f * ahead).length()
 			var x := ahead
-			if lat / maxf(speed, 0.1) > ahead / vl:
-				var r := minf(speed / vl, 0.9)
+			if lat / maxf(speed * pace, 0.1) > ahead / vl:
+				var r := minf(speed * pace / vl, 0.9)
 				x += lat * r / sqrt(1.0 - r * r)
 			aim = goal + f * x
 	var direct := aim - global_position

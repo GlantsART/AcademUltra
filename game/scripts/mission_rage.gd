@@ -105,9 +105,10 @@ func _reinforce() -> void:
 			continue
 		if g.global_position.distance_to(at) > 36:
 			_release_candidate(g)
-	if candidates.size() >= 2:
+	var slots := Game.crowd(2)
+	if candidates.size() >= slots:
 		# Keep a target with valid shooting progress. Replace a spoiled target
-		# only if both slots are occupied and neither can be used for the grab.
+		# only if all slots are occupied and none can be used for the grab.
 		for g in candidates:
 			if g.lost.is_empty() and not g.blinded:
 				return
@@ -115,11 +116,11 @@ func _reinforce() -> void:
 			if g != shot_target or hud.shot_progress == 0:
 				_release_candidate(g)
 				break
-		if candidates.size() >= 2:
+		if candidates.size() >= slots:
 			return
 	# A loose arc across the road, biased towards the flames for the kick.
 	var toward := ((wreck.global_position-at)*FLAT).normalized()
-	if toward.length_squared() < 0.5 or at.distance_to(wreck.global_position) < 7:
+	if toward.length_squared() < 0.5 or at.distance_to(wreck.global_position) < 7 or Game.fair_spawns():
 		toward = player.forward()
 	for attempt in 12:
 		var angle := randf_range(-1.25, 1.25) if attempt > 0 or not candidates.is_empty() else 0.0

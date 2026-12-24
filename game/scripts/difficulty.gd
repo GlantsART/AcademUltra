@@ -1,0 +1,43 @@
+extends RefCounted
+## The difficulty levels: every number that differs between them is here. Game.difficulty holds the chosen one,
+## the rest of the game asks Game (granny_pace, crowd, has_checkpoints, fair_spawns).
+
+enum { CASUAL, NORMAL, NIGHTMARE, ALESKEY }
+
+## id           goes into the save file and into --difficulty=<id>: do not rename
+## pace         how fast grannies run, against the normal level
+## crowd        how many grannies there are: in every wave, at once and in total
+## checkpoints  false: nothing is saved, a death starts the whole game again
+## fair         true: no granny appears close behind his back
+## info         [caption, value, good for the player] rows of the choice screen; no numbers there
+const LEVELS := [
+	{
+		"id": "casual", "title": "Казуал",
+		"pace": 0.75, "crowd": 1.0, "checkpoints": true, "fair": true,
+		"info": [["Чекпоинты", "есть", true], ["Бабки", "медленные", true],
+			["Толпа", "обычная", true], ["За спиной", "чисто", true]],
+	},
+	{
+		"id": "normal", "title": "Нормисня",
+		"pace": 1.0, "crowd": 1.0, "checkpoints": true, "fair": false,
+		"info": [["Чекпоинты", "есть", true], ["Бабки", "нормальные", true],
+			["Толпа", "обычная", true], ["За спиной", "опасно", false]],
+	},
+	{
+		"id": "nightmare", "title": "Ночной Кошмар",
+		"pace": 1.0, "crowd": 1.0, "checkpoints": false, "fair": false,
+		"info": [["Чекпоинты", "нет", false], ["Бабки", "нормальные", true],
+			["Толпа", "обычная", true], ["За спиной", "опасно", false]],
+	},
+	{
+		"id": "aleskey", "title": "Aleskey must die",
+		"pace": 1.25, "crowd": 1.5, "checkpoints": false, "fair": false,
+		"info": [["Чекпоинты", "нет", false], ["Бабки", "быстрые", false],
+			["Толпа", "огромная", false], ["За спиной", "опасно", false]],
+	},
+]
+
+
+## Level number by its id, -1 if there is no such level.
+static func find(id: String) -> int:
+	return LEVELS.find_custom(func(level: Dictionary) -> bool: return level.id == id)

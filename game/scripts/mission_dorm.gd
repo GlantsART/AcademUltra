@@ -592,14 +592,15 @@ func _bus_unload(delta: float) -> void:
 	if _bus_t > 0.0:
 		return
 	_bus_t = BUS_EXIT_GAP
-	if bus_grannies.size() < BUS_GRANNIES and director.arena_budget > 0:
+	var riders := Game.crowd(BUS_GRANNIES)
+	if bus_grannies.size() < riders and director.arena_budget > 0:
 		var p: Vector3 = bus.global_transform * (BUS_DOORS[bus_grannies.size() % BUS_DOORS.size()] as Vector3)
 		var s := director._snap_nav(p)
 		var g := director.spawn_arena_granny(s if s != Vector3.INF and s.distance_to(p) < 3.0 else p)
 		var out := bus.global_basis.x
 		g.rotation.y = atan2(out.x, out.z) + PI
 		bus_grannies.append(g)
-	if bus_grannies.size() >= BUS_GRANNIES or director.arena_budget <= 0:
+	if bus_grannies.size() >= riders or director.arena_budget <= 0:
 		bus_state = Bus.EMPTY
 		director.arena_hold = BUS_LULL
 		if _engine:

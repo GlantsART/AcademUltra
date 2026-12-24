@@ -73,9 +73,11 @@ func tick(delta: float) -> void:
 		Audio.play("granny_scream_2", 1.0)
 		# Stagger the street arrivals and keep each flank on its side until the steps.
 		var depths: Array[int] = [10, 14, 8, 12, 9, 15, 11, 7, 13, 10]
-		for i in depths.size():
-			var lane := (i - 4.5) * 2.45
-			var pos := center - front * depths[i] + front.cross(Vector3.UP) * lane
+		for i in Game.crowd(depths.size()):
+			# On a harder level the extra ones make a second row, in every other lane.
+			var column := i if i < depths.size() else (i - depths.size()) * 2
+			var lane := (column - 4.5) * 2.45
+			var pos := center - front * (depths[column] + (4 if i >= depths.size() else 0)) + front.cross(Vector3.UP) * lane
 			var g := director.spawn_granny(pos)
 			g._flank = lane / 12.0
 			g._flank_t = 6.0
