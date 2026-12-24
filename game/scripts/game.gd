@@ -44,6 +44,8 @@ var hud: CanvasLayer
 var director: Node
 var map: Node3D
 var car: Node3D
+const LoadingScreen := preload("res://scripts/loading_screen.gd")
+var loading: LoadingScreen
 
 
 func _ready() -> void:
@@ -156,17 +158,44 @@ func restart() -> void:
 
 
 func _reload_run() -> void:
-	continuing = not respawn.is_empty()
-	reset_run()
-	get_tree().reload_current_scene()
+	load_level(not respawn.is_empty(), true)
 
 
-## The only way from the menus into the level. THE LOADING SCREEN GOES HERE, after the choice of difficulty:
-## Начать игру -> difficulty.tscn -> new_game() -> load_level(false); Продолжить игру -> continue_game() -> load_level(true).
-## When the branch with the loading screen is merged, its load_level() replaces this one.
-func load_level(load_save: bool) -> void:
+## The only way into the level from the menus and after a death: it shows the loading screen.
+## Начать игру -> difficulty.tscn -> new_game(); Продолжить игру -> continue_game(). Neither resets the difficulty.
+func load_level(load_save: bool, retry := false) -> void:
+	if loading:
+		return
+	loading = LoadingScreen.new()
+	add_child(loading)
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	await load_progress(0)
 	reset_run()
-	respawn = {}
-	skip_intro_next = false
+	if not retry:
+		respawn = {}
+		skip_intro_next = false
 	continuing = load_save
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	var error := get_tree().change_scene_to_file("res://scenes/main.tscn")
+	if error != OK:
+		finish_loading()
+		push_error("Cannot load level: " + error_string(error))
+		get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
+
+## Yield only during transitions. Direct scene loads in tests stay synchronous.
+func load_progress(value: int) -> void:
+	if not loading:
+		return
+	loading.percent.text = "%d%%" % value
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	await get_tree().process_frame
+
+
+func finish_loading() -> void:
+	if loading:
+		loading.hide()
+		loading.queue_free()
+		loading = null
+		get_tree().paused = false

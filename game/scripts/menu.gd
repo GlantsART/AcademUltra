@@ -17,7 +17,7 @@ var headline := FontVariation.new()
 func _ready() -> void:
 	if not resume_mode and not OS.get_cmdline_user_args().is_empty():
 		stage.free()
-		get_tree().change_scene_to_file.call_deferred("res://scenes/main.tscn")
+		Game.load_level.call_deferred(false)
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var face := SystemFont.new()

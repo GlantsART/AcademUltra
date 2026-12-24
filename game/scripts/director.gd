@@ -185,8 +185,13 @@ func _start_intro() -> void:
 	player.controls_enabled = true
 	_intro_i = -1
 	_intro_t = 0.0
-	Audio.play("phone_ring", -2.0, 0.0)
 	Game.hud.show_phone_ringing()
+	if Game.loading:
+		await Game.loading.tree_exited
+		if DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+	if phase == Phase.INTRO and _intro_i == -1:
+		Audio.play("phone_ring", -2.0, 0.0)
 
 
 func _process_intro(delta: float) -> void:

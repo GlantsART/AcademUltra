@@ -1,6 +1,6 @@
 extends CanvasLayer
-## The choice of difficulty, between "Начать игру" in the menu and the level. The loading screen, once there is one,
-## comes after this screen: see Game.load_level().
+## The choice of difficulty, between "Начать игру" in the menu and the level. The loading screen comes after this
+## screen: see Game.load_level().
 const Card := preload("res://scripts/difficulty_card.gd")
 const Difficulty := preload("res://scripts/difficulty.gd")
 const SIZE := Vector2(1672, 941)
