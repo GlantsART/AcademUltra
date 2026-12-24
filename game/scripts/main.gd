@@ -11,6 +11,7 @@ var director: Director
 func _ready() -> void:
 	randomize()
 	Game.main = self
+	await Game.load_progress(5)
 	Audio.prepare_game()
 	Models.prepare_grannies()
 	Effects.reset(self)
@@ -19,8 +20,10 @@ func _ready() -> void:
 	map = AkademMap.new()
 	map.name = "Map"
 	add_child(map)
-	map.build()
+	await Game.load_progress(12)
+	await map.build()
 	Game.map = map
+	await Game.load_progress(88)
 	Audio.finish_game_load()
 	_warm_bar()
 
@@ -42,6 +45,7 @@ func _ready() -> void:
 	add_child(car)
 	car.global_transform = Transform3D(map.getaway_xf.basis, map.getaway_xf.origin + Vector3(0, 0.6, 0))
 	Game.car = car
+	await Game.load_progress(96)
 
 	director = Director.new()
 	director.name = "Director"
@@ -57,6 +61,8 @@ func _ready() -> void:
 	cheese.name = "CheeseWatch"
 	add_child(cheese)
 
+	await Game.load_progress(100)
+	Game.finish_loading()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if not OS.get_cmdline_user_args().is_empty():
 		var dbg: Node = load("res://scripts/debug_tools.gd").new()

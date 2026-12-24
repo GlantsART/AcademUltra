@@ -42,6 +42,8 @@ var hud: CanvasLayer
 var director: Node
 var map: Node3D
 var car: Node3D
+const LoadingScreen := preload("res://scripts/loading_screen.gd")
+var loading: LoadingScreen
 
 
 func _ready() -> void:
@@ -110,6 +112,42 @@ func restart() -> void:
 
 
 func _reload_run() -> void:
-	continuing = not respawn.is_empty()
+	load_level(not respawn.is_empty(), true)
+
+
+func load_level(load_save: bool, retry := false) -> void:
+	if loading:
+		return
+	loading = LoadingScreen.new()
+	add_child(loading)
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	await load_progress(0)
 	reset_run()
-	get_tree().reload_current_scene()
+	if not retry:
+		respawn = {}
+		skip_intro_next = false
+	continuing = load_save
+	var error := get_tree().change_scene_to_file("res://scenes/main.tscn")
+	if error != OK:
+		finish_loading()
+		push_error("Cannot load level: " + error_string(error))
+		get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
+
+## Yield only during transitions. Direct scene loads in tests stay synchronous.
+func load_progress(value: int) -> void:
+	if not loading:
+		return
+	loading.percent.text = "%d%%" % value
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	await get_tree().process_frame
+
+
+func finish_loading() -> void:
+	if loading:
+		loading.hide()
+		loading.queue_free()
+		loading = null
+		get_tree().paused = false

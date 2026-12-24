@@ -17,7 +17,7 @@ var headline := FontVariation.new()
 func _ready() -> void:
 	if not resume_mode and not OS.get_cmdline_user_args().is_empty():
 		stage.free()
-		get_tree().change_scene_to_file.call_deferred("res://scenes/main.tscn")
+		Game.load_level.call_deferred(false)
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var face := SystemFont.new()
@@ -95,11 +95,7 @@ func _poster_input(event:InputEvent) -> void:
 		action.click(event.position)
 
 func _start(load_save:bool) -> void:
-	Game.reset_run()
-	Game.respawn = {}
-	Game.skip_intro_next = false
-	Game.continuing = load_save
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	Game.load_level(load_save)
 
 func _unhandled_input(event:InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and page:

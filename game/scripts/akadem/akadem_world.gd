@@ -133,6 +133,8 @@ func build() -> void:
 		var t := Time.get_ticks_msec()
 		step.call()
 		times.append("%s=%d" % [step.get_method().trim_prefix("_build_"), Time.get_ticks_msec() - t])
+		if game_mode and Game.loading:
+			await Game.load_progress(12 + roundi(58.0 * times.size() / steps.size()))
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(_col_faces)

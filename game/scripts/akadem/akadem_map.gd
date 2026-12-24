@@ -30,7 +30,8 @@ func build() -> void:
 	world.name = "Akadem"
 	world.game_mode = true
 	nav_region.add_child(world)
-	world.build()
+	await world.build()
+	await Game.load_progress(75)
 
 	var g: Dictionary = world.data.get("game", {})
 	town_poly = world.boundary
@@ -52,6 +53,7 @@ func build() -> void:
 	buildings = world.destructibles()
 	buildings.append(yarche)
 	_place_missions()   # before the bake: the barricades are walls for the grannies' paths
+	await Game.load_progress(82)
 	_bake_nav()
 
 
