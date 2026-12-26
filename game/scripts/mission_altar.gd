@@ -65,7 +65,30 @@ static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
 	light.omni_range = 7.0
 	light.position = Vector3(0.0, 2.6, -0.8)
 	root.add_child(light)
-	return {"root": root, "altar": altar, "ticket": t, "pos": c}
+	return {"root": root, "altar": altar, "ticket": t, "pos": c, "ring": _build_ring(root, c)}
+
+
+## The ring he has to stay in. Its first draw data takes up to 30 ms: made here it is behind the loading screen.
+static func _build_ring(parent: Node3D, at: Vector3) -> MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = ZONE_R - 0.12
+	tm.outer_radius = ZONE_R + 0.12
+	tm.rings = 64
+	tm.ring_segments = 4
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1.0, 0.8, 0.15, 0.7)
+	tm.material = mat
+	ring.mesh = tm
+	ring.scale = Vector3(1.0, 0.15, 1.0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.visible = false
+	parent.add_child(ring)
+	ring.global_position = at + Vector3(0, 0.04, 0)
+	return ring
 
 
 func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
@@ -78,24 +101,8 @@ func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
 
 func _ready() -> void:
 	name = "MissionAltar"
-	_ring = MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = ZONE_R - 0.12
-	tm.outer_radius = ZONE_R + 0.12
-	tm.rings = 64
-	tm.ring_segments = 4
-	_ring_mat = StandardMaterial3D.new()
-	_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_ring_mat.albedo_color = Color(1.0, 0.8, 0.15, 0.7)
-	tm.material = _ring_mat
-	_ring.mesh = tm
-	_ring.scale = Vector3(1.0, 0.15, 1.0)
-	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_ring.visible = false
-	add_child(_ring)
-	_ring.global_position = center + Vector3(0, 0.04, 0)
+	_ring = _kit["ring"]
+	_ring_mat = _ring.mesh.surface_get_material(0)
 
 
 ## Stray grannies spawn as usual until he is close to the courtyard.

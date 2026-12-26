@@ -95,6 +95,7 @@ func _process(delta: float) -> void:
 
 
 func _begin() -> void:
+	Engine.max_fps = 0   # окно получило фокус: Preferences снова ставит своё ограничение
 	var p: Player = Game.player
 	match case_name:
 		"fight", "blood":

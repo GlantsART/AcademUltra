@@ -62,6 +62,36 @@ func prepare_game() -> void:
 func finish_game_load() -> void:
 	for sound in _loading.keys():
 		get_stream(sound, sound in GAME_LOOPS)
+	Dialogue.line("")   # reads the file with the lines
+	if _kept.is_empty() and _queue.is_empty():
+		for dir in [DIR, DIR + "voice/"]:
+			for file in ResourceLoader.list_directory(dir):
+				if file.ends_with(".wav"):
+					_queue.append(dir + file)
+
+
+## All the other sounds (voices, music) come from the disk one by one while he plays. Loaded at their first use
+## they stopped the frame, some for 0.4 s. get_stream() takes them from _kept without touching the disk at all:
+## even ResourceLoader.exists() reads a file, and now and then that took 0.1 s.
+var _queue: PackedStringArray = []
+var _kept: Dictionary[String, AudioStream] = {}   # path -> sound
+var _coming := ""
+
+
+func _process(_delta: float) -> void:
+	if _coming != "":
+		var status := ResourceLoader.load_threaded_get_status(_coming)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			_kept[_coming] = ResourceLoader.load_threaded_get(_coming)
+		_coming = ""
+	if _queue.is_empty():
+		return
+	_coming = _queue[-1]
+	_queue.remove_at(_queue.size() - 1)
+	if ResourceLoader.load_threaded_request(_coming) != OK:
+		_coming = ""
 
 
 func get_stream(sound: String, loop := false) -> AudioStream:
@@ -73,6 +103,8 @@ func get_stream(sound: String, loop := false) -> AudioStream:
 	if _loading.has(sound):
 		s = ResourceLoader.load_threaded_get(path)
 		_loading.erase(sound)
+	elif _kept.has(path):
+		s = _kept[path]
 	elif ResourceLoader.exists(path):
 		s = load(path)
 	if s:

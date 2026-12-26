@@ -87,6 +87,12 @@ func _warm_bar() -> void:
 	camera.rotation.x = -PI * 0.5
 	camera.fov = 104
 	camera.far = 55
+	# The glass in his hand: the first material with this shader compiles it, 20-40 ms at the first sip.
+	var glass := MeshInstance3D.new()
+	glass.mesh = BarSet.cider_mesh(true)
+	glass.material_override = MissionBar._view_mat()
+	glass.position.z = -1.0
+	camera.add_child(glass)
 	RenderingServer.frame_post_draw.connect(view.queue_free, CONNECT_ONE_SHOT)
 
 

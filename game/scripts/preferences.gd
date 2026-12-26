@@ -3,7 +3,9 @@ extends Node
 const FILE := "user://preferences.cfg"
 const BUSES := ["Music", "Grannies", "Effects", "Voices"]
 const SIZES := [Vector2i(960,540),Vector2i(1280,720),Vector2i(1366,768),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]
-const CAPS := [0,30,60,75,90,120,144,165,240]
+## The first is automatic (steady_cap), the last has no limit. The saved value is the index: add new ones at the end.
+const CAPS := [0,30,60,75,90,120,144,165,240,0]
+const STEADY := 90.0   # fps a laptop can hold for hours; flat out it heats up, loses power and stutters
 var values := {"Music":75,"Grannies":75,"Effects":75,"Voices":75,
 	"mouse":100,"fov":80,"size":3,"cap":0,"full":0,"fps":0,"vsync":1}
 var counter := Label.new()
@@ -27,6 +29,7 @@ func _ready() -> void:
 		values[key] = int(config.get_value("settings",key,values[key]))
 	apply()
 	display()
+	get_window().focus_entered.connect(limit_fps)   # the refresh rate can change: another screen, battery power
 
 func change(key:String, value:int) -> void:
 	values[key] = value
@@ -43,10 +46,22 @@ func apply() -> void:
 		AudioServer.set_bus_mute(idx,values[bus] == 0)
 		AudioServer.set_bus_volume_db(idx,linear_to_db(maxf(0.001,values[bus]/100.0)))
 	Game.mouse_sensitivity = 0.0022 * values.mouse / 100.0
-	Engine.max_fps = CAPS[clampi(values.cap,0,CAPS.size()-1)]
+	limit_fps()
 	counter.visible = values.fps == 1
 	if is_instance_valid(Game.player):
 		Game.player.set("_fov_base",float(values.fov))
+
+func limit_fps() -> void:
+	Engine.max_fps = CAPS[clampi(values.cap,0,CAPS.size()-1)]
+	if values.cap == 0 and DisplayServer.get_name() != "headless":
+		Engine.max_fps = steady_cap(DisplayServer.screen_get_refresh_rate(get_window().current_screen),values.vsync == 1)
+
+## The screen's refresh rate or a whole fraction of it, so that every frame stays on the screen equally long.
+static func steady_cap(refresh:float, vsync:bool) -> int:
+	if refresh < 1.0:
+		refresh = 60.0   # unknown
+	var part := ceilf(refresh/STEADY)
+	return 0 if vsync and part == 1.0 else roundi(refresh/part)   # vsync itself holds the full rate
 
 func display() -> void:
 	if DisplayServer.get_name() == "headless":

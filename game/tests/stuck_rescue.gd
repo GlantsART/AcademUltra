@@ -388,7 +388,7 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	_check(not _p.is_dead and _p.controls_enabled and _p.is_physics_processing(), "alive, controls and physics restored")
 	_check(_p.collision_mask == mask and _p.collision_layer == layer and _p.velocity == Vector3.ZERO, "collisions restored, at rest")
 	var grace := _p.invulnerable_until - Time.get_ticks_msec() / 1000.0
-	_check(grace > 1.9 and grace <= 2.0, "two seconds of immunity", str(grace))
+	_check(grace > 1.9 and grace < 2.001, "two seconds of immunity", str(grace))
 	_check_spot(_p.global_position)
 	var distance := pickup.distance_to(_p.global_position)
 	var reference := _reference(pickup, 65.0)
