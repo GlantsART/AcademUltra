@@ -142,8 +142,29 @@ func _check_view(interrupted := false) -> void:
 
 
 func _ready() -> void:
+	if Engine.has_meta(RELOAD_KEY):
+		_wait_for_level.call_deferred()   # carried over Game.restart(): the old test scene is gone
+		return
 	add_child((load("res://scenes/main.tscn") as PackedScene).instantiate())
 	_run.call_deferred()
+
+
+## Game.restart() replaces this scene with main.tscn. This node lives under the root instead and waits for the
+## new level (its own main, director and player, loading screen closed) before the checks go on.
+func _wait_for_level() -> void:
+	var previous: Dictionary = Engine.get_meta(RELOAD_KEY)
+	_checks = previous.checks
+	_failed = previous.failed
+	var deadline := Time.get_ticks_msec() + 60000
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().physics_frame   # the tree is paused while loading; this node runs in PROCESS_MODE_ALWAYS
+		if is_instance_valid(Game.main) and Game.main.get_instance_id() != previous.main and Game.loading == null \
+				and is_instance_valid(Game.director) and is_instance_valid(Game.map) \
+				and is_instance_valid(Game.player) and Game.player.get_instance_id() != previous.player:
+			await _run()
+			return
+	_check(false, "new level ready within 60 s after " + String(previous.stage))
+	_finish()
 
 
 func _check(ok: bool, label: String, detail := "") -> void:
@@ -701,7 +722,13 @@ func _interrupt(mode: String) -> void:
 			"death keeps fall mask and disabled controls")
 		_check(Game.intervention == "" and not is_instance_id_valid(ids[0]) and not is_instance_id_valid(ids[1]),
 			"death clears intervention and frees both nodes")
-	Engine.set_meta(RELOAD_KEY, {"stage": mode, "checks": _checks, "failed": _failed, "ids": ids})
+	Engine.set_meta(RELOAD_KEY, {"stage": mode, "checks": _checks, "failed": _failed, "ids": ids,
+		"main": Game.main.get_instance_id(), "player": _p.get_instance_id()})
+	# a node under the root outlives the scene change; this one is done with its stage
+	var carrier: Node = get_script().new()
+	carrier.process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().root.add_child(carrier)
+	queue_free()
 	Game.restart()
 
 
