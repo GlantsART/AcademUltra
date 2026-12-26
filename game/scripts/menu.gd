@@ -74,7 +74,8 @@ func _ready() -> void:
 		stage.add_child(b)
 		if i == 0:
 			b.grab_focus()
-	Audio.play_music("menu_theme",true,-12)
+	# the theme goes on through the difficulty screen and back, it does not restart
+	Audio.play_music_continue("menu_theme",true,-12)
 
 func _resize() -> void:
 	var view := get_viewport().get_visible_rect().size

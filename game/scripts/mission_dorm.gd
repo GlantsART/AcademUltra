@@ -381,11 +381,13 @@ func _start_talk() -> void:
 	director._marker.visible = false
 	Game.hud.set_objective("Ильдар!")
 	Game.hud.set_objective_sub("")
+	Audio.music_mute()
 	Dialogue.play(self, ["anton_dorm_1", "ildar_1", "ildar_2", "ildar_3", "ildar_4", "anton_dorm_no", "ildar_5"], _start_raid)
 
 
 func _start_raid() -> void:
 	state = St.RAID
+	Audio.music_unmute()
 	var opts := {"cap": RAID_CAP, "pack": RAID_PACK, "wave": RAID_WAVE, "spawner": _spawn_one}
 	if bus:
 		opts["first"] = 0
@@ -712,7 +714,7 @@ func _farewell() -> void:
 	director._marker.visible = false
 	Game.hud.set_objective("Ильдар…")
 	Game.hud.set_objective_sub("")
-	Audio.stop_music()
+	Audio.music_mute()
 	Dialogue.play(self, ["anton_dorm_2", "ildar_6", "ildar_7"], _ildar_dies)
 
 

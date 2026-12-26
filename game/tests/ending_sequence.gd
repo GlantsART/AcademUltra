@@ -24,8 +24,10 @@ const MIN_SECTOR := 3000   # деревьев за картой в каждом 
 const BLAST_PATH := "res://assets/audio/explosion_finale.wav"
 const JPG_QUALITY := 0.96
 const COUNTDOWN := ["3…", "2…", "1…"]
+const EPILOGUE_TIMES := [0.2, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0]  # s after the road appears
 
 var _main: Node3D
+var _side: Camera3D
 var _p: Player
 var _win := true
 var _text := ""
@@ -201,8 +203,9 @@ func _loop(map: MapBuilder) -> void:
 	var cap_at := -1.0
 	var ending: EndingSequence = null
 	var cam_start := Vector3.INF
-	var pending: Array = []        # [имя кадра, время]; пусто без --capture-dir
+	var pending: Array = []        # [имя кадра, время, вбок]; пусто без --capture-dir
 	var mid := -1                  # сколько зданий снесено через 1 с после взрыва
+	var epilogue_planned := false
 	while not _done:
 		await get_tree().process_frame
 		if ending == null:
@@ -213,6 +216,12 @@ func _loop(map: MapBuilder) -> void:
 				cam_start = ending.cam.global_position
 			continue
 		clock += get_process_delta_time()
+		# the epilogue road appears: the car's view forward and turned to the side, during the talk
+		if not epilogue_planned and ending.get_node_or_null("EpilogueRoad") != null:
+			epilogue_planned = true
+			for at: float in EPILOGUE_TIMES:
+				_plan(pending, "epi_%04.1fs_fwd" % at, clock + at)
+				_plan(pending, "epi_%04.1fs_side" % at, clock + at, true)
 		var m := String(Game.hud._msg.text)
 		if m != "" and (seq.is_empty() or seq.back() != m):
 			seq.append(m)
@@ -241,8 +250,14 @@ func _loop(map: MapBuilder) -> void:
 			cap_at = clock
 			_plan(pending, "99_result", clock + RESULT_DELAY)
 		while not pending.is_empty() and clock >= float((pending[0] as Array)[1]):
+			var shot: Array = pending.pop_front()
+			var side := bool(shot[2])   # only the sideways shots leave the car's own camera
+			if side:
+				_use_side(ending, true)
 			await RenderingServer.frame_post_draw
-			_save_shot(String((pending.pop_front() as Array)[0]))
+			_save_shot(String(shot[0]))
+			if side:
+				_use_side(ending, false)
 		if (clock > 60.0 or (won_at > 0 and clock > won_at + 4.0)) and pending.is_empty():
 			break
 	if _done:
@@ -322,9 +337,24 @@ func _loop(map: MapBuilder) -> void:
 	_finish(0)
 
 
-func _plan(pending: Array, shot_name: String, at: float) -> void:
+func _plan(pending: Array, shot_name: String, at: float, side := false) -> void:
 	if _capture_dir != "":
-		pending.append([shot_name, at])
+		pending.append([shot_name, at, side])
+
+
+## Shots from the car: its own camera, or the same camera turned a quarter to the side (only for that frame).
+func _use_side(ending: EndingSequence, on: bool) -> void:
+	if not on:
+		ending.car.cam.make_current()
+		return
+	if _side == null:
+		_side = Camera3D.new()
+		_side.near = ending.car.cam.near
+		_side.far = ending.car.cam.far
+		_side.fov = ending.car.cam.fov
+		ending.car.cam.add_child(_side)
+		_side.transform = Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3.ZERO)
+	_side.make_current()
 
 
 func _has_geometry(root: Node, node_name: String) -> bool:

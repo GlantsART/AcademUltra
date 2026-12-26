@@ -1,7 +1,7 @@
 extends Node
 ## The difficulty levels, from the click in the menu to the grannies in the level.
 ## godot --headless --path game res://tests/difficulty.tscn -- --screen      the choice screen
-## godot --headless --path game res://tests/difficulty.tscn -- --difficulty=casual|normal|nightmare|aleskey
+## godot --headless --path game res://tests/difficulty.tscn -- --difficulty=casual|normal|nightmare|aleksei
 ##   the same level in the game: numbers, speed, spawns behind his back, death and return.
 ## DIFFICULTY_SAVE=1 APPDATA=<empty folder> godot --headless --path game res://tests/difficulty.tscn
 ##   the whole way through the real menu with a real save file; refuses to run where there already is one.
@@ -135,14 +135,19 @@ func saves() -> void:
 		check(false, "needs no arguments and a user folder without a save")
 		return
 	await to_menu()
+	await get_tree().create_timer(0.3).timeout
+	var played := Audio._music.get_playback_position()
+	check(Audio._music.playing and Audio._music.stream == Audio.get_stream("menu_theme", true), "the menu theme plays")
 	await press("Начать игру")
 	await get_tree().scene_changed
 	await frames(3)
 	check(get_tree().current_scene.scene_file_path.ends_with("difficulty.tscn"), "Начать игру opens the difficulty screen")
+	check(Audio._music.playing, "the menu theme goes on on the difficulty screen")
 	await press("Назад")
 	await get_tree().scene_changed
 	await frames(3)
 	check(get_tree().current_scene.scene_file_path.ends_with("menu.tscn"), "back to the menu")
+	check(Audio._music.playing and Audio._music.get_playback_position() >= played, "the menu theme is not started again")
 	await press("Начать игру")
 	await get_tree().scene_changed
 	await frames(3)

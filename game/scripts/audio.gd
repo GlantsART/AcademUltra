@@ -17,6 +17,11 @@ var _cache := {}
 var _pool2d: Array[AudioStreamPlayer] = []
 var _pool3d: Array[AudioStreamPlayer3D] = []
 var _music: AudioStreamPlayer
+var _music_track := ""     # the name play_music() started last
+var _music_db := -6.0      # the level play_music() gave it
+var _music_fade: Tween
+var _music_stopped := true  # stop_music() ended the track: a late music_unmute() must not touch it
+var _muted := false         # the track is held silent by music_mute(): the pause must survive a tree unpause
 var _loops := {}  # name -> player
 
 
@@ -158,7 +163,13 @@ func stop_loop(sound: String) -> void:
 func play_music(sound: String, loop := true, volume_db := -6.0) -> void:
 	var s := get_stream(sound, loop)
 	_music.stop()
+	_kill_music_fade()
+	_music.stream_paused = false
 	_music.pitch_scale = 1.0
+	_music_track = sound
+	_music_db = volume_db
+	_music_stopped = false
+	_muted = false
 	if s == null:
 		return
 	_music.stream = s
@@ -166,7 +177,51 @@ func play_music(sound: String, loop := true, volume_db := -6.0) -> void:
 	_music.play()
 
 
+## Like play_music(), but a track that is already playing goes on without a restart (the menu theme).
+func play_music_continue(sound: String, loop := true, volume_db := -6.0) -> void:
+	if not _music_stopped and _music_track == sound:
+		return
+	play_music(sound, loop, volume_db)
+
+
+## Fades the music out over `time` seconds and pauses it: the track keeps its place for music_unmute().
+func music_mute(time := 0.4) -> void:
+	_kill_music_fade()
+	_muted = true
+	_music_fade = create_tween()
+	_music_fade.tween_property(_music, "volume_db", -60.0, time)
+	_music_fade.tween_callback(func() -> void: _music.stream_paused = true)
+
+
+## Resumes the paused track and fades it back to the level play_music() gave it.
+func music_unmute(time := 0.4) -> void:
+	_kill_music_fade()
+	_muted = false
+	_music.stream_paused = false
+	if _music_stopped:
+		return  # the track was stopped meanwhile: nothing to bring back, and nothing to start
+	_music_fade = create_tween()
+	_music_fade.tween_property(_music, "volume_db", _music_db, time)
+
+
+func _kill_music_fade() -> void:
+	if _music_fade:
+		_music_fade.kill()
+		_music_fade = null
+
+
+## Pause and unpause of the tree: the engine clears stream_paused on unpause, a muted track must stay
+## silent. Deferred, so the music player's own handler runs first.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_UNPAUSED and _muted:
+		_music.set_deferred("stream_paused", true)
+
+
 func stop_music() -> void:
+	_kill_music_fade()
+	_muted = false
+	_music.stream_paused = false
+	_music_stopped = true
 	_music.stop()
 
 

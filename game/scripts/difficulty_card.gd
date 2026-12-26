@@ -72,7 +72,7 @@ func _shake(power: float) -> void:
 		match level:
 			Difficulty.NIGHTMARE:
 				_shift[i] = Vector3(randf_range(-1.6, 1.6), randf_range(-3.5, 3.5), randf_range(-0.045, 0.045)) * power
-			Difficulty.ALESKEY:
+			Difficulty.ALEKSEI:
 				_shift[i] = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * power * power
 
 
@@ -88,7 +88,7 @@ func _write() -> void:
 			_line(Vector2(-split, 1), Color(0.2, 0.95, 0.95, 0.5))
 			_line(Vector2(split, -1), Color(1.0, 0.1, 0.75, 0.55))
 			_line(Vector2.ZERO, Color("f1e8ff"))
-		Difficulty.ALESKEY:
+		Difficulty.ALEKSEI:
 			_line(Vector2(6, 7), Color(0, 0, 0, 0.75))
 			_line(Vector2.ZERO, LIGHT, 14, Color("120002"))
 

@@ -122,6 +122,12 @@ func _epilogue() -> void:
 	Audio.stop_music()
 	Audio._music.pitch_scale = 1.0
 	cam.hide() # the blast quad belongs to the aerial camera
+	# the aerial terrain and the district stay behind: the epilogue road has its own flat snow
+	var land := get_node_or_null("Landscape")
+	if land:
+		land.hide()
+	if map is AkademMap:
+		(map as AkademMap).world.hide()
 	var road := preload("res://scripts/epilogue_road.gd").new()
 	road.name = "EpilogueRoad"
 	road.position = Vector3(8000, 0, 0)

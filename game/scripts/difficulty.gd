@@ -2,9 +2,9 @@ extends RefCounted
 ## The difficulty levels: every number that differs between them is here. Game.difficulty holds the chosen one,
 ## the rest of the game asks Game (granny_pace, crowd, has_checkpoints, fair_spawns).
 
-enum { CASUAL, NORMAL, NIGHTMARE, ALESKEY }
+enum { CASUAL, NORMAL, NIGHTMARE, ALEKSEI }
 
-## id           goes into the save file and into --difficulty=<id>: do not rename
+## id           goes into the save file and into --difficulty=<id>: do not rename (old saves say "aleskey", see find())
 ## pace         how fast grannies run, against the normal level
 ## crowd        how many grannies there are: in every wave, at once and in total
 ## checkpoints  false: nothing is saved, a death starts the whole game again
@@ -30,7 +30,7 @@ const LEVELS := [
 			["Толпа", "обычная", true], ["За спиной", "опасно", false]],
 	},
 	{
-		"id": "aleskey", "title": "Aleskey must die",
+		"id": "aleksei", "title": "Aleksei must die",
 		"pace": 1.25, "crowd": 1.5, "checkpoints": false, "fair": false,
 		"info": [["Чекпоинты", "нет", false], ["Бабки", "быстрые", false],
 			["Толпа", "огромная", false], ["За спиной", "опасно", false]],
@@ -38,6 +38,8 @@ const LEVELS := [
 ]
 
 
-## Level number by its id, -1 if there is no such level.
+## Level number by its id, -1 if there is no such level. The old id "aleskey" is the same level.
 static func find(id: String) -> int:
+	if id == "aleskey":
+		id = "aleksei"
 	return LEVELS.find_custom(func(level: Dictionary) -> bool: return level.id == id)

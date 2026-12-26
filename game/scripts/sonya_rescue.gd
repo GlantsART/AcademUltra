@@ -28,7 +28,6 @@ var initial_view: Quaternion
 var t := 0.0
 var previous := 0.0
 var motor := AudioStreamPlayer.new()
-var music_level: float
 var impact := false
 var muzzle: Vector3
 var speech: Dialogue
@@ -72,7 +71,6 @@ func begin(d: Director, center: Vector3, front: Vector3, ring: Array[Granny]) ->
 	round_mesh = FX.warhead(self)
 	round_mesh.hide()
 	exhaust = FX.plume(self, Color(0.77, 0.74, 0.71, 0.78), 0.178, 0.62, 0.96, 96)
-	music_level = Audio._music.volume_db
 	motor.stream = Audio.get_stream("car_engine_loop", true)
 	motor.bus = "Effects"
 	motor.volume_db = -40
@@ -86,11 +84,13 @@ func _cue(when: float) -> bool:
 	return previous < when and t >= when
 
 
-func _line(id: String) -> void:
+## Sonya's talk runs from the first line to the last: the music is off for all of it.
+func _line(id: String, done := Callable(), fade := 0.4) -> void:
 	# An outgoing line's silent tail must never clear the next line's subtitle.
 	if is_instance_valid(speech):
 		speech.queue_free()
-	speech = Dialogue.play(self, ["rescue_" + id])
+	Audio.music_mute(fade)
+	speech = Dialogue.play(self, ["rescue_" + id], done)
 
 
 func advance(dt: float) -> bool:
@@ -121,7 +121,7 @@ func _jump(dt: float) -> void:
 		Audio.play("heartbeat", 0)
 		Game.hud.blood_splash(0.42)
 	if _cue(1.04):
-		_line("duck")
+		_line("duck", Callable(), 0.15)   # the first line is short: the music goes quiet at once
 		Audio.play("hero_whoosh", -6)
 	if _cue(1.42):
 		player._set_crouched(true)
@@ -136,7 +136,6 @@ func _jump(dt: float) -> void:
 	var recoil := initial.lerp(Vector3.ZERO, smoothstep(0.08, 1.52, t))
 	player.global_position = to_global(recoil)
 	player.head.position.y = lerpf(Player.EYE_HEIGHT, Player.EYE_CROUCH, duck)
-	Audio._music.volume_db = lerpf(music_level, -27.0, slow)
 	motor.volume_db = lerpf(-35, -2, smoothstep(0.71, 2.01, t)) - 5.0*slow
 	motor.pitch_scale = 1.64 - 0.93*slow
 	# A parabolic jump sampled with a speed ramp near the crest.
@@ -250,13 +249,12 @@ func _route(age: float) -> Vector3:
 func _cabin(dt: float) -> void:
 	if _cue(SEAT):
 		Audio.play("car_door", -1)
-		Audio._music.volume_db = -23
 	if _cue(7.58):
 		_line("thanks")
 	if _cue(11.51):
 		_line("kiss")
 	if _cue(14.16):
-		_line("out")
+		_line("out", Audio.music_unmute)
 	if _cue(14.76):
 		Audio.play("car_door", 0)
 	var age := t-SEAT
@@ -460,8 +458,9 @@ func mourn(finished: Callable) -> void:
 	if is_instance_valid(tube):
 		tube.hide()
 	Audio.play("sonya_farewell", -8, 0)
+	Audio.music_mute()
 	Dialogue.play(self, ["rescue_grief", "rescue_goodbye"], func():
-		Audio._music.create_tween().tween_property(Audio._music, "volume_db", music_level, 2.4)
+		Audio.music_unmute(2.4)
 		# Keep the wreck in the square when the route advances.
 		car.reparent(player.get_parent())
 		finished.call()
