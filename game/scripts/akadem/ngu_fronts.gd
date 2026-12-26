@@ -2,6 +2,7 @@ extends RefCounted
 ## Пирогова, 1 и 2. Parts are already scaled by the map exporter. Each skin lives on
 ## the chunk of its own OSM part, including the collision, signs and roof ornaments.
 const FINISH := preload("res://scripts/akadem/ngu_finish.gdshader")
+const CORNER := preload("res://scripts/akadem/ngu_corner.gd") # the glass bay, entrance 2 and lattice dome at the yard corner
 const OLD_FRONT := "w463266525" # four-storey street block, linked to ngu_main by the raised passage
 const COURT := "w474129844"     # back of the courtyard, under the smaller dome
 const VESTIBULE := "w474129854"
@@ -16,6 +17,11 @@ const STEEL := Color("b5bec5")
 const BRONZE := Color("8d7959")
 const GLASS := Color("627788")
 const OLIVE := Color("a4ac59")
+const FLAG := [SNOW, Color("254cb5"), Color("ce3832")] # stripes of the flag, top to bottom
+const STAIR_POINTS := [Vector2(-458.4, -273.94), Vector2(-470.42, -253.7)] # yard walls with a stair strip (north, west)
+# Corner ends of the two yard walls that meet the yard corner (north wing, west wing): their ground floor is smooth
+# cladding up to the end of the entrance canopy.
+const WING_ENDS := [Vector2(-472.68, -269.62), Vector2(-474.27, -266.45)]
 const TITLE := "НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ УНИВЕРСИТЕТ"
 
 # UV counts panels. UV2.x selects the surface treatment in ngu_finish.gdshader.
@@ -23,9 +29,10 @@ enum { SOLID, TILE, OLD_WINDOW, WINDOW, CURTAIN, LOUVRE, STAINED, DOME }
 
 class Batch:
 	var root: Node3D
-	var skin := AkademKit.Builder.new()
-	var supports := AkademKit.Builder.new()
-	var trim := AkademKit.Builder.new()
+	var skin := AkademKit.Builder.new()    # walls, collider; ends at the distance cut of the chunk
+	var supports := AkademKit.Builder.new() # columns and posts, collider
+	var trim := AkademKit.Builder.new()     # small parts, ends at the distance cut of the chunk, no collider
+	var far := AkademKit.Builder.new()      # roofs and masts seen from afar: no distance cut, no collider
 
 	func _init(chunk: Node3D) -> void:
 		root = chunk
@@ -48,9 +55,13 @@ var arches := {} # directed edges of the parts over a passage (ngu_passages.gd)
 var doors: Array[Vector3] = [] # entrances drawn on a wall line (world space, on the wall, not offset)
 var wall_doors: Array[Vector2] = [] # new doors on the wall being drawn: (local x, index in doors)
 var drawn_doors: Array[int] = [] # indices of doors that _windows has drawn
+var stair_at := -1.0 # fraction along the wall of a full-height glass stair strip (-1: none), see _windows
 var arch_piece := false # passage piece over an arch (base above 0): its windows follow the side pieces' floor grid
 var joint := false # the wall edge meets a neighbour part of the same base, so their undersides are flush
 var zones: Array[Vector2] = [] # local x ranges of ground-floor entrances on this wall: smooth cladding, no glass
+var corner_zone := Vector2.ZERO # the same for the canopy reach on a yard wall at the corner (see _corner_zone)
+var anchor_hits := {} # points of STAIR_POINTS and WING_ENDS that matched a wall (build warns about the rest)
+var corner_built := false # the yard corner (CORNER) was built on the platform's dome
 # Inside kit doors on joints between parts (invisible). The first two move to the outer or courtyard wall
 # as university entrances; the rest are removed, the big south and east entrances already serve those sides.
 const MOVED_DOORS := [Vector2(-432.7, -292.53), Vector2(-476.38, -235.7)]
@@ -99,32 +110,35 @@ func build(map: AkademWorld) -> void:
 	for i in doors.size():
 		if not drawn_doors.has(i):
 			push_warning("NGU: entrance at %s is on no wall that _windows draws, so no door was made" % doors[i])
+	if not corner_built:
+		push_warning("NGU: no dome at the yard corner %s, so the corner was not built" % CORNER.CENTRE)
+	for p: Vector2 in STAIR_POINTS + WING_ENDS:
+		if not anchor_hits.has(p):
+			push_warning("NGU: no yard wall through %s, so its stair strip or ground-floor zone is missing" % p)
 	while world.domes.has(null):
 		world.domes.erase(null)
 	var mat := ShaderMaterial.new()
 	mat.shader = FINISH
 	for group: Batch in batches.values():
-		for builder: AkademKit.Builder in [group.skin, group.supports, group.trim]:
+		for builder: AkademKit.Builder in [group.skin, group.supports, group.trim, group.far]:
 			if not builder.count:
 				continue
 			var mesh := builder.commit()
-			var mi := world._add_mesh(mesh, "NSU", builder != group.trim, group.root)
+			var mi := world._add_mesh(mesh, "NSU", builder != group.trim and builder != group.far, group.root)
 			if builder == group.skin:
 				mi.material_override = mat
 				_collision(mi, mesh.get_faces(), group.root)
 			elif builder == group.trim:
 				mi.visibility_range_end = 155.0
+			elif builder == group.far:
+				# No distance cut and no collider, but the chunk's sink reserve must cover the roof too.
+				_reserve_sink(mesh.get_faces(), group.root)
 			else:
 				world._add_collider(mi, mesh.get_faces(), Game.LAYER_WORLD | Game.LAYER_NAV, "Solid")
 
 
 func _collision(mi: MeshInstance3D, faces: PackedVector3Array, chunk: Node3D) -> void:
-	# EndingSequence._sink tilts the chunk by up to 0.12 rad on each axis.
-	# A tall roof far from the pivot can rise more than the usual 6 m reserve.
-	var depth := float(chunk.get_meta("sink"))
-	for v in faces:
-		depth = maxf(depth, v.y + 0.12 * (absf(v.x) + absf(v.z)) + 0.5)
-	chunk.set_meta("sink", depth)
+	_reserve_sink(faces, chunk)
 	var low := PackedVector3Array()
 	var high := PackedVector3Array()
 	for i in range(0, faces.size(), 3):
@@ -139,6 +153,15 @@ func _collision(mi: MeshInstance3D, faces: PackedVector3Array, chunk: Node3D) ->
 		dest.append(q)
 	world._add_collider(mi, low, Game.LAYER_WORLD | Game.LAYER_NAV, "GroundSolid")
 	world._add_collider(mi, high, Game.LAYER_WORLD, "Solid")
+
+
+## Raises the chunk's sink reserve to cover these faces. EndingSequence._sink tilts the chunk by up to 0.12 rad on each
+## axis, so a tall roof far from the pivot can rise more than the usual 6 m reserve.
+func _reserve_sink(faces: PackedVector3Array, chunk: Node3D) -> void:
+	var depth := float(chunk.get_meta("sink"))
+	for v in faces:
+		depth = maxf(depth, v.y + 0.12 * (absf(v.x) + absf(v.z)) + 0.5)
+	chunk.set_meta("sink", depth)
 
 
 func _edge(a: Vector2, e: Vector2) -> Transform3D:
@@ -201,6 +224,7 @@ func _part(part: Dictionary) -> void:
 			var side_door := wall.origin.distance_to(secondary) < 0.5
 			if base == 0:
 				_align_doors()
+			corner_zone = _corner_zone(a, end)
 			_find_entrances(side_door)
 			wall.origin -= batch.root.position
 			if part.key == "ngu_main" or osm == OLD_FRONT:
@@ -222,7 +246,44 @@ func _part(part: Dictionary) -> void:
 						if float(vent[1]) == top and (inv * (Vector3(vent[0], 0, vent[2]) - batch.root.position)).length() < 6:
 							world.data.roofprops.erase(vent)
 			else:
+				# The yard faces of the north and west wings (courtyard block) carry one stair strip each.
+				stair_at = _stair_at(a, end)
 				_windows(false, false, false)
+				stair_at = -1.0
+
+
+## Where the strip stands on the wall piece a-e: the fraction from e (the local start of the wall), or -1.
+## STAIR_POINTS (yard walls of the north and west wings, kept clear of the arches and the doors) are matched by a point
+## on the piece, because the arches cut each wall into pieces.
+func _stair_at(a: Vector2, e: Vector2) -> float:
+	for t: Vector2 in STAIR_POINTS:
+		if Geometry2D.get_closest_point_to_segment(t, a, e).distance_to(t) < 0.05:
+			anchor_hits[t] = true
+			return t.distance_to(e) / a.distance_to(e)
+	return -1.0
+
+
+## Local x range (the frame of _edge(a, e): +x toward a) of the ground floor from the piece's end at the yard corner
+## to the nearer end of the entrance canopy, or zero for pieces that are not a corner wing. width is set before the call.
+func _corner_zone(a: Vector2, e: Vector2) -> Vector2:
+	for c: Vector2 in WING_ENDS:
+		if minf(a.distance_to(c), e.distance_to(c)) > 0.3:
+			continue
+		anchor_hits[c] = true
+		var near_a := a.distance_to(c) < e.distance_to(c)
+		var from := a if near_a else e
+		var to := e if near_a else a
+		var u := (to - from).normalized()
+		var reach := INF
+		var end := Vector2.ZERO
+		for p: Vector2 in CORNER.canopy_ends():
+			if p.distance_to(from) < reach:
+				reach = p.distance_to(from)
+				end = p
+		var t := clampf((end - from).dot(u), 0.0, width)
+		var half := width * 0.5
+		return Vector2(half - t, half) if near_a else Vector2(-half, -half + t)
+	return Vector2.ZERO
 
 
 func _relocate_entrances(segs: Array) -> void:
@@ -296,6 +357,8 @@ func _find_entrances(side_door: bool) -> void:
 	zones.clear()
 	if base > 0.2:
 		return
+	if corner_zone.x < corner_zone.y:
+		zones.append(corner_zone)
 	for i in doors.size():
 		var lp := wall.affine_inverse() * doors[i]
 		if absf(lp.z) < 0.05 and absf(lp.x) < width * 0.5:
@@ -409,6 +472,9 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		for r: Vector2 in zones:
 			hit = hit or (x0 + pitch > r.x and x0 < r.y)
 		zb.append(hit)
+	var stair_bay := -1 if stair_at < 0.0 else clampi(roundi(bays * stair_at), 0, bays - 1)
+	if stair_bay >= 0 and zb[stair_bay]:
+		stair_bay = -1
 	var runs: Array[Vector2] = []
 	var start := -1
 	for i in range(bays + 1):
@@ -463,8 +529,8 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		var sill_low := low_edge if j == first else y
 		for i in bays:
 			var x := (i + 0.5) * pitch - width * 0.5
-			if j == 0 and zb[i]:
-				continue  # the entrance zone: smooth cladding and the doors instead of windows
+			if (j == 0 and zb[i]) or i == stair_bay:
+				continue  # the entrance zone: smooth cladding and the doors instead of windows; the stair strip below
 			var blind := (old and (i + 3 * j) % 11 == 0)
 			var sill := gy - sill_low
 			if sill > 0.001:
@@ -483,6 +549,10 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 				_box(x + 1.15, y + 0.04, 0.47, 0.71, 0.51, 0.35, WHITE)
 				batch.trim.cyl(Vector3.ZERO, 0.19, 0.19, 0.025, 10, GRANITE, true,
 					wall * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x + 1.05, y + 0.04, 0.64)))
+	if stair_bay >= 0:
+		# Stair tower: one glass strip from the foot to the cornice, in the bay where the windows would be.
+		var sy := top - cornice
+		_face((stair_bay + 0.5) * pitch - width * 0.5, y0, 0.055, glass_w, sy - y0, GLASS, CURTAIN, Vector2(1, roundi((sy - y0) / 1.6)))
 	for r: Vector2 in runs:
 		var top_zone := y0 + rise
 		_box((r.x + r.y) * 0.5, (foot + top_zone) * 0.5, z * 0.5, r.y - r.x, top_zone - foot, z, stone)
@@ -646,12 +716,17 @@ func _label(text: String, y: float, z: float, w: float, h: float) -> void:
 	batch.root.add_child(label)
 
 
-func _steps(w: float, depth: float, back := 0.0) -> void:
+func _steps(w: float, depth: float, back := 0.0, drifts := true) -> void:
 	# Keep each riser below the climb limit of the player's 40 cm capsule.
 	var rise := 0.56 / 6
 	for i in 6:
 		var d := depth - 0.29 * i
 		_box(0, rise * (i + 0.5), d * 0.5, w, rise, d, GRANITE.lightened(i * 0.029))
+	if not drifts:
+		# Open sides (no wall to lean the snow on): a flat granite parapet to the top step, 0.56 m.
+		for side: float in [-1.0, 1.0]:
+			_box(side * (w * 0.5 + 0.15), 0.28, depth * 0.5, 0.3, 0.56, depth, GRANITE)
+		return
 	# Snow drifts (about 35°) against the sides, along the nosings and, under the canopy, behind the
 	# platform: a granny crossing the flight cannot lift her capsule over a bare side.
 	var run := 0.84
@@ -755,9 +830,11 @@ func _new_entry(w: float) -> void:
 		_box(side * (w * 0.5 + 0.1), 0.89, -0.39, 0.42, 0.66, 1.86, GRANITE)
 
 
-func _rib(p: Vector3, q: Vector3, size: float, col: Color) -> void:
+## A square bar from p to q. Into the trim builder unless another one is given (the corner roof: the far builder).
+func _rib(p: Vector3, q: Vector3, size: float, col: Color, into: AkademKit.Builder = null) -> void:
 	var axis := Basis.looking_at(q - p, Vector3.RIGHT if absf((q - p).normalized().y) > 0.99 else Vector3.UP)
-	batch.trim.box(Vector3.ZERO, Vector3(size, size, p.distance_to(q)), col, Transform3D(axis, (p + q) * 0.5), false)
+	var target: AkademKit.Builder = batch.trim if into == null else into
+	target.box(Vector3.ZERO, Vector3(size, size, p.distance_to(q)), col, Transform3D(axis, (p + q) * 0.5), false)
 
 
 func _dome(centre: Vector2) -> void:
@@ -765,14 +842,19 @@ func _dome(centre: Vector2) -> void:
 		var d: Dictionary = world.data.domes[i]
 		if Vector2(d.p[0], d.p[1]).distance_to(centre) > 0.5:
 			continue
-		var c := Vector3(d.p[0], top, d.p[1]) - batch.root.position
-		var radius := float(d.r) + 0.24
-		var h := float(d.h)
-		var col := OLIVE if d.flag else Color("a1b7c2")
 		# Replace mesh, flag and collider as a unit and let the same chunk carry them down.
 		var old := world.domes[i]
 		old.free()
 		world.domes[i] = null
+		if centre.distance_to(CORNER.CENTRE) < 1.0:
+			# The yard corner: its own roof and bay, no round dome (the corner dome has no flag).
+			CORNER.new().build(self, top, float(d.r), float(d.h))
+			corner_built = true
+			return
+		var c := Vector3(d.p[0], top, d.p[1]) - batch.root.position
+		var radius := float(d.r) + 0.24
+		var h := float(d.h)
+		var col := OLIVE if d.flag else Color("a1b7c2")
 		b.cyl(c - Vector3.UP * 0.29, radius + 0.17, radius + 0.17, 0.32, 32, CHARCOAL)
 		if d.flag:
 			b.cyl(c - Vector3.UP * 1.58, radius + 0.7, radius + 0.7, 0.32, 32, CHARCOAL)
@@ -804,6 +886,5 @@ func _dome(centre: Vector2) -> void:
 				_rib(peak + Vector3.RIGHT.rotated(Vector3.UP, j * TAU / 6) * 0.87 - Vector3.UP * 0.06,
 					peak + Vector3.UP * 1.7, 0.067, STEEL)
 			for j in 3:
-				var color: Color = [SNOW, Color("254cb5"), Color("ce3832")][j]
-				b.box(peak + Vector3(-0.99, 4.02 - j * 0.43, 0), Vector3(2, 0.43, 0.035), color, Transform3D.IDENTITY, false)
+				b.box(peak + Vector3(-0.99, 4.02 - j * 0.43, 0), Vector3(2, 0.43, 0.035), FLAG[j], Transform3D.IDENTITY, false)
 		return

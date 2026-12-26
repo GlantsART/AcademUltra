@@ -89,6 +89,7 @@ func build() -> void:
 		return
 	data = parsed
 	preload("res://scripts/akadem/ngu_passages.gd").cut(self)  # arches through the NGU wings, before walls and nav
+	preload("res://scripts/akadem/ngu_square.gd").clear(self)  # no trees or props on the NGU square, before props and trees
 	keypoints = data.get("keypoints", [])
 	for p in data.get("boundary", []):
 		boundary.append(Vector2(p[0], p[1]))
@@ -732,6 +733,7 @@ func _new_facade_tool() -> SurfaceTool:
 ## walls, roofs, undersides as surfaces) and two colliders for the near buildings: walls (also the navigation
 ## source) and roofs with the undersides of raised parts.
 func _build_buildings() -> void:
+	preload("res://scripts/akadem/lecture_hall.gd").prepare(self)   # splits the NSU lecture block before its walls are built
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
@@ -1152,6 +1154,8 @@ static func _balcony_faces(kind: int) -> PackedVector3Array:
 
 func _build_details() -> void:
 	preload("res://scripts/akadem/ngu_fronts.gd").new().build(self)
+	preload("res://scripts/akadem/ngu_square.gd").build(self)
+	preload("res://scripts/akadem/lecture_hall.gd").build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
 			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
