@@ -38,6 +38,7 @@ var _sub_panel: PanelContainer
 var _sub_name: Label
 var _sub_text: Label
 var _end_wait := -1.0
+var _end_to_menu := false  # after a victory the press opens the main menu; after a death it restarts
 var _msg_t := 0.0
 var _msg_lock := 0.0  # seconds an urgent message still shields the line from ordinary flash_message calls
 
@@ -358,7 +359,10 @@ func _process(delta: float) -> void:
 			_small.modulate.a = minf(_small.modulate.a + delta * 2.0, 1.0)
 			if Input.is_action_just_pressed("fire") or Input.is_action_just_pressed("interact") or Input.is_action_just_pressed("skip") or _end_wait > 12.0:
 				_end_wait = -1.0
-				Game.restart()
+				if _end_to_menu:
+					Game.to_menu()
+				else:
+					Game.restart()
 
 
 # ------------------------------------------------------------------ API
@@ -511,6 +515,7 @@ func hide_gameplay() -> void:
 ## Death screen with the given caption.
 func show_death(text: String, delay := 2.6) -> void:
 	hide_gameplay()
+	_end_to_menu = false
 	var tw := create_tween()
 	tw.tween_interval(delay)
 	tw.tween_property(_overlay, "color", Color(0, 0, 0, 0.55), 1.2)
@@ -524,13 +529,14 @@ func show_death(text: String, delay := 2.6) -> void:
 
 func show_victory(text: String, stats: String) -> void:
 	hide_gameplay()
+	_end_to_menu = true
 	_overlay.color = Color(0, 0, 0, 0)
 	var tw := create_tween()
 	tw.tween_property(_overlay, "color", Color.BLACK, 1.15)
 	tw.tween_callback(func():
 		_big.text = text
 		_big.add_theme_color_override("font_color", Color(1.0, 0.78, 0.05))
-		_small.text = stats + "\n\nНажмите ЛКМ, чтобы сыграть ещё раз"
+		_small.text = stats + "\n\nНажмите ЛКМ, чтобы выйти в главное меню"
 		_small.add_theme_color_override("font_color", Color(0.88, 0.9, 0.94)))
 	tw.tween_property(_big, "modulate:a", 1.0, 0.8)
 	tw.parallel().tween_property(_small, "modulate:a", 1.0, 1.0)

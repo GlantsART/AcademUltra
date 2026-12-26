@@ -551,6 +551,7 @@ func _run() -> void:
 	_p._fov_base = 80.0
 	var w := _p.weapons
 	var stream := _p.piss
+	_check(stream._loop.bus == "Effects" and AudioServer.get_bus_index("Effects") >= 0, "stream loop sits on the Effects bus", stream._loop.bus)
 	await _step(4)
 	_key(KEY_F, true)
 	await _step(28)

@@ -69,6 +69,7 @@ func _ready() -> void:
 	_loop.name = "PissLoop"
 	_loop.stream = Audio.get_stream("piss_stream_loop", true)
 	_loop.volume_db = -6.0
+	_loop.bus = "Effects"  # the Effects slider; preferences.gd creates the buses before any level
 	add_child(_loop)
 	_ray.collision_mask = MASK
 	_ray.collide_with_areas = true

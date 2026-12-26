@@ -208,15 +208,17 @@ def altar():
     box('Plinth', (0, 0, .11), (1.95, 1.25, .22), stone)
     box('Step', (0, 0, .30), (1.62, .98, .16), light)
     box('Body', (0, 0, .67), (1.30, .70, .58), light)
+    # 0.18 wide, not 0.14: the outer face sits 2 cm proud of the body's side (x = ±.65), not on it (z-fighting)
     for x in (-.58, .58):
-        box('Pilaster', (x, .0, .67), (.14, .76, .58), dark)
+        box('Pilaster', (x, .0, .67), (.18, .76, .58), dark)
     box('Slab', (0, 0, 1.03), (1.52, .88, .14), stone)
     box('Slab lip', (0, 0, .955), (1.40, .80, .04), dark)
     # red cloth over the middle, hanging down front and back, gold fringe
-    box('Cloth top', (0, 0, ALTAR_TOP - .01), (1.02, .9, .02), velvet)
+    # cloth top and flaps are 1.02 wide; the top is 1.00 and the flap top 1 cm lower, so no side or top faces coincide
+    box('Cloth top', (0, 0, ALTAR_TOP - .01), (1.00, .9, .02), velvet)
     for y in (-.45, .45):
-        box('Cloth flap', (0, y, .94), (1.02, .02, .40), velvet)
-        box('Fringe', (0, y * 1.03, .735), (1.02, .03, .03), gold)
+        box('Cloth flap', (0, y, .93), (1.02, .02, .40), velvet)
+        box('Fringe', (0, y * 1.03, .735), (1.00, .03, .03), gold)
     # carved front: a ring and a bar, like a seal
     box('Seal bar', (0, .352, .67), (.62, .02, .05), dark)
     rod('Seal ring', (0, .35, .67), (0, .37, .67), .17, dark, 12)

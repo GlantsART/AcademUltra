@@ -14,8 +14,12 @@ var action:Poster
 var paint := ShaderMaterial.new()
 var headline := FontVariation.new()
 
+## The command line level starts on the first menu visit of this launch only: after a victory the menu must show.
+static var _launch_level_done := false
+
 func _ready() -> void:
-	if not resume_mode and not OS.get_cmdline_user_args().is_empty():
+	if not resume_mode and not _launch_level_done and not OS.get_cmdline_user_args().is_empty():
+		_launch_level_done = true
 		stage.free()
 		Game.load_level.call_deferred(false)
 		return
@@ -217,10 +221,7 @@ func _footer(box:VBoxContainer) -> void:
 		_action(row,"В ГЛАВНОЕ МЕНЮ",_home)
 
 func _home() -> void:
-	get_tree().paused = false
-	Game.reset_run()
-	Game.respawn = {}
-	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+	Game.to_menu()
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")

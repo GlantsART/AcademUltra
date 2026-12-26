@@ -161,6 +161,14 @@ func _reload_run() -> void:
 	load_level(not respawn.is_empty(), true)
 
 
+## Main menu from the pause and after a victory. The menu's theme starts there, the run is reset.
+func to_menu() -> void:
+	get_tree().paused = false
+	reset_run()
+	respawn = {}
+	get_tree().change_scene_to_file("res://scenes/menu.tscn")
+
+
 ## The only way into the level from the menus and after a death: it shows the loading screen.
 ## Начать игру -> difficulty.tscn -> new_game(); Продолжить игру -> continue_game(). Neither resets the difficulty.
 func load_level(load_save: bool, retry := false) -> void:

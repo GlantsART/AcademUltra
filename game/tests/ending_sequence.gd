@@ -10,6 +10,9 @@ extends Node
 ## Снимки (JPG, качество 0.96) делаются только с --capture-dir, через frame_post_draw: тогда без --headless.
 
 const TestExit := preload("res://tests/test_exit.gd")
+const Menu := preload("res://scripts/menu.gd")
+const MENU_PATH := "res://scenes/menu.tscn"
+const MENU_FRAMES := 30       # the press after the victory must show the menu within this many frames
 const MAX_WALL_MS := 180000
 const TOL := 0.25
 const BOOM_AT := 3.0
@@ -61,6 +64,8 @@ func _ready() -> void:
 	if _capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(_capture_dir)
 	_text = Game.TEXT_WIN if _win else Game.TEXT_TIMEOUT
+	# the level starts here, not from the menu: the menu's launch redirect is spent for this run
+	Menu._launch_level_done = true
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	add_child(_main)
 	_run.call_deferred()
@@ -279,6 +284,7 @@ func _loop(map: MapBuilder) -> void:
 		_expect(driving and braking and absf(ending.car.global_position.y) < 1.0, "машина на трассе, тормоза работают")
 		_expect(phone_seen and vow_seen and won_at > boom + BLAST_AT + 25, "звонок и обещание мести до статистики")
 		_expect(Game.hud._small.text.contains("Смертей:") and cap_at >= won_at, "статистика после затемнения")
+		_expect(Game.hud._small.text.contains("выйти в главное меню"), "надпись после победы ведёт в главное меню: «%s»" % Game.hud._small.text)
 	else:
 		_expect(absf(won_at - boom - BLAST_AT) <= TOL, "поражение после взрыва")
 	_expect(cap_at >= boom + BLAST_AT - TOL, "надпись «%s» не раньше результата" % _text)
@@ -334,6 +340,9 @@ func _loop(map: MapBuilder) -> void:
 		var tx := ending.blast.get_shader_parameter(tex) as ImageTexture3D
 		_expect(tx != null and tx.get_depth() > 0, "взрыв получил 3D-текстуру %s с глубиной" % tex)
 	_expect(land != null and land.find_children("*", "CollisionObject3D", true, false).is_empty(), "под Landscape нет CollisionObject3D")
+	if _win:
+		await _press_to_menu()   # the test ends in MenuWatch
+		return
 	_finish(0)
 
 
@@ -453,3 +462,74 @@ func _finish(code: int) -> void:
 	var rc := code if code == 2 else (1 if not _failed.is_empty() else 0)
 	print("RESULT: %s%s" % ["PASS" if rc == 0 else "TIMEOUT" if rc == 2 else "FAIL", "" if _failed.is_empty() else ": " + ", ".join(_failed)])
 	TestExit.quit(get_tree(), rc, _p)
+
+
+## After the victory a press (allowed after 2.5 s) must open the main menu, not the level again.
+## The press replaces this test's scene and frees it, so MenuWatch under the root reports the result.
+func _press_to_menu() -> void:
+	_done = true
+	if _foot_win and not _frozen_checked:
+		_failed.append("проверка заморозки во время катсцены не завершилась")
+	var waited := 0
+	while Game.hud._end_wait < 2.6 and waited < 900:   # the victory screen takes a press only after 2.5 s
+		waited += 1
+		await get_tree().process_frame
+	if Game.hud._end_wait < 2.6:
+		_failed.append("экран победы не принимает нажатие: ожидание %.2f с" % Game.hud._end_wait)
+	# created only now: MenuWatch counts frames from the press
+	var watch := MenuWatch.new()
+	watch.failed = _failed
+	watch.route_stamp = _route_stamp
+	get_tree().root.add_child(watch)
+	Input.action_press("fire")
+	await get_tree().process_frame
+	Input.action_release("fire")
+
+
+## Lives under the root, so it survives the scene change. Checks the menu the press opens: the scene,
+## no level left behind, a visible cursor, the menu theme, time scale 1 and an untouched route.json.
+class MenuWatch extends Node:
+	var failed := PackedStringArray()
+	var route_stamp := 0
+	var frames := 0
+	var seen := -1  # frame on which the menu appeared
+	var done := false
+
+	func _process(_delta: float) -> void:
+		if done:
+			return
+		frames += 1
+		var scene := get_tree().current_scene
+		var path := scene.scene_file_path if scene else ""
+		if path == MENU_PATH:
+			if seen < 0:
+				seen = frames
+				_check_menu()
+			elif frames - seen >= 10:   # no redirect to a level a few frames later
+				_report()
+		elif seen >= 0:
+			failed.append("после меню сцена сменилась на «%s»" % path)
+			_report()
+		elif frames > MENU_FRAMES:
+			failed.append("нажатие после победы не открыло menu.tscn за %d кадров: сцена «%s»" % [MENU_FRAMES, path])
+			_report()
+
+	func _check_menu() -> void:
+		var route := FileAccess.get_modified_time(Game.SAVE) if FileAccess.file_exists(Game.SAVE) else -1
+		if Game.state != Game.State.INTRO or Game.main != null or Game.hud != null:
+			failed.append("в меню осталось состояние уровня: state %d" % Game.state)
+		if get_tree().paused or Engine.time_scale != 1.0:
+			failed.append("в меню пауза или time_scale %.2f" % Engine.time_scale)
+		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+			failed.append("в меню курсор не виден")
+		if not (Audio._music.playing and Audio._music_track == "menu_theme"):
+			failed.append("в меню не играет музыка меню: «%s»" % Audio._music_track)
+		if not Audio._loops.is_empty():
+			failed.append("в меню остались циклы звука: %s" % str(Audio._loops.keys()))
+		if route != route_stamp:
+			failed.append("user://route.json изменён тестом")
+
+	func _report() -> void:
+		done = true
+		print("RESULT: %s%s" % ["PASS" if failed.is_empty() else "FAIL", "" if failed.is_empty() else ": " + ", ".join(failed)])
+		TestExit.quit(get_tree(), 0 if failed.is_empty() else 1, null)
