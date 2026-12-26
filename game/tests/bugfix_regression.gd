@@ -20,9 +20,9 @@ func _check(ok: bool, label: String, detail := "") -> void:
 	print("PASS " if ok else "FAIL ", label, "  ", detail)
 
 
-func _box(size: Vector3, at: Vector3) -> void:
+func _box(size: Vector3, at: Vector3, layer := Game.LAYER_WORLD) -> void:
 	var body := StaticBody3D.new()
-	body.collision_layer = Game.LAYER_WORLD
+	body.collision_layer = layer
 	var cs := CollisionShape3D.new()
 	cs.shape = BoxShape3D.new()
 	(cs.shape as BoxShape3D).size = size
@@ -34,6 +34,76 @@ func _box(size: Vector3, at: Vector3) -> void:
 func _ticks(n: int) -> void:
 	for i in n:
 		await get_tree().physics_frame
+
+
+## A granny on the far side of a fence (no navigation bit: the path runs straight through it) must not stand
+## pressed against it for ever: she sidesteps round the fence and reaches him.
+func _chase_round_fence() -> void:
+	var stub := MapBuilder.new()
+	stub.is_nav_ready = true
+	var saved_map = Game.map
+	Game.map = stub
+	d.map = stub
+	var pl := Player.new()
+	pl.position = Vector3(100, 0.02, 10)
+	add_child(pl)
+	pl.invulnerable_until = INF
+	d.player = pl
+	_box(Vector3(40, 1, 40), Vector3(100, -0.5, 0), Game.LAYER_WORLD | Game.LAYER_NAV)   # the only navigable floor
+	_box(Vector3(6, 1.5, 0.4), Vector3(100, 0.75, 0))                                       # fence: no navigation bit
+	var nm := NavigationMesh.new()
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = Game.LAYER_NAV
+	nm.cell_size = 0.5
+	nm.cell_height = 0.25
+	nm.agent_radius = 0.5
+	nm.agent_height = 1.75
+	nm.agent_max_climb = 0.5
+	nm.agent_max_slope = 40.0
+	var src := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nm, src, self)
+	NavigationServer3D.bake_from_source_geometry_data(nm, src)
+	var map := get_world_3d().navigation_map
+	NavigationServer3D.map_set_use_async_iterations(map, false)
+	NavigationServer3D.map_set_cell_size(map, 0.5)
+	NavigationServer3D.map_set_cell_height(map, 0.25)
+	var region := NavigationServer3D.region_create()
+	NavigationServer3D.region_set_use_async_iterations(region, false)
+	NavigationServer3D.region_set_map(region, map)
+	NavigationServer3D.region_set_navigation_mesh(region, nm)
+	await _ticks(3)
+	var g := d.spawn_granny(Vector3(100, 0.05, -10), 1)
+	g._weave_a = 0.0   # no zigzag and no flank: luck must not take her round the end of the fence
+	g._flank = 0.0
+	g._flank_t = INF
+	var t := 0
+	var reached := false
+	while t < 15 * 60:
+		await _ticks(1)
+		t += 1
+		if Vector2(g.global_position.x - 100.0, g.global_position.z - 10.0).length() < 2.0:
+			reached = true
+			break
+	_check(reached, "a granny behind a fence walks round it to him",
+		"%.1f s, at (%.1f, %.1f)" % [t / 60.0, g.global_position.x, g.global_position.z])
+	g.queue_free()
+	pl.queue_free()
+	NavigationServer3D.free_rid(region)
+	Game.map = saved_map
+	d.map = null
+
+
+## Tree trunks are not in the navmesh: a granny put into one would stand there for ever and a wave would never end.
+func _spawn_beside_trunk() -> void:
+	var stub := MapBuilder.new()
+	add_child(stub)
+	d.map = stub
+	_box(Vector3(0.7, 6, 0.7), Vector3(200, 3, 0))
+	await _ticks(2)
+	var s := d._snap_nav(Vector3(200, 0, 0))
+	_check(Vector2(s.x - 200.0, s.z).length() >= 0.67, "no granny is put into a trunk", str(s))
+	d.map = null
+	stub.free()
 
 
 func _ready() -> void:
@@ -94,5 +164,7 @@ func _ready() -> void:
 	_check(Preferences.BUSES.all(func(b): return prefs.values[b] == 75), "default volume is 75 %")
 	prefs.counter.free()
 	prefs.free()
+	await _chase_round_fence()
+	await _spawn_beside_trunk()
 	print("RESULT: ", "PASS" if failed == 0 else "FAIL %d" % failed)
 	TestExit.quit(get_tree(), int(failed != 0), null)

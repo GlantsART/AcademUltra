@@ -1313,7 +1313,34 @@ func _snap_nav(p: Vector3) -> Vector3:
 		if c == Vector3.INF or c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
 			return Vector3.INF
 		s = c + Vector3(0, 0.1, 0)
-	return Vector3.INF if map.in_building(s, Granny.BODY_RADIUS) else s
+	if map.in_building(s, Granny.BODY_RADIUS):
+		return Vector3.INF
+	if _body_fits(s):
+		return s
+	# In a tree: trunks are not in the navmesh, and a granny put into one never gets out. A step aside, then.
+	for k in 8:
+		var aside := s + Vector3.RIGHT.rotated(Vector3.UP, TAU * k / 8.0) * 1.2
+		if map.is_nav_ready:
+			var c := _spawn_surface(aside)
+			if c == Vector3.INF or Vector2(c.x - aside.x, c.z - aside.z).length() > 0.3 or absf(c.y - p.y) > 1.5:
+				continue
+			aside.y = c.y + 0.1
+		if not map.in_building(aside, Granny.BODY_RADIUS) and _body_fits(aside):
+			return aside
+	return s
+
+
+## Nothing solid where a granny's body would stand. The navmesh lies about half a metre above the ground, so p is at her
+## knees: the ground and low snow do not count.
+func _body_fits(p: Vector3) -> bool:
+	var shape := CapsuleShape3D.new()
+	shape.radius = Granny.BODY_RADIUS
+	shape.height = Granny.BODY_HEIGHT - 0.4
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.collision_mask = Game.LAYER_WORLD
+	q.transform.origin = p + Vector3.UP * shape.height * 0.5
+	return map.get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 
 func _visible_from_player(p: Vector3) -> bool:

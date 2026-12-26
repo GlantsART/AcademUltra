@@ -86,6 +86,12 @@ var _icpt_clear := false
 var _icpt_t := 0.0
 var _detour := false      # close to the player but stuck on a wall: following a fresh nav path round it
 var _repath_t := randf() * 0.5
+var _stuck_t := 0.0         # >0: no way made for half a second: a short sidestep (see _check_progress)
+var _side := Vector3.ZERO   # that sidestep's direction
+var _side_sign := 1.0 if randf() < 0.5 else -1.0
+var _side_tries := 0
+var _prog_pos := Vector3.INF
+var _prog_t := 0.0
 var _leap_cd := randf_range(0.5, 1.5)
 var _scream_t := randf_range(1.0, 5.0)
 var _twitch := Vector3.ZERO
@@ -655,6 +661,11 @@ func _physics_process(delta: float) -> void:
 			and crowd.map and crowd.map.is_nav_ready and (goal_override != Vector3.INF \
 			or (target.velocity == Vector3.ZERO and crowd.phase != Director.Phase.DRIVE)):
 		prepare_path(true)
+	if state == S.CHASE and standoff == 0 and not interceptor and not (raider and goal_override != Vector3.INF):
+		_check_progress(delta, goal, dist)
+	else:
+		_stuck_t = 0.0
+		_prog_pos = Vector3.INF   # a leap or a stand is no lack of progress: measure afresh afterwards
 
 
 func _catch_player() -> void:
@@ -686,6 +697,53 @@ func _wall_between() -> bool:
 	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.9,
 		target.global_position + Vector3.UP * 0.9, Game.LAYER_WORLD | Game.LAYER_VEHICLE)
 	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+## No wall, roof or trunk on the straight line from her to p (body centres).
+func _clear_to(p: Vector3) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.9, p + Vector3.UP * 0.9,
+		Game.LAYER_WORLD | Game.LAYER_VEHICLE)
+	q.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+## A chasing granny that makes no way for half a second (a tree trunk, a corner, a path through a gap
+## she cannot pass) sidesteps round it for a moment, and the path is planned again from there.
+func _check_progress(delta: float, goal: Vector3, dist: float) -> void:
+	_stuck_t -= delta
+	_prog_t -= delta
+	if _prog_t > 0.0:
+		return
+	_prog_t = 0.5
+	var moved := 99.0 if _prog_pos == Vector3.INF else Vector2(global_position.x - _prog_pos.x, global_position.z - _prog_pos.z).length()
+	_prog_pos = global_position
+	var expected := speed * pace * slow * (1.0 - _flinch * 0.8) * 0.5
+	# Beside him the crowd holds her, and under him (he is on a roof) there is no way up: neither is being stuck.
+	if dist < 2.5 or (dist < 5.0 and (not is_on_wall() or absf(goal.y - global_position.y) >= 1.5)):
+		return
+	if _stuck_t <= 0.0 and moved < 0.3 * expected:
+		_stuck_t = 1.2
+		_side = _pick_side(goal)
+		_repath_t = 0.0
+
+
+## The first way round, 40 to 160 degrees off her line to him, that is clear for 1.2 m at knee height.
+func _pick_side(goal: Vector3) -> Vector3:
+	var d := goal - global_position
+	d.y = 0.0
+	var dn := d.normalized() if d.length() > 0.01 else Vector3.FORWARD
+	_side_tries += 1
+	if _side_tries % 2 == 0:
+		_side_sign = -_side_sign   # two tries on each side: one is not enough for a longer fence
+	var space := get_world_3d().direct_space_state
+	for a in [0.7, 1.4, 2.1, 2.8]:
+		var s := dn.rotated(Vector3.UP, a * _side_sign)
+		var q := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.5,
+			global_position + Vector3.UP * 0.5 + s * 1.2, Game.LAYER_WORLD | Game.LAYER_VEHICLE)
+		q.exclude = [get_rid()]
+		if space.intersect_ray(q).is_empty():
+			return s
+	return -dn   # boxed in on every side: back off, the path is planned again after it
 
 
 func _touches_player(r: float) -> bool:
@@ -725,6 +783,8 @@ func _exit_tree() -> void:
 
 
 func prepare_path(early := false) -> void:
+	if _stuck_t > 0.0:
+		return   # on a sidestep: nobody would take the path
 	if interceptor or (raider and goal_override != Vector3.INF):
 		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
 	var goal := _goal_pos()
@@ -782,7 +842,7 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	if _flank_t <= 0.0:
 		_flank_t = randf_range(2.5, 6.0)
 		_flank = clampf(_flank + randf_range(-1.0, 1.0), -1.0, 1.0)
-	var t := Time.get_ticks_msec() / 1000.0
+	var t := Engine.get_physics_frames() / float(Engine.physics_ticks_per_second)  # physics time: repeatable runs
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
 	var nav_ok := map_b != null and map_b.is_nav_ready
 	# close and on the same level: straight at him (not over the bar's cellar while he is down in it)
@@ -792,12 +852,14 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	elif not _detour and is_on_wall():
 		_detour = true   # close and pressed against a wall: walk the nav path round it
 		_repath_t = 0.0  # a fresh close path at once, never the old far one
+	if _stuck_t > 0.0:
+		return (_side + dn * 0.4).normalized() + _separation() * 0.3   # round what holds her, no flank or weave
 	if nav_ok and (_detour or not near):
 		_repath_t -= delta
 		if _repath_t <= 0.0:
 			_repath_t = randf_range(0.4, 0.9)
-			if _detour and not is_on_wall():
-				_detour = false   # free again: the detour ends with this path timer
+			if _detour and _clear_to(goal):
+				_detour = false   # the straight line to him is free: the detour ends with this path timer
 			else:
 				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
 				_path = _query_path(sub_goal)

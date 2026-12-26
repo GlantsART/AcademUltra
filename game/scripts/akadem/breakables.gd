@@ -187,6 +187,8 @@ func add_stop(stop: Node3D, extras: Array[Node3D]) -> void:
 	for b in stop.find_children("*", "CollisionObject3D", true, false):
 		var co := b as CollisionObject3D
 		co.collision_layer |= Game.LAYER_BREAKABLE
+		if co.collision_layer & Game.LAYER_WORLD:
+			co.collision_layer |= Game.LAYER_NAV   # grannies walk round the shelter, not into it
 		co.add_to_group("breakable_static")
 		co.set_meta("stop", id)
 		bodies.append(co)
