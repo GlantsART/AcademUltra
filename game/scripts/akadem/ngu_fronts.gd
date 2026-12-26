@@ -44,11 +44,26 @@ var tower_axis := Vector3.ZERO
 var secondary := Vector3.ZERO
 var tower_door := Vector3.ZERO
 var edges := {} # directed pair of shared OSM vertices -> vertical extent
+var arches := {} # directed edges of the parts over a passage (ngu_passages.gd)
+var doors: Array[Vector3] = [] # entrances drawn on a wall line (world space, on the wall, not offset)
+var wall_doors: Array[Vector2] = [] # new doors on the wall being drawn: (local x, index in doors)
+var drawn_doors: Array[int] = [] # indices of doors that _windows has drawn
+var arch_piece := false # passage piece over an arch (base above 0): its windows follow the side pieces' floor grid
+var joint := false # the wall edge meets a neighbour part of the same base, so their undersides are flush
+var zones: Array[Vector2] = [] # local x ranges of ground-floor entrances on this wall: smooth cladding, no glass
+# Inside kit doors on joints between parts (invisible). The first two move to the outer or courtyard wall
+# as university entrances; the rest are removed, the big south and east entrances already serve those sides.
+const MOVED_DOORS := [Vector2(-432.7, -292.53), Vector2(-476.38, -235.7)]
+const REMOVED_DOORS := [Vector2(-409.35, -294.44), Vector2(-366.07, -289.7), Vector2(-432.81, -166.62)]
+# Courtyard doors of the west, north and south wings, at least two bays from the arches.
+const EXTRA_DOORS := [Vector2(-466.3, -240.1), Vector2(-428.0, -283.0), Vector2(-440.0, -185.0)]
+const DOOR_W := 3.6 # four-leaf glass door
 
 
 func build(map: AkademWorld) -> void:
 	world = map
 	var parts: Array[Dictionary] = []
+	var segs := [] # every ring edge as [a, end, base]
 	for part: Dictionary in world.data.buildings:
 		if part.get("key") in ["ngu_main", "ngu_new"] or part.get("osm") in [OLD_FRONT, COURT, CANOPY, VESTIBULE]:
 			parts.append(part)
@@ -58,10 +73,14 @@ func build(map: AkademWorld) -> void:
 					var a := points[int(ring[i - 1])]
 					var end := points[int(ring[i])]
 					edges[Rect2(a, end - a)] = Vector2(part.base, part.top)
+					segs.append([a, end, part.base, _windowed(part, points)])
+					if (i - 1 + ring.size()) % ring.size() in part.get("jamb_edges", []):
+						arches[Rect2(a, end - a)] = true
 			if part.osm == CANOPY:
 				tower_axis = _edge(points[0], points[1]).basis.z
 	if parts.is_empty():
 		return
+	_relocate_entrances(segs)
 	# Remove only the two placeholder kits and their boards before the generic
 	# detail pass. The original spawn coordinates are independent of these lists.
 	for e: Array in world.data.entrances.duplicate():
@@ -77,6 +96,9 @@ func build(map: AkademWorld) -> void:
 				world.data.signs.erase(sign)
 	for part in parts:
 		_part(part)
+	for i in doors.size():
+		if not drawn_doors.has(i):
+			push_warning("NGU: entrance at %s is on no wall that _windows draws, so no door was made" % doors[i])
 	while world.domes.has(null):
 		world.domes.erase(null)
 	var mat := ShaderMaterial.new()
@@ -138,6 +160,7 @@ func _part(part: Dictionary) -> void:
 	b = batch.skin
 	base = part.base
 	top = part.top
+	arch_piece = part.get("passage", false) and base > 0.2
 	var osm := String(part.osm)
 	if part.key == "ngu_new" and pts.size() == 16 and base > 20:
 		_dome(centre)
@@ -169,9 +192,16 @@ func _part(part: Dictionary) -> void:
 				continue
 			width = a.distance_to(end)
 			wall = _edge(a, end)
+			joint = edges.has(Rect2(end, a - end)) and absf(neighbour.x - base) < 0.01
+			if arches.has(Rect2(end, a - end)):
+				# Jamb of a passage: granite lining from the ground to the arch, no windows.
+				wall.origin -= batch.root.position
+				_jamb(neighbour.x)
+				continue
 			var side_door := wall.origin.distance_to(secondary) < 0.5
 			if base == 0:
 				_align_doors()
+			_find_entrances(side_door)
 			wall.origin -= batch.root.position
 			if part.key == "ngu_main" or osm == OLD_FRONT:
 				var street := osm == OLD_FRONT and width > 40 and wall.basis.z.z > 0.9
@@ -182,7 +212,7 @@ func _part(part: Dictionary) -> void:
 				_tower()
 			elif base >= 18.0:
 				_curtain(base, top, 0.19, 3)
-			elif pts.size() == 4 and pts[0].distance_to(pts[2]) < 16.0:
+			elif pts.size() == 4 and pts[0].distance_to(pts[2]) < 16.0 and not part.get("passage", false):
 				# Projecting front block below the recessed upper strip.
 				_glazed_block()
 				if wall.basis.z.dot(tower_axis) > 0.98:
@@ -193,6 +223,42 @@ func _part(part: Dictionary) -> void:
 							world.data.roofprops.erase(vent)
 			else:
 				_windows(false, false, false)
+
+
+func _relocate_entrances(segs: Array) -> void:
+	# Drop the kit doors on the inside joints; the entrances below are drawn by _windows.
+	for e: Array in world.data.entrances.duplicate():
+		var p := Vector2(e[0], e[1])
+		if int(e[4]) == 1 and (MOVED_DOORS.any(func(q: Vector2) -> bool: return p.distance_to(q) < 0.05)
+				or REMOVED_DOORS.any(func(q: Vector2) -> bool: return p.distance_to(q) < 0.05)):
+			world.data.entrances.erase(e)
+	for p: Vector2 in MOVED_DOORS + EXTRA_DOORS:
+		_place_door(p, segs)
+
+
+## Puts an entrance on the free wall nearest to p (no neighbour, at least 5.5 m long, drawn by _windows), at least
+## 2.6 m from its ends.
+func _place_door(p: Vector2, segs: Array) -> void:
+	var best := []
+	var best_d := INF
+	for s: Array in segs:
+		var a: Vector2 = s[0]
+		var end: Vector2 = s[1]
+		if float(s[2]) != 0.0 or not bool(s[3]) or a.distance_to(end) < 5.5 or edges.has(Rect2(end, a - end)):
+			continue
+		var d := Geometry2D.get_closest_point_to_segment(p, a, end).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = s
+	if best.is_empty():
+		push_warning("NGU: no free wall near %s for an entrance" % p)
+		return
+	var a: Vector2 = best[0]
+	var end: Vector2 = best[1]
+	var u := (end - a).normalized()
+	var t := clampf((p - a).dot(u), 2.6, a.distance_to(end) - 2.6)
+	var at := Vector3(a.x, 0, a.y) + Vector3(u.x, 0, u.y) * t
+	doors.append(at)
 
 
 func _align_doors() -> void:
@@ -209,6 +275,65 @@ func _align_doors() -> void:
 			p += wall.basis.z * (0.34 - local.z)
 			e[0] = p.x
 			e[1] = p.z
+
+
+## Ground-floor entrances on the wall being built (world space, before the origin shift). Every entrance on the wall
+## gets a zone with its own half width (kit kinds from AkademWorld.ENT_HALF); new glass doors also go to wall_doors.
+## True when _part draws this wall with _windows, the only walls that can take a new door. Mirrors the branches of _part.
+func _windowed(part: Dictionary, pts) -> bool:
+	var osm := String(part.osm)
+	if osm == CANOPY or osm == VESTIBULE or (part.key == "ngu_new" and pts.size() == 16 and part.base > 20):
+		return false
+	if part.key == "ngu_main" or osm == OLD_FRONT:
+		return true
+	if part.base == 3.0 or part.top < 5.0 or part.top > 29.0 or part.base >= 18.0:
+		return false
+	return not (pts.size() == 4 and pts[0].distance_to(pts[2]) < 16.0 and not part.get("passage", false))
+
+
+func _find_entrances(side_door: bool) -> void:
+	wall_doors.clear()
+	zones.clear()
+	if base > 0.2:
+		return
+	for i in doors.size():
+		var lp := wall.affine_inverse() * doors[i]
+		if absf(lp.z) < 0.05 and absf(lp.x) < width * 0.5:
+			wall_doors.append(Vector2(lp.x, i))
+			zones.append(Vector2(lp.x - 2.2, lp.x + 2.2))
+	for e: Array in world.data.entrances:
+		var lp := wall.affine_inverse() * Vector3(e[0], 0, e[1])
+		var half := float(AkademWorld.ENT_HALF.get(int(e[4]), 1.5)) + 0.7 # canopy half width plus glass beside its columns
+		if absf(lp.z) < 0.5 and absf(lp.x) < width * 0.5 + half:
+			zones.append(Vector2(lp.x - half, lp.x + half))
+	if side_door:
+		zones.append(Vector2(-2.95, 2.95)) # under the canopy of the big side entrance
+
+
+## Wall parts between the entrance zones (local x ranges), used for glass on the ground floor.
+func _gaps() -> Array:
+	var sorted := zones.duplicate()
+	sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var gaps := []
+	var cur := -width * 0.5
+	for r: Vector2 in sorted:
+		if r.x > cur + 0.01:
+			gaps.append(Vector2(cur, minf(r.x, width * 0.5)))
+		cur = maxf(cur, r.y)
+	if cur < width * 0.5 - 0.01:
+		gaps.append(Vector2(cur, width * 0.5))
+	return gaps
+
+
+func _zone_at(x: float) -> bool:
+	return _zone_overlap(x, x)
+
+
+func _zone_overlap(a: float, b: float) -> bool:
+	for r: Vector2 in zones:
+		if b > r.x and a < r.y:
+			return true
+	return false
 
 
 func _box(x: float, y: float, z: float, w: float, h: float, depth: float, col: Color) -> void:
@@ -253,16 +378,54 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 	var bays := 16 if street else maxi(1, roundi(width / (2.87 if old else 2.56)))
 	if side_door:
 		bays = 8
-	var floors := maxi(1, roundi((top - base) / (3.5 if old else 3.2)))
-	var plinth := 0.56 if base == 0 else 0.06
+	# A passage piece over an arch takes the floor grid of the side pieces (they start at 0), so its rows line up.
+	var grid := 0.0 if arch_piece else base
+	var floors := maxi(1, roundi((top - grid) / (3.5 if old else 3.2)))
+	var plinth := 0.56 if grid == 0.0 else 0.06
+	var band := 0.56 if base == 0 else 0.06 # granite at the foot of the wall
+	var foot := base + 0.015 if base > 0.2 else base # off the ceiling of the part below: flush faces flicker
 	var cornice := 0.84 if old else 0.47
 	var pitch := width / bays
-	var rise := (top - base - plinth - cornice) / floors
+	var rise := (top - grid - plinth - cornice) / floors
 	var glass_w := pitch * (0.71 if old else 0.54)
 	var gap := pitch - glass_w
-	var y0 := base + plinth
+	var y0 := grid + plinth
+	# Above an arch the facade starts at its top (low_edge): piers, sills and windows stop there. A floor whose
+	# glass lies entirely below it is dropped; a window that straddles it is cut at that line, rows stay in place.
+	var low_edge := base + band
+	var first := 0
+	if arch_piece:
+		var h_rel := 0.65 if old else 0.49
+		var glass_top := rise * ((1.0 - h_rel) * 0.55 + h_rel) # glass top above the floor's bottom
+		while first < floors and y0 + first * rise + glass_top < low_edge:
+			first += 1
 	var z := 0.23 if old else 0.19
-	_box(0, base + plinth * 0.5, z * 0.5, width, plinth, z, GRANITE)
+	# Bays that touch an entrance zone lose their ground-floor windows. Each run of them is one smooth
+	# cladding block between full-height piers; the piers inside a run are lifted above the ground floor.
+	var zb: Array[bool] = []
+	for i in bays:
+		var x0 := i * pitch - width * 0.5
+		var hit := false
+		for r: Vector2 in zones:
+			hit = hit or (x0 + pitch > r.x and x0 < r.y)
+		zb.append(hit)
+	var runs: Array[Vector2] = []
+	var start := -1
+	for i in range(bays + 1):
+		var on := i < bays and zb[i]
+		if on and start < 0:
+			start = i
+		elif not on and start >= 0:
+			runs.append(Vector2(start * pitch - width * 0.5 + gap * 0.5, i * pitch - width * 0.5 - gap * 0.5))
+			start = -1
+	var spans := []
+	var from := -width * 0.5
+	for r: Vector2 in runs:
+		spans.append(Vector2(from, r.x))
+		from = r.y
+	spans.append(Vector2(from, width * 0.5))
+	for sp: Vector2 in spans:
+		_box((sp.x + sp.y) * 0.5, (foot + base + band) * 0.5, z * 0.5, sp.y - sp.x, base + band - foot, z, GRANITE)
 	_box(0, top - cornice * 0.5, z * 0.5, width, cornice, z, GRANITE if old else WHITE)
 	_cap(GRANITE if old else STEEL, 0.88 if old else 0.58)
 	if old:
@@ -279,28 +442,39 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		if edge:
 			x -= signf(x) * w * 0.5
 		var projection := z + (0.12 if old and i % 2 == 0 else 0.0)
-		_face(x, y0, projection, w, height, stone, TILE, Vector2(w, height))
+		var lift := rise if i > 0 and i < bays and zb[i - 1] and zb[i] else 0.0 # no pier inside an entrance zone
+		var low_pier := low_edge if arch_piece else y0 + lift # piers stand on the granite foot above an arch
+		var pier := y0 + height - low_pier
+		_face(x, low_pier, projection, w, pier, stone, TILE, Vector2(w, pier))
 		for side in [-1.0, 1.0]:
-			var at := wall * Vector3(x + side * w * 0.5, y0, 0)
-			var up := Vector3.UP * height
+			var at := wall * Vector3(x + side * w * 0.5, low_pier, 0)
+			var up := Vector3.UP * pier
 			var out := wall.basis.z * projection
 			b.quad(at, at + up, at + up + out, at + out, wall.basis.x * side, stone.darkened(0.18))
-	for j in floors:
+	for j in range(first, floors):
 		var y := y0 + j * rise
 		var h := rise * (0.65 if old else 0.49)
 		if not old and j == floors - 1:
 			h *= 0.52
 		var dy := (rise - h) * 0.55
+		var gy := maxf(y + dy, low_edge) # glass bottom; a window cut by the arch top starts on that line
+		var gh := y + dy + h - gy
+		# Wall under the glass, down to the arch top (the first kept floor covers the whole band above it).
+		var sill_low := low_edge if j == first else y
 		for i in bays:
 			var x := (i + 0.5) * pitch - width * 0.5
+			if j == 0 and zb[i]:
+				continue  # the entrance zone: smooth cladding and the doors instead of windows
 			var blind := (old and (i + 3 * j) % 11 == 0)
-			_face(x, y, z, glass_w, dy, stone, LOUVRE if old else TILE, Vector2(glass_w, dy))
+			var sill := gy - sill_low
+			if sill > 0.001:
+				_face(x, sill_low, z, glass_w, sill, stone, LOUVRE if old else TILE, Vector2(glass_w, sill))
 			_face(x, y + dy + h, z, glass_w, rise - dy - h, stone, TILE, Vector2(glass_w, rise - dy - h))
-			_face(x, y + dy, 0.055, glass_w, h, Color("aaa99a") if blind else GLASS, frames)
+			_face(x, gy, 0.055, glass_w, gh, Color("aaa99a") if blind else GLASS, frames)
 			if street:
-				_box(x, y + dy - 0.04, z + 0.025, glass_w + 0.09, 0.08, 0.18, WHITE)
+				_box(x, gy - 0.04, z + 0.025, glass_w + 0.09, 0.08, 0.18, WHITE)
 			for k in 2:
-				var at := wall * Vector3(x - glass_w * 0.5, y + dy + k * h, 0.05)
+				var at := wall * Vector3(x - glass_w * 0.5, gy + k * gh, 0.05)
 				var right := wall.basis.x * glass_w
 				var out := wall.basis.z * (z - 0.05)
 				b.quad(at, at + right, at + right + out, at + out, Vector3.UP if k == 0 else Vector3.DOWN,
@@ -309,16 +483,69 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 				_box(x + 1.15, y + 0.04, 0.47, 0.71, 0.51, 0.35, WHITE)
 				batch.trim.cyl(Vector3.ZERO, 0.19, 0.19, 0.025, 10, GRANITE, true,
 					wall * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x + 1.05, y + 0.04, 0.64)))
+	for r: Vector2 in runs:
+		var top_zone := y0 + rise
+		_box((r.x + r.y) * 0.5, (foot + top_zone) * 0.5, z * 0.5, r.y - r.x, top_zone - foot, z, stone)
+	for d: Vector2 in wall_doors:
+		drawn_doors.append(int(d.y))
+		_entrance(d.x, z)
 	if street or side_door:
 		_old_entry(street)
 
 
+## Glass university entrance on a ground-floor zone: four-leaf doors in a dark frame, a low porch and a flat snowy canopy.
+func _entrance(x: float, z: float) -> void:
+	# Porch in two 8 cm steps, so no riser is an obstacle.
+	_box(x, 0.04, z + 0.85, DOOR_W + 1.0, 0.08, 1.7, GRANITE)
+	_box(x, 0.08, z + 0.5, DOOR_W + 0.6, 0.16, 1.0, GRANITE)
+	# Dark plate behind the glass, leaves in front of it.
+	_box(x, 1.46, z + 0.07, DOOR_W + 0.16, 2.6, 0.2, CHARCOAL)
+	var pitch := DOOR_W / 4
+	for i in 4:
+		var lx := x + (i - 1.5) * pitch
+		_face(lx, 0.26, z + 0.2, pitch - 0.1, 2.0, GLASS, CURTAIN, Vector2(1, 2))
+		_face(lx, 2.3, z + 0.2, pitch - 0.1, 0.4, GLASS, CURTAIN)
+		batch.trim.box(Vector3(lx + (0.3 if i % 2 == 0 else -0.3), 1.2, z + 0.28),
+			Vector3(0.045, 0.62, 0.12), STEEL, wall, false)
+	# Flat canopy with a snow cap, clear of the neighbouring windows.
+	_box(x, 3.05, z + 0.75, DOOR_W + 0.8, 0.3, 1.5, CHARCOAL)
+	_box(x, 3.22, z + 0.8, DOOR_W + 0.85, 0.06, 1.6, SNOW)
+
+
 func _curtain(y: float, end: float, depth: float, rows: int) -> void:
 	var n := maxi(1, roundi(width / 1.09))
-	_face(0, y, depth, width, end - y, GLASS, CURTAIN, Vector2(n, rows))
+	var low := y + (0.015 if joint else 0.003)  # off a joint's flush ceiling (dark wedge), else barely off it
+	if y > 0.2 or zones.is_empty():
+		_face(0, y, depth, width, end - y, GLASS, CURTAIN, Vector2(n, rows))
+		for i in range(0, n + 1, 3):
+			batch.trim.box(Vector3((float(i) / n - 0.5) * (width - 0.06), (low + end) * 0.5, depth + 0.025),
+				Vector3(0.065, end - low, 0.07), CHARCOAL, wall, false)
+		return
+	# Ground floor with entrances: glass in the gaps and above 3.2 m, smooth cladding in the zones.
+	var lintel := minf(y + 3.2, end)
+	_face(0, lintel, depth, width, end - lintel, GLASS, CURTAIN, Vector2(n, rows * (end - lintel) / (end - y)))
+	var at := -width * 0.5
+	for g: Vector2 in _gaps():
+		if g.x > at + 0.01:
+			_smooth(at, g.x, y, lintel, depth)
+		_face((g.x + g.y) * 0.5, y, depth, g.y - g.x, lintel - y, GLASS, CURTAIN, Vector2(maxi(1, roundi((g.y - g.x) / 1.09)), 1))
+		at = g.y
+	if at < width * 0.5 - 0.01:
+		_smooth(at, width * 0.5, y, lintel, depth)
 	for i in range(0, n + 1, 3):
-		batch.trim.box(Vector3((float(i) / n - 0.5) * (width - 0.06), (y + end) * 0.5, depth + 0.025),
-			Vector3(0.065, end - y, 0.07), CHARCOAL, wall, false)
+		var mx := (float(i) / n - 0.5) * (width - 0.06)
+		var bottom := lintel if _zone_at(mx) else low
+		batch.trim.box(Vector3(mx, (bottom + end) * 0.5, depth + 0.025), Vector3(0.065, end - bottom, 0.07), CHARCOAL, wall, false)
+
+
+## Smooth cladding block for an entrance zone between local x a and b.
+func _smooth(a: float, b: float, y: float, top: float, depth: float) -> void:
+	_box((a + b) * 0.5, (y + top) * 0.5, depth * 0.5, b - a, top - y, depth, WHITE)
+
+
+## Granite lining 25 cm proud of a passage jamb, from the ground to the arch. Smooth: no windows.
+func _jamb(h: float) -> void:
+	_box(0, h * 0.5, 0.125, width, h, 0.25, GRANITE)
 
 
 func _gallery() -> void:
@@ -327,12 +554,18 @@ func _gallery() -> void:
 		_box(0, 1.5, 0.08, width, 3, 0.16, WHITE)
 		var n := maxi(1, roundi(width / 2.8))
 		for i in n:
-			_face((i + 0.5) * width / n - width * 0.5, 0.65, 0.19, width / n * 0.59, 1.95, GLASS, WINDOW)
+			var x := (i + 0.5) * width / n - width * 0.5
+			var pw := width / n * 0.59
+			if _zone_overlap(x - pw * 0.5, x + pw * 0.5):
+				continue # entrance zone: the white backing shows instead of glass
+			_face(x, 0.65, 0.19, pw, 1.95, GLASS, WINDOW)
 		return
 	_curtain(base, top, 0.32, roundi((top - base) / 1.58))
+	# Bottoms start above base. At a joint with a same-base part, flush undersides z-fight as a dark wedge: 1.5 cm there.
+	var low := base + (0.015 if joint else 0.003)
 	for side in [-1.0, 1.0]:
-		_box(side * (width * 0.5 - 0.03), (base + top) * 0.5, 0.16, 0.063, top - base, 0.35, CHARCOAL)
-	_box(0, base + 0.06, 0.17, width, 0.12, 0.36, CHARCOAL)
+		_box(side * (width * 0.5 - 0.03), (low + top) * 0.5, 0.16, 0.063, top - low, 0.35, CHARCOAL)
+	_box(0, (low + base + 0.12) * 0.5, 0.17, width, base + 0.12 - low, 0.36, CHARCOAL)
 	_cap(CHARCOAL, 0.71)
 	if width > 23 and (top < 10 or width < 30):
 		var count := roundi(width / 6)
@@ -373,7 +606,7 @@ func _tower() -> void:
 	_cap(GRANITE, thickness * 2)
 	# On each side the projecting stairwell has a tall gridded central strip.
 	if absf(facing) < 0.15 and width > 10 and width < 11:
-		_face(0, 0.58, 0.31, 6.12, top - 4.35, GLASS, CURTAIN, Vector2(7, 17))
+		_stairwell_glass()
 		for x in [-3.1, 3.1]:
 			_box(x, top * 0.45, 0.3, 0.13, top * 0.9, 0.18, GRANITE)
 		for i in 5:
@@ -385,6 +618,25 @@ func _tower() -> void:
 		for j in 10:
 			for side in [-1.0, 1.0]:
 				_face(offset + side * 1.57, 1.25 + 3.2 * j, thickness + 0.04, 1.58, 1.67 if j < 9 else 0.83, GLASS, WINDOW)
+
+
+## Central glass of the stairwell (6.12 m wide, from 0.58 m). Where an entrance zone is, its ground floor is smooth cladding.
+func _stairwell_glass() -> void:
+	var lintel := 3.2
+	var rows := 17.0 * (top - 4.35 - lintel) / (top - 4.35 - 0.58)
+	_face(0, lintel, 0.31, 6.12, top - 4.35 - lintel, GLASS, CURTAIN, Vector2(7, rows))
+	var at := -3.06
+	for g: Vector2 in _gaps():
+		var a := maxf(g.x, -3.06)
+		var b := minf(g.y, 3.06)
+		if a >= b:
+			continue
+		if a > at + 0.01:
+			_smooth(at, a, 0.58, lintel, 0.31)
+		_face((a + b) * 0.5, 0.58, 0.31, b - a, lintel - 0.58, GLASS, CURTAIN, Vector2(maxi(1, roundi((b - a) / 1.09)), 2))
+		at = b
+	if at < 3.06 - 0.01:
+		_smooth(at, 3.06, 0.58, lintel, 0.31)
 
 
 func _label(text: String, y: float, z: float, w: float, h: float) -> void:

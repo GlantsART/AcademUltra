@@ -201,7 +201,7 @@ static func mesh(name: String) -> ArrayMesh:
 			for x in [-5.6, 5.6]:
 				b.box(Vector3(x, 1.65, 3.05), Vector3(0.28, 3.3, 0.28), c("#2A2E33"))
 		"balcony_0":
-			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete)
+			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete, Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 0.5, 0.97), Vector3(2.7, 1.0, 0.06), c("#E5E2DA"))
 			for x in [-1.32, 1.32]:
 				b.box(Vector3(x, 0.5, 0.5), Vector3(0.06, 1.0, 1.0), c("#E5E2DA"))
@@ -209,7 +209,7 @@ static func mesh(name: String) -> ArrayMesh:
 		"balcony_1", "balcony_2":
 			var fr := c("#F2F2EE") if name == "balcony_1" else c("#7A5A3E")
 			var low := c("#DAD8D2") if name == "balcony_1" else c("#8E6A4A")
-			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete)
+			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete, Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 0.45, 0.97), Vector3(2.7, 0.9, 0.06), low)
 			for x in [-1.32, 1.32]:
 				b.box(Vector3(x, 0.45, 0.5), Vector3(0.06, 0.9, 1.0), low)
@@ -219,13 +219,13 @@ static func mesh(name: String) -> ArrayMesh:
 			for x in [-1.33, -0.44, 0.44, 1.33]:
 				b.box(Vector3(x, 1.45, 0.99), Vector3(0.07, 1.1, 0.07), fr)
 			b.box(Vector3(0, 0.92, 0.99), Vector3(2.74, 0.07, 0.08), fr)
-			b.box(Vector3(0, 2.05, 0.52), Vector3(2.8, 0.1, 1.1), fr.darkened(0.1))
+			b.box(Vector3(0, 2.05, 0.52), Vector3(2.8, 0.1, 1.1), fr.darkened(0.1), Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 2.12, 0.52), Vector3(2.7, 0.05, 1.0), snow)
 		"balcony_3":
 			var mt := c("#41464B")
-			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete)
-			b.box(Vector3(0, 1.0, 0.97), Vector3(2.7, 0.05, 0.05), mt)
-			b.box(Vector3(0, 0.12, 0.97), Vector3(2.7, 0.04, 0.04), mt)
+			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete, Transform3D.IDENTITY, false)
+			b.box(Vector3(0, 1.0, 0.97), Vector3(2.7, 0.05, 0.05), mt, Transform3D.IDENTITY, false)
+			b.box(Vector3(0, 0.12, 0.97), Vector3(2.7, 0.04, 0.04), mt, Transform3D.IDENTITY, false)
 			for i in 15:
 				b.box(Vector3(-1.3 + i * 2.6 / 14.0, 0.55, 0.97), Vector3(0.03, 0.9, 0.03), mt)
 			for x in [-1.32, 1.32]:

@@ -71,9 +71,14 @@ var _ground_mats: Array[ShaderMaterial] = []
 var _ground_outer: MeshInstance3D       # flat snow plane past the map, hidden by prepare_aerial_view
 var _treeline: MeshInstance3D           # dark forest band on the horizon, hidden by prepare_aerial_view
 var _far_trees: Array[MultiMeshInstance3D] = []  # TreeFar_* chunks, filled in _instances by name
+var _ent_chunks := {}                    # CHUNK (Vector2i) -> entrances {p, fwd, half}, see _blank_ranges
 
 const FOREST_BAND := 60.0   # game mode: forest strip between the town outline and the outer wall
 const WALL_HEIGHT := 40.0
+const GF_SHOP := 1    # ground floor shop front, as in facade.gdshader
+const GF_BLANK := 3   # ground floor without windows, as in facade.gdshader
+const S_MODERN := 12  # style number, as in facade.gdshader
+const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75}   # half width of each entrance kit's canopy, m
 
 
 func build() -> void:
@@ -83,6 +88,7 @@ func build() -> void:
 		push_error("Cannot read %s — run python tools/akadem/build_akadem.py" % DATA_PATH)
 		return
 	data = parsed
+	preload("res://scripts/akadem/ngu_passages.gd").cut(self)  # arches through the NGU wings, before walls and nav
 	keypoints = data.get("keypoints", [])
 	for p in data.get("boundary", []):
 		boundary.append(Vector2(p[0], p[1]))
@@ -730,6 +736,17 @@ func _build_buildings() -> void:
 	fmat.shader = FACADE_SHADER
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
 	var grey := _mat(Color(0.55, 0.56, 0.58))
+	_ent_chunks.clear()
+	for e in data.get("entrances", []):
+		if in_store(float(e[0]), float(e[1]), 1.5):
+			continue   # not drawn, see _build_details
+		var p := Vector2(float(e[0]), float(e[1]))
+		var yaw := deg_to_rad(float(e[2]))
+		var ck := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
+		if not _ent_chunks.has(ck):
+			_ent_chunks[ck] = []
+		_ent_chunks[ck].append({"p": p, "fwd": Vector2(sin(yaw), cos(yaw)), "half": float(ENT_HALF.get(int(e[4]), 1.5)),
+			"kind": int(e[4])})
 	var groups := {}
 	for b in data.get("buildings", []):
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
@@ -834,22 +851,152 @@ func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3
 			var gf := (code / 16) % 16
 			var wall := acc if code / 256 == 1 else main
 			var nrm := Vector3(d.y, 0, -d.x).normalized()
-			var c1 := Color(style, float(f[4]), gf, base)
 			var col := Color(wall.r, wall.g, wall.b, seed)
-			var corners := [[Vector3(a.x, base, a.y) - o, 0.0], [Vector3(e.x, base, e.y) - o, L],
-				[Vector3(e.x, top, e.y) - o, L], [Vector3(a.x, top, a.y) - o, 0.0]]
-			for k in [0, 1, 2, 0, 2, 3]:
-				var cp: Array = corners[k]
-				var pos: Vector3 = cp[0]
-				st.set_color(col)
-				st.set_uv(Vector2(cp[1], pos.y))
-				st.set_uv2(Vector2(L, top))
-				st.set_custom(0, c0)
-				st.set_custom(1, c1)
-				st.set_custom(2, c2)
-				st.set_custom(3, c3)
-				st.set_normal(nrm)
-				st.add_vertex(pos)
+			# street walls are cut into pieces with their own ground floor mode (see _wall_pieces)
+			var pieces: Array = _wall_pieces(a, e, L, style, gf, f) if base < 0.2 else [[0.0, L, gf, 0.0, 0.0]]
+			for pc: Array in pieces:
+				var u0: float = pc[0]
+				var u1: float = pc[1]
+				var c1 := Color(style, float(f[4]), int(pc[2]), base)
+				# MODERN reads neither the window width (c0.z) nor the bands (c3.a): they carry its door span
+				var c0p := Color(c0.r, c0.g, float(pc[3]), c0.a) if style == S_MODERN else c0
+				var c3p := Color(c3.r, c3.g, c3.b, float(pc[4])) if style == S_MODERN else c3
+				var p0 := _at(a, e, L, u0)
+				var p1 := _at(a, e, L, u1)
+				var corners := [[Vector3(p0.x, base, p0.y) - o, u0], [Vector3(p1.x, base, p1.y) - o, u1],
+					[Vector3(p1.x, top, p1.y) - o, u1], [Vector3(p0.x, top, p0.y) - o, u0]]
+				for k in [0, 1, 2, 0, 2, 3]:
+					var cp: Array = corners[k]
+					var pos: Vector3 = cp[0]
+					st.set_color(col)
+					st.set_uv(Vector2(cp[1], pos.y))
+					st.set_uv2(Vector2(L, top))
+					st.set_custom(0, c0p)
+					st.set_custom(1, c1)
+					st.set_custom(2, c2)
+					st.set_custom(3, c3p)
+					st.set_normal(nrm)
+					st.add_vertex(pos)
+
+
+## The wall point u metres from its start corner a. Exact at both corners, so neighbouring pieces meet.
+static func _at(a: Vector2, e: Vector2, L: float, u: float) -> Vector2:
+	if u <= 0.0:
+		return a
+	return e if u >= L else a.lerp(e, u / L)
+
+
+static func _hits(spans: Array, x0: float, x1: float) -> bool:
+	for s: Vector3 in spans:
+		if s.x < x1 and s.y > x0:
+			return true
+	return false
+
+
+## The entrances standing on the wall a-e: Vector3(t0, t1, kind), where t0..t1 is the canopy's span in metres from a.
+func _entrances_on(a: Vector2, e: Vector2, L: float) -> Array:
+	var d := (e - a) / L
+	var nrm := Vector2(d.y, -d.x)
+	var out := []
+	var lo := Vector2(minf(a.x, e.x), minf(a.y, e.y)) - Vector2.ONE * 6.0
+	var hi := Vector2(maxf(a.x, e.x), maxf(a.y, e.y)) + Vector2.ONE * 6.0
+	for kx in range(floori(lo.x / CHUNK), floori(hi.x / CHUNK) + 1):
+		for kz in range(floori(lo.y / CHUNK), floori(hi.y / CHUNK) + 1):
+			for en: Dictionary in _ent_chunks.get(Vector2i(kx, kz), []):
+				var p: Vector2 = en["p"]
+				var fwd: Vector2 = en["fwd"]
+				var rel := p - a
+				if absf(rel.dot(nrm)) > 0.3 or nrm.dot(fwd) < 0.8:
+					continue
+				var t := rel.dot(d)
+				var half: float = en["half"]
+				out.append(Vector3(t - half, t + half, float(en["kind"])))
+	return out
+
+
+## The pieces of a wall as [u0, u1, ground floor mode, door0, door1], cut where the ground floor mode changes and
+## so that each piece holds at most one door. Only street walls (base < 0.2) have ground floor changes:
+## - a shop front (GF_SHOP) gets GF_BLANK under the canopy of an entrance of kind 0 or 1 (kind 2 is a real shop);
+## - a wall with gf 0 gets GF_BLANK where _blank_ranges says so (bays, ribbon, curtain, pylon, stained panel);
+## - MODERN keeps its ground row: its door span goes to the shader, which skips the windows that cross it.
+func _wall_pieces(a: Vector2, e: Vector2, L: float, style: int, gf: int, f: Array) -> Array:
+	var spans := _entrances_on(a, e, L)
+	var blank := []
+	var doors := []
+	if gf == GF_SHOP:
+		for s: Vector3 in spans:
+			if s.z < 1.5:
+				blank.append(Vector2(s.x, s.y))
+	elif gf == 0:
+		if style == S_MODERN:
+			for s: Vector3 in spans:
+				var door := Vector2(maxf(s.x, 0.0), minf(s.y, L))
+				if door.y - door.x > 0.01:
+					doors.append(door)
+		else:
+			blank = _blank_ranges(style, L, f, spans)
+	doors.sort_custom(func(p: Vector2, q: Vector2) -> bool: return p.x < q.x)
+	var cuts := [0.0, L]
+	for r: Vector2 in blank:
+		cuts.append(clampf(r.x, 0.0, L))
+		cuts.append(clampf(r.y, 0.0, L))
+	for k in range(1, doors.size()):
+		cuts.append((doors[k - 1].y + doors[k].x) * 0.5)
+	cuts.sort()
+	var out := []
+	for j in cuts.size() - 1:
+		var u0: float = cuts[j]
+		var u1: float = cuts[j + 1]
+		if u1 <= u0:
+			continue   # repeated cut points only: a shorter piece would leave a gap
+		var um := (u0 + u1) * 0.5
+		var g := gf
+		for r: Vector2 in blank:
+			if um > r.x and um < r.y:
+				g = GF_BLANK
+		var door := Vector2.ZERO
+		for dr: Vector2 in doors:
+			if dr.x < u1 and dr.y > u0:
+				door = Vector2(maxf(dr.x, u0), minf(dr.y, u1))
+				break
+		out.append([u0, u1, g, door.x, door.y])
+	return out
+
+
+## Ground floor ranges (u-metres) of a gf 0 wall to draw with GF_BLANK, for the spans of the entrances on it.
+func _blank_ranges(style: int, L: float, f: Array, spans: Array) -> Array:
+	if spans.is_empty():
+		return []
+	var out := []
+	var bay := maxf(float(f[1]), 0.8)
+	var ww := float(f[2])
+	var nb := floori(L / bay)
+	var margin := (L - nb * bay) * 0.5
+	match style:
+		0, 1, 7, 9, 13:   # PLAIN, PANEL, STRIPS, STAINED, BRICK: one window per bay (BRICK's sits anywhere in it)
+			var hw := (bay * 0.5) if style == 13 else (ww * 0.5 + 0.1)
+			for i in nb:
+				var c := margin + (i + 0.5) * bay
+				if _hits(spans, c - hw, c + hw):
+					out.append(Vector2(c - bay * 0.5, c + bay * 0.5))
+			if style == 9:   # the stained-glass panel in the middle
+				var pw := minf(L * 0.3, 3.6)
+				if _hits(spans, L * 0.5 - pw, L * 0.5 + pw):
+					out.append(Vector2(L * 0.5 - pw, L * 0.5 + pw))
+		2:   # BLANK_PANEL: two windows, one in each half of the wall
+			if L > 7.5:
+				var off := L * 0.5 - minf(L * 0.22, 2.6)
+				var hw2 := ww * 0.85 * 0.5 + 0.1
+				if _hits(spans, off - hw2, off + hw2):
+					out.append(Vector2(0.0, L * 0.5))
+				if _hits(spans, L - off - hw2, L - off + hw2):
+					out.append(Vector2(L * 0.5, L))
+		3, 4, 8:   # RIBBON, CURTAIN, PYLON: glass across the wall, cut at the door
+			for s: Vector3 in spans:
+				var r := Vector2(clampf(s.x, 0.0, L), clampf(s.y, 0.0, L))
+				if r.y - r.x > 0.01:
+					out.append(r)
+	return out
 
 
 ## Roof (flat or hipped) and, for raised pieces and eaves, the underside. Returns true if it drew an underside.

@@ -5,10 +5,10 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 //   UV      = (u: metres along the wall from its start corner, v: metres above the ground)
 //   UV2     = (wall length, wall top)
 //   COLOR   = wall colour (linear), a = building seed 0..1
-//   CUSTOM0 = (floor height, bay width, window width, window height)
+//   CUSTOM0 = (floor height, bay width, window width, window height); S_MODERN: z = start of its door span
 //   CUSTOM1 = (style, plinth height, ground floor mode, part base height)
 //   CUSTOM2 = accent colour (linear), a = 1 for a pitched roof (thin eave instead of a parapet)
-//   CUSTOM3 = plinth colour (linear), a = strength of horizontal floor bands in the accent colour
+//   CUSTOM3 = plinth colour (linear), a = strength of horizontal floor bands in the accent colour; S_MODERN: a = end of its door span
 // Style numbers match tools/akadem/style.py.
 //
 // Nothing here is sampled at a point: every rectangle, bar and seam is integrated over the piece of
@@ -32,7 +32,7 @@ const int S_MODERN = 12;   // light stone panels in vertical strips, windows 1-3
 const int S_BRICK = 13;    // dark red brick, scattered windows of three sizes, French balconies
 const int GF_SHOP = 1;
 const int GF_DARK = 2;
-const int GF_BLANK = 3;
+const int GF_BLANK = 3;     // no ground floor windows, glass or panes: the ground row starts at the first floor
 
 uniform vec3 glass_color : source_color = vec3(0.2, 0.28, 0.37);
 uniform vec3 sky_glass : source_color = vec3(0.56, 0.66, 0.78);
@@ -171,6 +171,7 @@ void fragment() {
 	float ytop = top - para;
 	float nf = max(1.0, floor((ytop - y0) / fh + 0.2));
 	float g0 = street && gf != 0 ? 1.0 : 0.0;    // ground floor without ordinary windows
+	bool blank = street && gf == GF_BLANK;       // and without glass or panes: the ground row is wall
 	float fi = floor((v - y0) / fh);
 	float ly = v - y0 - fi * fh;
 	float wf = clamp(fi, g0, max(nf - 1.0, g0)); // floor of the nearest window
@@ -247,7 +248,7 @@ void fragment() {
 		if (style == S_STAINED) {
 			const float P = 0.55;
 			float pw = min(L * 0.3, 3.6);
-			float m = cover(fu, L * 0.5 - pw, L * 0.5 + pw) * cover(fv, y0 + 0.6, ytop - 0.8);
+			float m = cover(fu, L * 0.5 - pw, L * 0.5 + pw) * cover(fv, blank ? y0 + fh : y0 + 0.6, ytop - 0.8);
 			if (m > 0.0) {
 				// four panes under the pixel at most, then the mean colour
 				vec4 k = floor(vec4(fu, fv) / P);
@@ -285,7 +286,7 @@ void fragment() {
 		}
 		float mul = either(lines(fu, 0.75, 1.5, 0.035 + bold.x), lines(fv, y0 - 0.15, fh, 0.12 + bold.y));
 		vec3 frame = style == S_CURTAIN ? acc : frame_color * 0.8;
-		col = mix(col, mix(g, frame, mul), gm * cover(fv, 0.25, top - 0.15));
+		col = mix(col, mix(g, frame, mul), gm * cover(fv, blank ? y0 + fh : 0.25, top - 0.15));
 		rough = mix(rough, 0.25, gm);
 		metal = mix(0.0, 0.25, gm);
 	} else if (style == S_GARAGE) {
@@ -300,7 +301,7 @@ void fragment() {
 		float lost = max(smoothstep((bay - ww) * 0.4, bay - ww, px.x), smoothstep(0.1, 1.0, px.y));
 		float h2 = mix(hash12(vec2(fi * 3.1 + seed * 7.0, bi * 1.7 + 11.0)), 0.5, lost);
 		vec3 g = mix(glass_color, sky_glass, 0.3 + 0.25 * h2);
-		col = mix(col, mix(g, acc, lines(fv, y0 + 0.1, fh, 0.05 + bold.y)), share(su, x0, x0 + ww) * cover(fv, y0 + 0.5, ytop - 0.9));
+		col = mix(col, mix(g, acc, lines(fv, y0 + 0.1, fh, 0.05 + bold.y)), share(su, x0, x0 + ww) * cover(fv, blank ? y0 + fh : y0 + 0.5, ytop - 0.9));
 	} else if (style == S_SHOP) {
 		float sh = min(top - 1.3, 3.1);
 		float m = cover(fu, 0.5, L - 0.5) * cover(fv, 0.45, sh);
@@ -323,6 +324,9 @@ void fragment() {
 		// windows: each floor is split into cells of three modules (shifted per floor); a cell holds
 		// one window 1, 2 or 3 modules wide, or none
 		float cell = 3.0 * bay;
+		// the door's span on this wall (c0.z, c3.a from akadem_world.gd; empty when y <= x): no ground window crosses it
+		vec2 door = vec2(c0.z, c3.a);
+		bool ground_row = street && wf < 0.5;
 		float shift = floor(hash12(vec2(wf + 2.0, seed * 13.0)) * 3.0) * bay;
 		float at = (u + shift) / cell;
 		float ci = floor(at);
@@ -332,7 +336,7 @@ void fragment() {
 			float nmod = hw < 0.12 ? 0.0 : (hw < 0.42 ? 1.0 : (hw < 0.8 ? 2.0 : 3.0));
 			float x0 = ci * cell + floor(hash12(vec2(ci * 1.3 + seed, wf + 7.0)) * (3.0 - nmod + 0.999)) * bay - shift;
 			float x1 = x0 + nmod * bay;
-			if (nmod > 0.5 && x0 > 0.3 && x1 < L - 0.3) {
+			if (nmod > 0.5 && x0 > 0.3 && x1 < L - 0.3 && !(ground_row && door.y > door.x && x1 > door.x && x0 < door.y)) {
 				a += vec2(cover(fu, x0 + 0.08, x1 - 0.08), cover(fu, x0 + 0.14, x1 - 0.14));
 				for (float k = 1.0; k < nmod; k++) {
 					a.y -= cover(fu, x0 + k * bay - 0.025 - bold.x, x0 + k * bay + 0.025 + bold.x);
