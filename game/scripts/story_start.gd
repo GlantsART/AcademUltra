@@ -18,6 +18,36 @@ static func at_mission(d: Director, idx: int) -> bool:
 	return place(d.player, target + back * (radius + 6.0), back, m.yarche_door if front else target)
 
 
+## Fixed checkpoints: route point id -> [x, z, own, next]. The spot is 45-55 m before the point, on the way in
+## from the previous one. `own` is the yaw along the nav path to this point, `next` the yaw along it to the
+## following point (used when he is on his way to that one). Computed once from the navigation path.
+const SPOTS := {
+	"tsvetnoy_stop": [-577.76, 90.77, -2.2545, -0.2592],
+	"tsvetnoy": [-230.42, 215.94, -1.2357, 2.1423],
+	"ngu_new": [-416.1, -192.3, 0.2069, -1.1898],
+	"dorm4": [-345.82, -481.31, -0.8269, -2.1056],
+	"comein": [-185.2, -239.44, -2.757, 2.5918],
+	"ilyich": [-241.99, -171.41, 1.6341, -2.1332],
+	"dom_uchenyh": [104.65, 384.5, -2.1466, -1.3016],
+	"yarche": [582.43, -166.59, -0.2192, -0.2192],   # the last point has no next one
+}
+const SPOT_Y := 0.2
+
+
+## Where a death brings him back. The start until the first route point is reached. Then the spot of the point
+## he is at; while he walks to the next one, the spot of the one before it (that one is already done).
+static func checkpoint(d: Director) -> Dictionary:
+	var m := d.map
+	var idx := d.wp_index if d._mission_reached else d.wp_index - 1
+	if idx < 0:
+		var o := m.spawn_xf.origin
+		return {"pos": Vector3(o.x, SPOT_Y, o.z), "yaw": m.spawn_xf.basis.get_euler().y}
+	idx = mini(idx, m.waypoints.size() - 1)
+	var spot: Array = SPOTS[String(m.waypoints[idx]["id"])]
+	var yaw: float = spot[2] if d._mission_reached else spot[3]   # on the way to the next point: its yaw
+	return {"pos": Vector3(spot[0], SPOT_Y, spot[1]), "yaw": yaw}
+
+
 ## Inside the store by the entrance, facing the button.
 static func at_button(d: Director) -> bool:
 	var out := _out(d.map)

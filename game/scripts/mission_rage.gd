@@ -9,6 +9,8 @@ const PARTS := ["Leg_R", "Leg_L", "Arm_R", "Arm_L", "Head"] # facing Anton, scre
 const DRAGS := [Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, -1), Vector2.UP]
 const FLAT := Vector3(1, 0, 1)
 const WALLS := Game.LAYER_WORLD | Game.LAYER_PROP | Game.LAYER_VEHICLE
+const REINFORCE_STEP := 0.5   # the reinforce timer (spawn_t) period
+const SPOIL_LIMIT := 3.0      # a spoiled granny still in view this long falls dead by herself
 enum Action { FREE, GRAB, PULL, SNAP, THROW, KICK, FLIGHT, BURN, DEFEND }
 var action := Action.FREE
 var director: Director
@@ -40,6 +42,7 @@ var kick := false
 var counter_target: Granny
 var counter_slot := 0
 var counter_fired := false
+var _spoil_t := {}            # granny -> seconds spoiled and in view
 
 
 func begin(d: Director, car: Node3D, hands: View) -> void:
@@ -58,6 +61,12 @@ func begin(d: Director, car: Node3D, hands: View) -> void:
 	player.dash_charges = Player.DASH_CHARGES
 	player.died.connect(_on_death)
 	Audio.play("heartbeat", -1)
+	# the last scene's grannies are not part of this one: from now on only the tasks' count (the forest ambush aside)
+	for g: Granny in d._living.duplicate():
+		if g.state == Granny.S.AMBUSH:
+			continue
+		d._remove_granny(g)
+		g.queue_free()
 
 
 func _on_death(_cause: String) -> void:
@@ -81,7 +90,7 @@ func tick(dt: float, farewell_over: bool) -> void:
 		return
 	spawn_t -= dt
 	if spawn_t <= 0:
-		spawn_t = 1.8
+		spawn_t = REINFORCE_STEP
 		_reinforce()
 	if not hud.completed[1] and Director._flat_dist(player.global_position, wreck.global_position) > 29:
 		Game.hud.set_prompt("Вернитесь к горящей машине")
@@ -97,38 +106,96 @@ func _calm() -> void:
 		director.finish_mission()
 
 
+## Exactly as many living grannies as unfinished tasks. A spoiled or strayed one goes (out of sight, so
+## nobody sees her leave) and a fresh one takes her place; the shot-in-progress one is kept.
 func _reinforce() -> void:
 	var at := player.global_position
 	for g: Granny in candidates.duplicate():
 		if not is_instance_valid(g) or not g.is_alive():
 			candidates.erase(g)
+	for g: Granny in director._living.duplicate():
+		if g.state == Granny.S.AMBUSH and not candidates.has(g):
+			continue   # the forest ambush is no target of any task
+		if _protected(g) or g == held:
 			continue
-		if g.global_position.distance_to(at) > 36:
-			_release_candidate(g)
-	var slots := Game.crowd(2)
-	if candidates.size() >= slots:
-		# Keep a target with valid shooting progress. Replace a spoiled target
-		# only if all slots are occupied and none can be used for the grab.
-		for g in candidates:
-			if g.lost.is_empty() and not g.blinded:
-				return
-		for g: Granny in candidates.duplicate():
-			if g != shot_target or hud.shot_progress == 0:
-				_release_candidate(g)
-				break
-		if candidates.size() >= slots:
-			return
-	# A loose arc across the road, biased towards the flames for the kick.
+		if not candidates.has(g):
+			_discard(g)
+		elif _usable(g, at):
+			_spoil_t.erase(g)
+		elif not _in_view(g):
+			_discard(g)
+		else:
+			# spoiled, and in sight: she stays counted for a while, then gives up by herself (no kill credit)
+			_spoil_t[g] = _spoil_t.get(g, 0.0) + REINFORCE_STEP
+			if _spoil_t[g] >= SPOIL_LIMIT:
+				g._die(g.global_position - player.global_position, false, false, false)
+	for g: Granny in candidates.duplicate():
+		if not g.is_alive():
+			candidates.erase(g)   # the ones that just gave up
+	var want := hud.completed.count(false)
+	while candidates.size() > want:
+		_discard(_extra(at))
+	for i in want - candidates.size():
+		if not _spawn_target():
+			break
+
+
+## The shot-in-progress granny: she keeps her progress whatever happens to her.
+func _protected(g: Granny) -> bool:
+	return g == shot_target and hud.shot_progress > 0
+
+
+## Still good for a task: not blinded, no limb gone, not far off.
+func _usable(g: Granny, at: Vector3) -> bool:
+	return not g.blinded and g.lost.is_empty() and g.global_position.distance_to(at) <= 36.0
+
+
+## Any part of her (feet, middle, head, a little across the view) in the frame and not hidden.
+func _in_view(g: Granny) -> bool:
+	var cam = player.camera
+	var across: Vector3 = cam.global_basis.x * 0.4
+	for h in [0.2, 0.9, 1.6]:
+		for s in [-1.0, 0.0, 1.0]:
+			var p: Vector3 = g.global_position + Vector3.UP * h + across * s
+			if cam.is_position_in_frustum(p) and director._visible_from_player(p):
+				return true
+	return false
+
+
+## The one to drop when there are too many: a spoiled one out of view first, then any spoiled, then the last.
+func _extra(at: Vector3) -> Granny:
+	for g in candidates:
+		if not _usable(g, at) and not _in_view(g):
+			return g
+	for g in candidates:
+		if not _usable(g, at):
+			return g
+	return candidates.back()
+
+
+func _discard(g: Granny) -> void:
+	candidates.erase(g)
+	_spoil_t.erase(g)
+	director._remove_granny(g)
+	g.queue_free()
+
+
+## One fresh granny in front of him: a loose arc across the road, biased towards the flames for the kick.
+## The first attempts want her in sight; later ones take any clear spot, so the count is never left short.
+func _spawn_target() -> bool:
+	var at := player.global_position
 	var toward := ((wreck.global_position-at)*FLAT).normalized()
 	if toward.length_squared() < 0.5 or at.distance_to(wreck.global_position) < 7 or Game.fair_spawns():
 		toward = player.forward()
-	for attempt in 12:
+	for attempt in 36:
 		var angle := randf_range(-1.25, 1.25) if attempt > 0 or not candidates.is_empty() else 0.0
 		var pos := at*FLAT + toward.rotated(Vector3.UP, angle)*randf_range(8, 14)
 		var spot := director._snap_nav(pos)
 		if spot == Vector3.INF or not director.map.in_town(spot) or spot.distance_to(wreck.global_position) < 2.8:
 			continue
-		if not director.nearby_grannies(spot, 1.6).is_empty() or not director._visible_from_player(spot):
+		if not director.nearby_grannies(spot, 1.6).is_empty():
+			continue
+		if attempt < 24 and not director._visible_from_player(spot):
 			continue
 		var g := director.spawn_granny(spot)
 		g.face_off(randf_range(2.4, 3.6))
@@ -136,20 +203,14 @@ func _reinforce() -> void:
 		g.limb_shot.connect(_shot.bind(g))
 		g.tree_exiting.connect(_forget.bind(g))
 		candidates.append(g)
-		return
-
-
-func _release_candidate(g: Granny) -> void:
-	# Leave previous targets in the world without taking up a slot for new ones.
-	g.state = Granny.S.WANDER if not g.blinded else Granny.S.BLIND
-	g.aggro_radius = 0.0
-	g.home = g.global_position
-	candidates.erase(g)
+		return true
+	return false
 
 
 func _forget(g: Granny) -> void:
 	legs_shot.erase(g.spawn_order)
 	candidates.erase(g)
+	_spoil_t.erase(g)
 
 
 func _shot(_part: String, g: Granny) -> void:
@@ -179,9 +240,9 @@ func _shot(_part: String, g: Granny) -> void:
 func _complete(task: int) -> void:
 	hud.completed[task] = true
 	if not hud.completed.has(false):
-		for g: Granny in director._living:
-			if g.wreck_target:
-				g.end_standoff()
+		for g: Granny in director._living.duplicate():
+			if g.state != Granny.S.AMBUSH or candidates.has(g):
+				_discard(g)   # no tasks left: none of them stays (the forest ambush is not a task's)
 	hud.panel.queue_redraw()
 	Audio.play("hint", -2.0, 0.0)
 

@@ -243,5 +243,5 @@ func run() -> void:
 	check(p.rage == null and not Game.hud.rage.panel.visible and not d._marker.visible, "no tasks during farewell")
 	await wait_frames(560)
 	check(d.mission == m and m.stage == Encounter.Stage.RAGE and d.wp_index == 6 and not d._marker.visible and not Game.hud._arrow.visible, "farewell alone cannot unlock Yarche")
-	check(m.rage.candidates.size() == 2 and not p.is_dead and is_instance_valid(m.rage.wreck), "only two targets close in at the wreck")
+	check(m.rage.candidates.size() == 3 and d.alive_count() == 3 and not p.is_dead and is_instance_valid(m.rage.wreck), "only three targets close in at the wreck, one per task")
 	TestExit.quit(get_tree(), errors, p)

@@ -51,7 +51,7 @@ var standing := false         # stands still where she is (the grannies' meeting
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
-var wreck_target := false    # keep her in the world after the tasks
+var wreck_target := false    # a rage target at the wreck: never despawned as a stray
 var on_avenue := false       # the incoming crowd can be shouldered aside at speed
 var avenue_entry_time := 0.0 # follow a clear corner before chasing if navigation is still baking
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
@@ -282,24 +282,6 @@ func face_off(distance: float) -> void:
 		boxes.Torso = bounds
 
 
-func end_standoff() -> void:
-	standoff = 0.0
-	aggro_radius = AGGRO_RADIUS
-	leap_range = LEAP_RANGE
-	match legs_left():
-		0: speed = 1.6
-		1: speed = _speed_before_standoff * 0.62
-		2: speed = _speed_before_standoff
-	_flank_t = 0.0
-	_weave_a = randf_range(0.3, 0.75)
-	if hitboxes.has("Torso"):
-		var box: AABB = _hit_geometry[variant]["Torso"][0]
-		var cs := hitboxes.Torso.get_child(0) as CollisionShape3D
-		cs.shape = _hit_geometry[variant]["Torso"][1]
-		cs.position = box.get_center()
-		boxes.Torso = box
-
-
 func legs_left() -> int:
 	return int(not lost.has("Leg_L")) + int(not lost.has("Leg_R"))
 
@@ -518,7 +500,8 @@ func start_chase(alarm := false) -> void:
 				o.start_chase(false)
 
 
-func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
+## credit: false for a death that is no kill (a spoiled rage target that gives up by herself).
+func _die(dir: Vector3, gibbed: bool, quiet := false, credit := true) -> void:
 	if not is_alive():
 		return
 	state = S.DYING
@@ -533,9 +516,10 @@ func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
 	if not quiet:
 		Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
 		Effects.ground_splat(global_position, 2.2)
-	Game.add_kill()
-	if Game.director:
-		Game.director.on_granny_killed(self)
+	if credit:
+		Game.add_kill()
+		if Game.director:
+			Game.director.on_granny_killed(self)
 	_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0
 	if gibbed and parts.is_empty():
 		_dead_t = 0.5

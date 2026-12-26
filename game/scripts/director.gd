@@ -19,7 +19,8 @@ const ARENA_ADOPT_DIST := 70.0   # grannies this close join an arena when it sta
 const FAIR_DIST := 34.0          # on a level with fair spawns nobody appears behind him closer than this
 const DESPAWN_DIST := 80.0       # stray grannies this far and out of sight quietly vanish
 const Raid := preload("res://scripts/yarche_raid.gd")
-const STORE_APPROACH_RADIUS := 55.0
+const STORE_APPROACH_RADIUS := 55.0   # the store's dialogue starts this close
+const MISSION_REACH := 55.0           # closer than this to a route point, its fixed checkpoint takes over
 const STORE_CAPTURE_RADIUS := 5.0
 const STORE_DEFENSE_RADIUS := 2.5
 const AVENUE_GROUPS := [3, 2, 4, 1]
@@ -342,17 +343,8 @@ func _route_logic() -> void:
 	if wp_index >= map.waypoints.size():
 		return
 	var wp: Dictionary = map.waypoints[wp_index]
-	# Count the courtyard before the conversation. The bar has its own entrance trigger.
-	if not _mission_reached and (mission == null or mission is MissionDorm or mission is MissionAltar):
-		if _is_store_wp():
-			if _flat_dist(player.global_position, map.yarche_door) < STORE_APPROACH_RADIUS:
-				reach_mission()
-		elif int(wp.get("arena_kills", 0)) > 0 or wp.get("id") == "dom_uchenyh":
-			var radius := float(wp.get("radius", 12.0))
-			if int(wp.get("meeting", 0)) > 0:
-				radius = maxf(radius, MEETING_NOTICE)
-			if _flat_dist(player.global_position, MapBuilder.v3(wp.pos)) < radius:
-				reach_mission()
+	if not _mission_reached and _flat_dist(player.global_position, _mission_point()) < MISSION_REACH:
+		reach_mission()
 	if arena_active:
 		# no granny counter: the point is clear when every one of them is dead
 		if arena_budget <= 0 and _arena_alive_count() == 0:
@@ -430,6 +422,7 @@ func _route_logic() -> void:
 func start_duel(skip_intro_lines := false) -> void:
 	if mission:
 		return
+	reach_mission()
 	_marker.visible = false
 	for g in grannies:
 		if is_instance_valid(g):
@@ -547,6 +540,11 @@ func store_capture_point() -> Vector3:
 	return _front_point(22.0)
 
 
+## Where the current route point is: the square in front of the store for the last one.
+func _mission_point() -> Vector3:
+	return store_capture_point() if _is_store_wp() else MapBuilder.v3(map.waypoints[wp_index]["pos"])
+
+
 ## Square in front of the store entrance, where the last fight happens.
 func _front_point(distance := 9.0) -> Vector3:
 	var out := map.yarche_door - map.yarche.global_position if map.yarche else Vector3.FORWARD
@@ -560,6 +558,7 @@ func _front_point(distance := 9.0) -> Vector3:
 ## left over to follow the player to the next yard.
 ## `keep`: grannies that join however far they are (the meeting); with them, `k` more come on top.
 func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> void:
+	reach_mission()   # a fight begun from afar (a shot from 130 m) makes this point the checkpoint too
 	arena_active = true
 	arena_center = center
 	_front_stage = front
@@ -624,7 +623,7 @@ func _advance() -> void:
 	var previous := String(map.waypoints[wp_index].get("id", ""))
 	wp_index += 1
 	_mission_reached = false
-	_show_waypoint(true)
+	_show_waypoint()
 	match previous:
 		"tsvetnoy_stop":
 			Dialogue.call_agent(self, ["call_yard"])
@@ -640,28 +639,19 @@ func reach_mission() -> void:
 	_save_route()
 
 
-func _save_route(completed_previous := false) -> void:
+## The checkpoint is a fixed spot (StoryStart.checkpoint), never where he stood at the moment.
+func _save_route() -> void:
 	if Game.main == null or get_tree().current_scene != Game.main:
 		return
 	if not Game.has_checkpoints():
 		return   # Game.respawn stays empty: a death starts the game again
-	var pos := player.global_position
-	var previous: Dictionary = map.waypoints[wp_index - 1] if completed_previous else {}
-	if int(previous.get("arena_kills", 0)) > 0 and not previous.has("mission"):
-		# A last kill from a distance must not move the checkpoint out of the cleared area.
-		# Story stages end where Anton finishes them: the last one at the wreck, far from its route point.
-		var center := MapBuilder.v3(previous.pos)
-		if _flat_dist(pos, center) > 30.0:
-			var toward := center.direction_to(Vector3(pos.x, center.y, pos.z))
-			var nearby := StoryStart.free_spot(player, center + toward * 8.0, toward, false)
-			if nearby != Vector3.INF:
-				pos = nearby
+	var at := StoryStart.checkpoint(self)
+	var pos: Vector3 = at.pos
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time,
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":at.yaw,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time,
 		"difficulty":Game.Difficulty.LEVELS[Game.difficulty].id}
-	if player.vehicle and _is_ride_wp() and not _mission_reached:
-		Game.respawn["riding"] = true
-		Game.respawn["yaw"] = player.vehicle.global_rotation.y
+	if _is_ride_wp():
+		Game.respawn["riding"] = true   # the scooter ride to this point (and on from it)
 	# Command-line runs have their own in-memory checkpoint, never overwrite Continue.
 	if not OS.get_cmdline_user_args().is_empty():
 		return
@@ -676,8 +666,8 @@ func _save_route(completed_previous := false) -> void:
 
 
 ## Shows the current waypoint; past the last one the button phase starts instead.
-func _show_waypoint(completed_previous := false) -> void:
-	_save_route(completed_previous)
+func _show_waypoint() -> void:
+	_save_route()
 	if wp_index >= map.waypoints.size():
 		phase = Phase.BUTTON
 		_marker.visible = true

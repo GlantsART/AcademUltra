@@ -70,9 +70,9 @@ func run() -> void:
 	StoryStart.rage(d)
 	m = p.rage
 	await wait_frames(280)
-	check(m.candidates.size() == 2 and d.alive_count() == 2 and not d._marker.visible and not p.is_dead, "only two targets at the wreck")
+	check(m.candidates.size() == 3 and d.alive_count() == 3 and not d._marker.visible and not p.is_dead, "three targets at the wreck, one per open task")
 	check(m.hud.panel.position.x > m.hud.size.x*0.5 and m.hud.panel.get_rect().end.x <= m.hud.size.x, "checklist in top right")
-	if m.candidates.size() != 2:
+	if m.candidates.size() != 3:
 		TestExit.quit(get_tree(), 1, p)
 		return
 	await shot("start")
@@ -91,6 +91,7 @@ func run() -> void:
 	var victim: Granny = m.candidates[1]
 	wrong.set_physics_process(false)
 	victim.set_physics_process(false)
+	m.spawn_t = INF   # no replacement while the first two are handled here (it runs again below)
 	victim.global_position = origin + side*6
 	for part in ["Arm_L", "Leg_L", "Leg_R", "Arm_R"]:
 		damage(wrong, part)
@@ -123,8 +124,63 @@ func run() -> void:
 		check(hit.get("collider") == victim.hitboxes[arm], "exposed crawling hitbox " + arm)
 		await shoot(victim, arm)
 	check(m.hud.completed[0] and not victim.is_alive() and not d._marker.visible, "ordered limb shots count once")
+	check(d.alive_count() == m.hud.completed.count(false) and d.alive_count() == 2, "one living granny per open task after the first task")
+	m.spawn_t = 0.0
 	await wait_frames(230)
-	check(m.candidates.size() == 2 and is_instance_valid(wrong) and wrong.is_alive() and wrong not in m.candidates, "fresh targets replace task slots while previous grannies stay")
+	check(m.candidates.size() == 2 and d.alive_count() == 2 and not is_instance_valid(wrong), "the spoiled granny is replaced by a fresh one")
+	if m.candidates.size() != 2:
+		TestExit.quit(get_tree(), 1, p)
+		return
+	# Item 5: a spoiled granny (arm torn off, no shot in progress on her) who stays in view falls by herself
+	# after about 3 s: no kill credit, no task closed, a fresh granny in her place at once. He keeps her in the
+	# frame the whole time (the look is set every frame); she is frozen so she stays where he can see her.
+	p.invulnerable_until = INF
+	var spoiled: Granny = m.candidates[0]
+	var keep: Granny = m.candidates[1]
+	spoiled.set_physics_process(false)
+	spoiled.global_position = p.global_position + p.forward()*6.0
+	spoiled.look_at(Vector3(p.global_position.x, spoiled.global_position.y, p.global_position.z))
+	damage(spoiled, "Arm_L")
+	check(spoiled.lost.has("Arm_L") and not m._protected(spoiled), "spoiled granny: arm torn off, no shot in progress on her")
+	var kills: int = Game.kills
+	var done: Array = m.hud.completed.duplicate()
+	var early_ok := true      # first 2.5 s: alive, living == open tasks
+	var in_view_all := true   # first 2.5 s: she is in the frame
+	var excess := -99         # the most living above open tasks in any frame
+	var short := -99          # the most open tasks above candidates in any frame
+	var dead_at := -1
+	var death_state := -1
+	for f in 240:            # 4 s at 60 Hz
+		if dead_at < 0:
+			var aim := p.eye_position().direction_to(spoiled.global_position + Vector3.UP*0.9)
+			p.set_look(atan2(-aim.x, -aim.z), asin(aim.y))
+		await wait_frames(1)
+		var open_now: int = m.hud.completed.count(false)
+		excess = maxi(excess, d.alive_count() - open_now)
+		short = maxi(short, open_now - m.candidates.size())
+		if f < 150:
+			if not (is_instance_valid(spoiled) and spoiled.is_alive() and d.alive_count() == open_now):
+				early_ok = false
+			if not (is_instance_valid(spoiled) and m._in_view(spoiled)):
+				in_view_all = false
+		if dead_at < 0 and (not is_instance_valid(spoiled) or not spoiled.is_alive()):
+			dead_at = f + 1
+			death_state = spoiled.state
+			spoiled.set_physics_process(true)   # let the death animation play
+	check(early_ok, "first 2.5 s: she is alive and living equals open tasks in every frame")
+	check(in_view_all, "first 2.5 s: she stays in the frame")
+	check(dead_at > 0 and dead_at <= 240, "she falls by herself within 4 s (frame %d)" % dead_at)
+	check(death_state in [Granny.S.DYING, Granny.S.DEAD], "her death is the normal death, not a vanish")
+	check(Game.kills == kills, "no kill credit for her")
+	check(m.hud.completed == done, "no task is closed by her")
+	check(excess <= 0, "living is never above open tasks in any frame (worst %d)" % excess)
+	check(short <= 0, "a replacement is there in every frame (worst gap %d)" % short)
+	var fresh: Granny = null
+	for g: Granny in m.candidates:
+		if g != keep:
+			fresh = g
+	check(m.candidates.size() == 2 and m.candidates.has(keep) and fresh != null and fresh.is_alive() and fresh != spoiled, "a fresh granny took her place")
+	check(d.alive_count() == 2 and d.alive_count() == m.hud.completed.count(false), "after the swap: living equals open tasks")
 	if m.candidates.size() != 2:
 		TestExit.quit(get_tree(), 1, p)
 		return
@@ -142,11 +198,13 @@ func run() -> void:
 	await shot("wheel")
 	await wait_frames(53)
 	check(m.action in [Rage.Action.FLIGHT, Rage.Action.BURN] and not m.hud.completed[1], "no credit before burning")
+	check(d.alive_count() == m.hud.completed.count(false), "in flight: the thrown granny still counts as open")
 	await shot("air")
 	await wait_frames(29)
 	await shot("burn")
 	await wait_frames(100)
 	check(m.hud.completed[1] and not d._marker.visible and p.controls_enabled, "burn complete, gate stays locked")
+	check(d.alive_count() == m.hud.completed.count(false) and d.alive_count() == 1, "one living granny left for the dash")
 	target.global_position = origin + p.forward()*(7.3 if reverse else 4.1)
 	target.look_at(origin)
 	p.dash_charges = 3.0
@@ -191,8 +249,8 @@ func run() -> void:
 	check(not other.is_alive() and p.weapons.mags[0] == maxi(0, shotgun_ammo - 1), "one automatic shot removes the close threat")
 	check(p.weapons.current == 1, "the player's previous weapon returns after the shot")
 	check(not target.is_alive() and p.controls_enabled and p.weapons.visible and m.hud.completed.count(true) == 3, "all actions restore control")
+	check(d.alive_count() == 0 and m.candidates.all(func(g): return not g.is_alive()), "no granny is left after the last task")
 	check(m.hud.border.visible and p.fury > 0, "red border remains until the call ends")
-	check(wrong.standoff == 0.0 and wrong.aggro_radius == Granny.AGGRO_RADIUS and wrong.leap_range == Granny.LEAP_RANGE, "survivors recover normal combat behaviour")
 	# Keep the runner alive long enough to observe attacks from successive groups.
 	p.invulnerable_until = INF
 	await wait_frames(75)
@@ -261,7 +319,7 @@ func run() -> void:
 	p.global_position = d.map.yarche_door + Vector3.UP * 0.2
 	await wait_frames(4)
 	check(d.arena_active and d.arena_target == d.raid.total and Game.hud.rage == null and p.fury == 0, "store fight excludes street crowd")
-	check(is_instance_valid(wrong) and wrong.is_alive() and first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous tasks and waves")
+	check(first_wave.all(func(g): return is_instance_valid(g) and g.is_alive()), "store fight preserves grannies from previous waves")
 	var yard := d._snap_nav(MapBuilder.v3(d.map.waypoints[1].pos))
 	var yard_entry := false
 	if yard != Vector3.INF:
