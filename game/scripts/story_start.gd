@@ -20,16 +20,17 @@ static func at_mission(d: Director, idx: int) -> bool:
 
 ## Fixed checkpoints: route point id -> [x, z, own, next]. The spot is 45-55 m before the point, on the way in
 ## from the previous one. `own` is the yaw along the nav path to this point, `next` the yaw along it to the
-## following point (used when he is on his way to that one). Computed once from the navigation path.
+## following point (used when he is on his way to that one). Computed once from the navigation path. The spots stand
+## on the carriageway of the nearest street, except tsvetnoy, ngu_new and ilyich.
 const SPOTS := {
-	"tsvetnoy_stop": [-577.76, 90.77, -2.2545, -0.2592],
+	"tsvetnoy_stop": [-570.17, 83.55, -2.497, -2.684],
 	"tsvetnoy": [-230.42, 215.94, -1.2357, 2.1423],
 	"ngu_new": [-416.1, -192.3, 0.2069, -1.1898],
-	"dorm4": [-345.82, -481.31, -0.8269, -2.1056],
-	"comein": [-185.2, -239.44, -2.757, 2.5918],
+	"dorm4": [-337.7, -479.0, -0.6702, -2.1483],   # past the stop of the raid's bus (hidden there from the start)
+	"comein": [-219.54, -193.84, -1.6097, 1.9606],
 	"ilyich": [-241.99, -171.41, 1.6341, -2.1332],
-	"dom_uchenyh": [104.65, 384.5, -2.1466, -1.3016],
-	"yarche": [582.43, -166.59, -0.2192, -0.2192],   # the last point has no next one
+	"dom_uchenyh": [115.91, 372.85, -2.3669, -1.5815],
+	"yarche": [569.13, -171.56, -0.504, -0.504],   # the last point has no next one
 }
 const SPOT_Y := 0.2
 
