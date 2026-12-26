@@ -2,6 +2,7 @@ extends Node
 ## Global game state (autoload "Game").
 
 const Difficulty := preload("res://scripts/difficulty.gd")
+const DevMode := preload("res://scripts/dev_mode.gd")
 
 enum State { INTRO, PLAY, DRIVE, ENDING, DEAD, WON }
 
@@ -24,6 +25,8 @@ const LAYER_NAV := 512
 const LAYER_PROP := 1024
 ## Street furniture the getaway car knocks down (Breakables): the car finds it by this bit alone.
 const LAYER_BREAKABLE := 2048
+## What the player's body collides with on foot, in a car, on the scooter (Player._ready, the end of flight).
+const BODY_MASK := LAYER_WORLD | LAYER_VEHICLE | LAYER_PROP
 
 signal state_changed(new_state: int)
 signal kills_changed(kills: int)
@@ -50,13 +53,17 @@ var loading: LoadingScreen
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for arg in OS.get_cmdline_user_args():
+	var args := OS.get_cmdline_user_args()
+	for arg in args:
 		if arg.begins_with("--difficulty="):
 			var level := Difficulty.find(arg.trim_prefix("--difficulty="))
 			if level < 0:
 				push_warning("Нет такого уровня сложности: " + arg)
 			else:
 				difficulty = level
+	if "--dev" in args:
+		dev = DevMode.new()
+		dev.checkpoints = Difficulty.LEVELS[difficulty].checkpoints
 
 
 func _process(delta: float) -> void:
@@ -82,6 +89,8 @@ func is_playing() -> bool:
 
 ## The chosen level (scripts/difficulty.gd). Kept through restarts, saved with the route.
 var difficulty := Difficulty.NORMAL
+## The developer mode (dev_mode.gd): null in the ordinary game. Kept through deaths and level reloads.
+var dev: DevMode = null
 var continuing := false
 ## Last route checkpoint: the place where the player finished an objective or reached a mission.
 var respawn := {}
@@ -115,6 +124,8 @@ func crowd(n: int) -> int:
 
 
 func has_checkpoints() -> bool:
+	if dev:
+		return dev.checkpoints
 	return Difficulty.LEVELS[difficulty].checkpoints
 
 
@@ -122,17 +133,42 @@ func fair_spawns() -> bool:
 	return Difficulty.LEVELS[difficulty].fair
 
 
+## A developer cheat from dev_mode.gd is on. Always false in the ordinary game.
+func cheat(key: StringName) -> bool:
+	return dev != null and bool(dev.get(key))
+
+
+## Flight (fly or noclip): the player flies and nothing counts him as stuck, in the forest or on a roof.
+func flying() -> bool:
+	return cheat(&"fly") or cheat(&"noclip")
+
+
+## Random grannies (ambient, avenue, scooter) come unless the developer switched them off.
+func random_spawns() -> bool:
+	return dev == null or dev.random_spawns
+
+
 ## From the difficulty screen. A save of an earlier run stays until this one reaches its own checkpoint.
 func new_game(level: int) -> void:
+	dev = null
 	difficulty = level
 	load_level(false)
 
 
 func continue_game() -> void:
+	dev = null
 	# Saves made before there were levels are of the normal one.
 	var level := Difficulty.find(str(checkpoint().get("difficulty", "")))
 	difficulty = level if level >= 0 else Difficulty.NORMAL
 	load_level(true)
+
+
+## The secret developer mode (menu.gd): the normal level with the developer panel. Its route is not saved to file.
+func new_dev_game() -> void:
+	dev = DevMode.new()
+	difficulty = Difficulty.NORMAL
+	dev.checkpoints = Difficulty.LEVELS[difficulty].checkpoints
+	load_level(false)
 
 
 func reset_run() -> void:
@@ -166,6 +202,7 @@ func to_menu() -> void:
 	get_tree().paused = false
 	reset_run()
 	respawn = {}
+	dev = null
 	get_tree().change_scene_to_file("res://scenes/menu.tscn")
 
 

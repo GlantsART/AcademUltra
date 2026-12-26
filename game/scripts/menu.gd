@@ -10,12 +10,18 @@ var page:Control
 var focus:Button
 var resume_mode := false
 const Poster := preload("res://scripts/menu_action.gd")
+const DevMenu := preload("res://scripts/dev_menu.gd")
 var action:Poster
 var paint := ShaderMaterial.new()
 var headline := FontVariation.new()
 
 ## The command line level starts on the first menu visit of this launch only: after a victory the menu must show.
 static var _launch_level_done := false
+## Secret developer mode: three clicks on each developer's name in «О разработчиках», then a click on the title.
+static var dev_open := false
+static var _clicks := {"KekerDev": 0, "Lirow_Dango": 0}
+## The title's letters on the poster (stage coordinates 1672x941).
+const TITLE_RECT := Rect2(340, 8, 1055, 122)
 
 func _ready() -> void:
 	if not resume_mode and not _launch_level_done and not OS.get_cmdline_user_args().is_empty():
@@ -97,6 +103,9 @@ func _clear(index:int) -> void:
 
 func _poster_input(event:InputEvent) -> void:
 	if not page and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if dev_open and TITLE_RECT.has_point(event.position):
+			Game.new_dev_game()
+			return
 		action.click(event.position)
 
 func _start(load_save:bool) -> void:
@@ -186,9 +195,13 @@ func _panel(title:String) -> VBoxContainer:
 	shade.size = SIZE
 	stage.add_child(shade)
 	page = shade
+	# the developer panel (pause only) takes the right side: the pause card moves left
+	var dev_side := resume_mode and Game.dev != null
 	var card := Control.new()
-	card.position = Vector2(276,38)
+	card.position = Vector2(20,38) if dev_side else Vector2(276,38)
 	card.size = Vector2(1120,865)
+	if dev_side:
+		shade.add_child(DevMenu.new(self))
 	shade.add_child(card)
 	card.draw.connect(func():
 		_brush(card,Rect2(0,0,1120,865),Color(0.01,0.01,0.018,0.89),14)
@@ -233,7 +246,12 @@ func _credits() -> void:
 	role.add_theme_font_override("font",headline)
 	role.modulate = RED
 	for person in ["KekerDev","Lirow_Dango"]:
-		_label(box,person,40).add_theme_font_override("font",headline)
+		var label := _label(box,person,40)
+		label.add_theme_font_override("font",headline)
+		# no hover or pointer: only the clicks on the text count (the label is as wide as its text)
+		label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		label.mouse_filter = Control.MOUSE_FILTER_STOP
+		label.gui_input.connect(_name_click.bind(person))
 
 	var toggle := Button.new()
 	toggle.text = "Секретные разработчики ►"
@@ -272,6 +290,14 @@ func _credits() -> void:
 		list.visible = open
 		toggle.text = "Секретные разработчики " + ("▼" if open else "►"))
 	_footer(box)
+
+func _name_click(event:InputEvent, person:String) -> void:
+	if dev_open or not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	_clicks[person] += 1
+	if _clicks["KekerDev"] >= 3 and _clicks["Lirow_Dango"] >= 3:
+		dev_open = true
+		Audio.play("hint", -12.0, 0.0)
 
 func _row(box:Control,title:String) -> HBoxContainer:
 	var row := HBoxContainer.new()

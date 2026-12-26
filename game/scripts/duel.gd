@@ -187,7 +187,8 @@ func contact(attacker: Fighter, target: Fighter, distance: float, facing: bool) 
 		damage = int(ANTON_DAMAGE.get(move, damage))
 	else:
 		damage = roundi(damage * 0.46)
-	target.hp = maxi(0, target.hp - damage)
+	# developer immortality: the hero's health does not go below 1
+	target.hp = maxi(1 if target == hero and Game.cheat(&"god") else 0, target.hp - damage)
 	target.start(Move.STUN, 0.35 if move == Move.HEAVY else 0.18)
 	if move == Move.COUNTER:
 		return Result.RIPOSTE

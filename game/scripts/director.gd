@@ -135,6 +135,8 @@ func _ready() -> void:
 		saved = Game.checkpoint() if Game.respawn.is_empty() else Game.respawn
 	Game.continuing = false
 	var died := saved == Game.respawn   # not "Continue" from the menu
+	if not Game.has_checkpoints():
+		Game.respawn = {}   # a developer's mission start is forgotten here: a death starts the game again
 	if saved.is_empty() or saved.wp > map.waypoints.size():
 		_start_intro()
 	else:
@@ -650,10 +652,17 @@ func _save_route() -> void:
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
 		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":at.yaw,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time,
 		"difficulty":Game.Difficulty.LEVELS[Game.difficulty].id}
+	# story flags come from the state, so that a new save (a level or a checkpoints switch) keeps them:
+	# the escape while it runs, the revenge while its tasks are still to do
+	if phase == Phase.ESCAPE_FOOT or phase == Phase.DRIVE:
+		Game.respawn["escape"] = true
+	var rage_task = mission.get("rage") if mission != null else null
+	if rage_task != null and rage_task.unfinished():
+		Game.respawn["rage"] = true
 	if _is_ride_wp():
 		Game.respawn["riding"] = true   # the scooter ride to this point (and on from it)
-	# Command-line runs have their own in-memory checkpoint, never overwrite Continue.
-	if not OS.get_cmdline_user_args().is_empty():
+	# Command-line and developer runs have their own in-memory checkpoint, never overwrite Continue.
+	if not OS.get_cmdline_user_args().is_empty() or Game.dev != null:
 		return
 	var file := FileAccess.open(Game.SAVE + ".tmp", FileAccess.WRITE)
 	if file == null:
@@ -833,9 +842,26 @@ func chase_target() -> Vector3:
 	return player.global_position
 
 
+## Developer button: the random grannies die quietly, without kills. Nothing dies during a story stage, an arena,
+## the fight at the store, a meeting or a forest ambush; the store's guards and raiders are left alone.
+## Returns the number killed, -1 if it is not the time.
+func dev_clear_random() -> int:
+	if mission or arena_active or _front_stage or phase == Phase.INTRO or phase == Phase.BUTTON or phase == Phase.ENDED:
+		return -1
+	var n := 0
+	for g in _living.duplicate():
+		if not is_instance_valid(g) or g.arena or g.raider or g.state == Granny.S.AMBUSH or _meeting.has(g):
+			continue
+		g._die(Vector3.ZERO, false, true, false)
+		n += 1
+	return n
+
+
 ## Between arenas: a few grannies loiter ahead along the route and only chase
 ## when the player comes close; they give up when he outruns them.
 func _ambient_spawn(delta: float) -> void:
+	if not Game.random_spawns():
+		return
 	_spawn_t -= delta
 	if _spawn_t > 0.0:
 		return
@@ -866,6 +892,8 @@ func _ambient_spawn(delta: float) -> void:
 
 ## Spawn the next encounter once Anton has made room for it along the route.
 func _avenue_spawn(delta: float) -> void:
+	if not Game.random_spawns():
+		return
 	var at := player.global_position
 	var travel := player.velocity.slide(Vector3.UP)
 	_avenue_retry -= delta
@@ -1373,6 +1401,8 @@ func _ride_prompt() -> void:
 ## While he rides: grannies wait ahead by the road (out of house doors, off benches, out of the yards), one
 ## every couple of seconds, and pounce at him from further than usual, aiming where he will be.
 func _ride_spawn(delta: float) -> void:
+	if not Game.random_spawns():
+		return
 	_ride_t -= delta
 	if _ride_t > 0.0:
 		return
@@ -1431,6 +1461,9 @@ func _clear_to_line(p: Vector3, pp: Vector3, dir: Vector3) -> bool:
 
 func _forest_check(delta: float) -> void:
 	if player.is_dead or _ambush_done:
+		return
+	if Game.flying() or Game.cheat(&"god"):
+		_outside_t = 0.0   # flying or immortal: the forest does not count; the count starts from zero afterwards
 		return
 	if map.in_town(player.global_position):
 		if _outside_t > FOREST_WARN:
@@ -1601,10 +1634,11 @@ func _enter_car() -> void:
 
 
 func _escape_logic(delta: float) -> void:
-	timer_left -= delta
+	if not Game.cheat(&"god"):   # immortality stops the clock too: no countdown, no beep, no "too late"
+		timer_left -= delta
 	Game.hud.set_timer(timer_left)
 	_beep_t -= delta
-	if _beep_t <= 0.0 and timer_left > 0.0:   # no beep on top of the blast
+	if _beep_t <= 0.0 and timer_left > 0.0 and not Game.cheat(&"god"):   # no beep on top of the blast
 		_beep_t = 1.0 if timer_left > 15.0 else 0.4
 		Audio.play("timer_beep", -10.0 if timer_left > 15.0 else -4.0, 0.0)
 	if phase == Phase.ESCAPE_FOOT:

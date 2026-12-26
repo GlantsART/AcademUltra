@@ -28,7 +28,7 @@ const SPOTS := {
 	"ngu_new": [-416.1, -192.3, 0.2069, -1.1898],
 	"dorm4": [-337.7, -479.0, -0.6702, -2.1483],   # past the stop of the raid's bus (hidden there from the start)
 	"comein": [-219.54, -193.84, -1.6097, 1.9606],
-	"ilyich": [-241.99, -171.41, 1.6341, -2.1332],
+	"ilyich": [-241.99, -171.41, 1.8389, -2.1332],
 	"dom_uchenyh": [115.91, 372.85, -2.3669, -1.5815],
 	"yarche": [569.13, -171.56, -0.504, -0.504],   # the last point has no next one
 }
@@ -105,6 +105,15 @@ static func place(p: Player, pos: Vector3, along: Vector3, focus: Vector3, insid
 ## The wanted point or the nearest free one (further along `along`, then aside); Vector3.INF if none. The
 ## player's capsule is tested 0.2 m above the ground, then 1.2 m as a fallback; any overlap counts as busy.
 static func free_spot(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
+	# the body's own walls count here, even while the developer's noclip has the mask at 0
+	var mask := p.collision_mask
+	p.collision_mask = Game.BODY_MASK
+	var spot := _first_free(p, pos, along, inside)
+	p.collision_mask = mask
+	return spot
+
+
+static func _first_free(p: Player, pos: Vector3, along: Vector3, inside: bool) -> Vector3:
 	var m: MapBuilder = Game.map
 	var side := along.cross(Vector3.UP)
 	for y in [0.2, 1.2]:

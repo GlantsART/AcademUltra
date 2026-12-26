@@ -23,6 +23,10 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _exempt():
+		cheese_kills = 0
+		_low_t = 0.0
+		return
 	var p := _player()
 	if p == null or Game.state != Game.State.PLAY:
 		return  # dead, in the car, intro, scene being reloaded: nothing is tracked
@@ -58,6 +62,8 @@ func _tick_reset(delta: float) -> void:
 
 
 func _on_kills_changed(_kills: int) -> void:
+	if _exempt():
+		return
 	var p := _player()
 	if Game.state != Game.State.PLAY or p == null:
 		return
@@ -68,6 +74,11 @@ func _on_kills_changed(_kills: int) -> void:
 	cheese_kills += 1
 	if cheese_kills >= KILLS:
 		_try_launch()
+
+
+## Developer cheats (god mode, flight) switch the drone off.
+func _exempt() -> bool:
+	return Game.cheat(&"god") or Game.flying()
 
 
 ## The player while he can be judged: alive, on foot (the car disables him).

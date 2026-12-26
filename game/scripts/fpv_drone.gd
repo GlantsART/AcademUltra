@@ -151,8 +151,8 @@ func _explode(harm: bool) -> void:
 		if Game.hud:
 			Game.hud.white_flash(0.5)
 		player.kill("drone", self)   # DeathSequence reads our position right here: free only afterwards
-	elif Game.intervention == "drone" and not (player != null and is_instance_valid(player) and player.is_dead):
-		Game.intervention = ""   # cancelled (car): nobody is dead, the way is free again
+	if Game.intervention == "drone" and not (player != null and is_instance_valid(player) and player.is_dead):
+		Game.intervention = ""   # cancelled (car) or survived (developer god mode): the way is free again
 	visible = false
 	queue_free.call_deferred()
 

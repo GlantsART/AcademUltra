@@ -88,6 +88,8 @@ var controls_enabled := false:
 		controls_enabled = value
 		if not value:
 			# also covers the car (controls off, then PROCESS_MODE_DISABLED): no physics tick follows
+			if _was_flying:
+				_switch_flight(false)
 			_sliding = false
 			_slam = false
 			_slide_queued = false
@@ -108,6 +110,10 @@ var vehicle: Scooter = null
 var drunk := 0.0
 var dash_charges := float(DASH_CHARGES)
 var invulnerable_until := 0.0
+## Developer flight (Game.flying): speeds in m/s.
+const FLY_SPEED := 14.0
+const FLY_FAST := 40.0
+var _was_flying := false
 
 var _yaw := 0.0
 var _pitch := 0.0
@@ -169,7 +175,7 @@ var _drunk_fx: DrunkFx
 
 func _ready() -> void:
 	collision_layer = Game.LAYER_PLAYER
-	collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_PROP
+	collision_mask = Game.BODY_MASK
 	floor_snap_length = 0.4
 	_cs = CollisionShape3D.new()
 	_cap = CapsuleShape3D.new()
@@ -361,6 +367,16 @@ func _physics_process(delta: float) -> void:
 	_update_drunk(delta)
 	var map := Game.map as MapBuilder
 	_snow.visible = map == null or not map.in_cellar(global_position)   # no snowfall in the bar's cellar
+	# Developer flight only on foot: a duel, a gun, the scooter, a rage and a controls-off scene keep the usual body
+	var flying: bool = Game.flying() and controls_enabled and duel == null and mount == null and vehicle == null \
+		and not (rage and rage.busy())
+	if flying != _was_flying:
+		_switch_flight(flying)
+	if flying:
+		_fly_step()
+		_update_camera(delta, Vector2(velocity.x, velocity.z).length(), Input.get_vector("move_left", "move_right", "move_forward", "move_back"))
+		_act(delta, false)
+		return
 	if duel:
 		rotation.y = _yaw
 		duel.step(delta)
@@ -380,6 +396,8 @@ func _physics_process(delta: float) -> void:
 	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
 	if absf(dash_charges - roundi(dash_charges)) < 1e-9:
 		dash_charges = roundi(dash_charges)  # float drift: 75 ticks at 60 Hz must give exactly 1.0
+	if Game.cheat(&"endless_dash"):
+		dash_charges = float(DASH_CHARGES)
 
 	var input := Vector2.ZERO
 	var dash_pressed := false
@@ -428,6 +446,11 @@ func _physics_process(delta: float) -> void:
 			_step_acc = 0.0
 			Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
+	_act(delta, dash_ended)
+
+
+## The end of a tick: a grab in a rage, then the piss stream or the queued shots and reloads. Flight runs it too.
+func _act(delta: float, dash_ended: bool) -> void:
 	if rage and controls_enabled and rage.try_grab(_dash_t > 0.0 or dash_ended):
 		return
 	if controls_enabled and Game.is_playing() and Input.is_action_pressed("piss"):
@@ -880,7 +903,41 @@ func add_recoil(pitch: float) -> void:
 
 
 func is_invulnerable() -> bool:
-	return Time.get_ticks_msec() / 1000.0 < invulnerable_until or is_dead or not controls_enabled
+	return Time.get_ticks_msec() / 1000.0 < invulnerable_until or is_dead or not controls_enabled or Game.cheat(&"god")
+
+
+## Developer flight: a flight starts or ends. Dash, slide and blast states are dropped, the inertia is zero, the
+## collisions come back when noclip ends (the mask is the one he had before).
+func _switch_flight(on: bool) -> void:
+	_was_flying = on
+	_dash_t = 0.0
+	_sliding = false
+	_slam = false
+	_slide_queued = false
+	_post_dash = false
+	_super_slide = false
+	_blast_carry = false
+	_air_carry = false
+	_dash_super = false
+	_dash_blast = false
+	velocity = Vector3.ZERO
+	# standing up where there is room; the body mask comes back (flight sets 0 per tick for noclip)
+	if on and _crouched and _can_stand():
+		_set_crouched(false)
+	collision_mask = Game.BODY_MASK
+
+
+## Look direction: W/S/A/D, Space up, Ctrl down, Shift (the dash key) faster. No gravity; walls stop it unless noclip.
+func _fly_step() -> void:
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var up := Input.get_axis("slide", "jump")
+	var look := camera.global_basis
+	var dir := look.x * input.x + look.z * input.y + Vector3.UP * up
+	if dir.length() > 1.0:
+		dir = dir.normalized()
+	velocity = dir * (FLY_FAST if Input.is_action_pressed("dash") else FLY_SPEED)
+	collision_mask = 0 if Game.cheat(&"noclip") else Game.BODY_MASK
+	move_and_slide()
 
 
 func eye_position() -> Vector3:
@@ -893,7 +950,7 @@ func forward() -> Vector3:
 
 ## cause: "granny" | "forest" | "explosion" | "drone"
 func kill(cause: String, attacker: Node3D = null) -> void:
-	if is_dead:
+	if is_dead or Game.cheat(&"god"):   # god mode: nothing kills him (fail() of the story still works)
 		return
 	is_dead = true
 	controls_enabled = false  # the setter also stops slide/slam and their effects

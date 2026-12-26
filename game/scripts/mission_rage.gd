@@ -251,6 +251,11 @@ func busy() -> bool:
 	return action != Action.FREE
 
 
+## The revenge is on: some of its tasks are still to do (a finished one is no longer a checkpoint's reason to replay it).
+func unfinished() -> bool:
+	return hud.completed.has(false)
+
+
 func handle_input(event: InputEvent) -> bool:
 	if not busy():
 		if not hud.completed[1] and event is InputEventMouseButton and event.pressed and event.button_index in [

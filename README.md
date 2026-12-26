@@ -200,6 +200,16 @@ Enter пропускает текущую реплику. Выйти из кру
 
 Если рядом подходящего места нет, поиск расширяется на весь район, в крайнем случае берётся стартовая точка.
 
+## Режим разработчика
+
+Секретный режим для разработчиков. В меню «О разработчиках» кликните три раза по «KekerDev» и три раза по «Lirow_Dango» (порядок любой; курсор и надписи не меняются), затем кликните по названию «АКАДЕМ УЛЬТРА»: запустится игра на обычной сложности, без выбора сложности.
+
+В паузе (Esc) справа появляется «МЕНЮ РАЗРАБОТЧИКА»: бессмертие, полёт (WASD, Space вверх, Ctrl вниз, Shift быстрее), noclip, точки респавна, случайные бабки, бесконечные рывки, смена сложности, «Убрать случайных бабок» (на дороге и у «Ярче!» до зачистки снимает уличных бабок без зачёта убийств, сюжетных и охрану магазина не трогает) и список точек маршрута с кнопками «Телепорт» и «Миссия» (начать игру с этой точки). Прохождение в этом режиме не записывается в `user://route.json`, поэтому «Продолжить игру» не затирается.
+
+При бессмертии нельзя проиграть: бабки не ловят, лес не засчитывается, таймер побега стоит, в поединке здоровье Антона не падает ниже 1, билет у алтаря не отбирают. Полёт и noclip действуют только на ногах: в поединке, у миниганов, на самокате, в «Мести» и в сценах без управления тело ведёт себя обычно.
+
+Параметр `--dev` включает тот же режим при запуске и сочетается с `--mission=` и `--difficulty=`.
+
 ## Как устроено
 
 - `game/scripts/` — весь код: `director.gd` (сюжет, арены, спавн, таймер), `granny.gd` (ИИ, расчленение),
@@ -344,7 +354,7 @@ godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
 godot --headless --path game res://tests/playthrough.tscn -- --from=0 --to=6            # бот проходит маршрут пешком: застревания, спавн, бои
 godot --headless --path game res://tests/playthrough.tscn -- --from=rage --die=35       # дорога к «Ярче!»: группы бабок, смерть и возврат
-godot --headless --fixed-fps 60 --path game --script res://tests/checkpoints.gd -- --mission=wreck   # чекпоинты (1–6, scooter, yarche, wreck)
+godot --headless --max-fps 120 --path game --script res://tests/checkpoints.gd -- --mission=wreck   # чекпоинты (1–6, scooter, yarche, wreck)
 godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --test
 godot --headless --fixed-fps 60 --path game res://tests/mission_duel.tscn -- --lose
 godot --headless --fixed-fps 60 --path game res://tests/mission_yarche.tscn

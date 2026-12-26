@@ -244,7 +244,9 @@ func _watch_ticket(d: float, delta: float) -> void:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
 		g.goal_override = center if out else Vector3.INF
-		if out and not g.blinded and _away_t >= AWAY_GRACE and Vector2(g.global_position.x - center.x, g.global_position.z - center.z).length() < GRAB_R:
+		# developer immortality: the ticket stays in his hands, the grannies only run at it
+		if out and not g.blinded and _away_t >= AWAY_GRACE and not Game.cheat(&"god") \
+				and Vector2(g.global_position.x - center.x, g.global_position.z - center.z).length() < GRAB_R:
 			_lose(g)
 			return
 
