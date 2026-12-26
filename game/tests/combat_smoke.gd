@@ -6,8 +6,8 @@ extends Node
 ## Враги — настоящие Granny в AMBUSH, игрок неуязвим, случайных бабок нет. Замеры печатаются, порогов нет.
 
 const TestExit := preload("res://tests/test_exit.gd")
-const MAX_TICKS := 1800      # лимит физических кадров (30 с игрового времени)
-const MAX_WALL_MS := 60000   # лимит реального времени после загрузки main.tscn
+const MAX_TICKS := 2700      # лимит физических кадров (45 с игрового времени)
+const MAX_WALL_MS := 90000   # лимит реального времени после загрузки main.tscn
 
 var _d: Director
 var _p: Player
@@ -339,7 +339,38 @@ func _run() -> void:
 	_mouse(false)
 	_check(m0 - _w.mags[1] >= 3 and _p._sliding, "AK keeps firing during the slide, slide goes on", "mag %d -> %d, speed %.1f" % [m0, _w.mags[1], _hspeed()])
 
-	# 8. Кадры продолжаются после стрельбы.
+	# 8. Дробовик заряжается по одному патрону; выстрел прерывает зарядку; пустой в конце передёргивает цевьё.
+	_key(KEY_W, false)
+	_key(KEY_CTRL, false)
+	await _tap(KEY_1)
+	await _wait(0.4)
+	_w.mags[0] = 2
+	var rig = _w._rigs[0]
+	var grip: Vector3 = rig.hand.position
+	var away := [0.0]
+	await _tap(KEY_R)
+	var three := func() -> bool:
+		away[0] = maxf(away[0], rig.hand.position.distance_to(grip))
+		return _w.mags[0] == 3
+	_check(await _wait_until(three, 90) and _w._reload_t >= 0.0 and away[0] > 0.15, "shotgun takes one shell at a time from the left hand", "mag %d, hand moved %.2f" % [_w.mags[0], away[0]])
+	var n := _shots
+	_mouse(true)
+	_mouse(false)
+	var shot := func() -> bool: return _shots > n
+	_check(await _wait_until(shot, 40) and _w.mags[0] == 2 and _w._reload_t < 0.0, "a click interrupts the loading and fires", "mag %d" % _w.mags[0])
+	await _tap(KEY_R)   # ход цевья ещё идёт: зарядка начнётся сразу после него
+	var full := func() -> bool: return _w.mags[0] == int(Weapons.DEFS[0]["mag"]) and _can_fire()
+	_check(await _wait_until(full, 240), "R during the pump stroke is not lost, the tube is filled", "mag %d" % _w.mags[0])
+	await _wait(0.1)
+	_check(rig.hand.position.distance_to(grip) < 0.001 and not rig.item.visible, "the left hand is back on the fore-end")
+	_w.mags[0] = 0
+	await _tap(KEY_R)
+	var pumped := func() -> bool: return _w._pump_t >= 0.0
+	_check(await _wait_until(pumped, 260) and _w.mags[0] == int(Weapons.DEFS[0]["mag"]), "an empty shotgun is loaded and pumped", "mag %d" % _w.mags[0])
+	await _wait(0.6)
+	_check(_can_fire() and _w._pump_t < 0.0, "and is ready to fire")
+
+	# 9. Кадры продолжаются после стрельбы.
 	_key(KEY_W, false)
 	_key(KEY_CTRL, false)
 	var f0 := Engine.get_process_frames()

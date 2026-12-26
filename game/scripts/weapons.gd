@@ -6,10 +6,12 @@ signal ammo_changed(weapon_name: String, mag: int, mag_size: int, reloading: boo
 
 const VIEW_SHADER := preload("res://scripts/viewmodel.gdshader")
 const FLASH_SHADER := preload("res://scripts/flash.gdshader")
+const Rig := preload("res://scripts/reload_rig.gd")
 const Special := preload("res://scripts/raid_weapon.gd")
 const SPECIAL_SLOT := 2
 var special: Special
 
+## "reload" of the shotgun is for one hand, on the scooter; with both hands it is loaded by the cartridge (Rig).
 const DEFS := [
 	{
 		"id": "shotgun", "title": "Дробовик", "pellets": 10, "spread_deg": 5.0, "damage": 34.0,
@@ -18,7 +20,7 @@ const DEFS := [
 	},
 	{
 		"id": "ak74", "title": "АК-74", "pellets": 1, "spread_deg": 1.1, "damage": 34.0,
-		"interval": 0.095, "mag": 30, "reload": 1.6, "range": 160.0, "auto": true,
+		"interval": 0.095, "mag": 30, "reload": Rig.AK_TIME, "range": 160.0, "auto": true,
 		"offset": Vector3(0.15, -0.19, -0.46), "recoil": 0.018, "kick": 0.035, "sound": "ak_shot",
 	},
 ]
@@ -46,11 +48,20 @@ var _first_shot_seen := {}   # weapon id -> true once its first shot was logged 
 ## Riding the scooter: the left hand is on the handlebar. Shotgun only, no blast jumps, reloading takes twice as
 ## long (no animation for a one-handed reload yet).
 var one_handed := false
-var _hand_l: Node3D
+var _rigs: Array[Rig] = []   # per weapon: the left hand and what it carries
+var _reload_mag := 0         # rounds in the gun when the reload began
+var _shells_in := 0          # cartridges put in during this reload
+var _shells_end := -1.0      # reload time at which the loading ends and the hand goes back
+var _shells_w := 0.0         # how far the gun was turned at that moment
+var _shells_left := false    # the drawn hand has begun its way back
+var _shells_stop := false    # a shot interrupts the loading
+var _fire_queued := false    # and is fired as soon as the hand is back
+var _reload_queued := false  # R during the pump stroke: reload right after it
+var _reload_sounds := 0      # sounds of the AK reload already played
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
-	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "ak_reload", "weapon_switch",
+	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "shell_insert", "ak_mag_out", "ak_mag_in", "weapon_switch",
 	"dry_fire", "jump", "head_pop", "limb_rip",
 ]
 const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2}
@@ -88,8 +99,8 @@ func _ready() -> void:
 			m.add_child(muzzle)
 		info["muzzle"] = muzzle
 		_parts.append(info)
+		_rigs.append(Rig.new(m))
 	models[current].visible = true
-	_hand_l = Models.find_prefix(models[0], "Hand_L")
 
 	_flash = MeshInstance3D.new()
 	var qm := QuadMesh.new()
@@ -143,6 +154,8 @@ func _cancel_animation() -> void:
 		special.stop()
 	_reload_t = -1.0
 	_pump_t = -1.0
+	_fire_queued = false
+	_reload_queued = false
 	_reset_parts()
 
 
@@ -197,12 +210,18 @@ func set_one_handed(on: bool) -> void:
 		models[current].visible = true
 		_switch_t = 0.25
 		_emit_ammo()
-	if _hand_l:
-		_hand_l.visible = not on
+	_rigs[0].show_hand(not on)
+	if current == 0 and _reload_t >= 0.0:   # the other way of loading: start over with what is in the gun
+		_cancel_animation()
+		_emit_ammo()
 
 
 func _reload_time() -> float:
 	return float(def()["reload"]) * (2.0 if one_handed else 1.0)
+
+
+func _by_shell() -> bool:
+	return current == 0 and not one_handed and _rigs[0].ready()
 
 
 func reload() -> void:
@@ -211,10 +230,48 @@ func reload() -> void:
 	var d := def()
 	if _holstered or _reload_t >= 0.0 or mags[current] >= int(d["mag"]):
 		return
+	if _pump_t >= 0.0:
+		_reload_queued = true
+		return
+	_reload_queued = false
+	_fire_queued = false
 	_reload_t = 0.0
-	_pump_t = -1.0
-	Audio.play("shotgun_reload" if d["id"] == "shotgun" else "ak_reload", -2.0, 0.0)
+	_reload_mag = mags[current]
+	_reload_sounds = 0
+	_shells_in = 0
+	_shells_end = -1.0
+	_shells_left = false
+	_shells_stop = false
+	if current == 0 and not _by_shell():
+		Audio.play("shotgun_reload", -2.0, 0.0)
 	_emit_ammo()
+
+
+## Shotgun: every cartridge counts as soon as it is in the tube. A shot ends the loading early.
+func _load_shells(clicked: bool) -> void:
+	var full := int(DEFS[0]["mag"])
+	if clicked and mags[0] > 0:
+		_shells_stop = true
+		_fire_queued = true
+	if _shells_end < 0.0:
+		var cycle := (_reload_t - Rig.SHELL_IN) / Rig.SHELL_CYCLE
+		if cycle >= _shells_in + Rig.SHELL_SEATED and mags[0] < full:
+			_shells_in += 1
+			mags[0] += 1
+			Audio.play("shell_insert", -4.0, 0.04)
+			_emit_ammo()
+		var done := mags[0] >= full or _shells_stop
+		var part := cycle - floorf(cycle)
+		if done and (cycle < 0.0 or part >= Rig.SHELL_FREE or part < Rig.SHELL_AIM):
+			_shells_end = _reload_t
+			_shells_w = smoothstep(0.0, Rig.SHELL_IN, _reload_t)
+	elif _reload_t >= _shells_end + Rig.SHELL_OUT * (0.7 if _shells_stop else 1.0):
+		_reload_t = -1.0
+		_reset_parts()
+		if _reload_mag == 0:   # nothing in the chamber: work the pump
+			_pump_t = 0.14
+			_cooldown = maxf(_cooldown, 0.44)
+		_emit_ammo()
 
 
 ## Game logic (timers, shooting, ray queries, world changes) runs in the physics step,
@@ -226,23 +283,34 @@ func _physics_process(delta: float) -> void:
 	_spread_bloom = maxf(_spread_bloom - delta * 3.0, 0.0)
 	var d := def()
 
+	var may_shoot := player != null and player.controls_enabled and not player.duel and player.mount == null and not _holstered
+	if _reload_queued and _pump_t < 0.0:
+		reload()
 	if _reload_t >= 0.0:
 		_reload_t += delta
-		if _reload_t >= _reload_time():
+		if current == 1:
+			for i in 2:
+				if _reload_sounds == i and _reload_t >= [Rig.AK_UNLOCK, Rig.AK_SEATED - 0.05][i]:
+					_reload_sounds += 1
+					Audio.play(["ak_mag_out", "ak_mag_in"][i], -3.0, 0.02)
+		if _by_shell():
+			_load_shells(may_shoot and Input.is_action_just_pressed("fire"))
+		elif _reload_t >= _reload_time():
 			_reload_t = -1.0
 			mags[current] = int(d["mag"])
 			_reset_parts()
 			_emit_ammo()
 
-	var ready_to_fire := player != null and player.controls_enabled and not player.duel and player.mount == null and not _holstered and _reload_t < 0.0 and _switch_t <= 0.0
+	var ready_to_fire := may_shoot and _reload_t < 0.0 and _switch_t <= 0.0
 	if current == SPECIAL_SLOT:
 		if special.trigger(delta, ready_to_fire and _cooldown <= 0.0):
 			_emit_ammo()
 		return
 	if ready_to_fire:
-		var clicked: bool = Input.is_action_just_pressed("fire")
+		var clicked: bool = Input.is_action_just_pressed("fire") or _fire_queued
 		var want: bool = clicked or (bool(d["auto"]) and Input.is_action_pressed("fire"))
 		if want and _cooldown <= 0.0:
+			_fire_queued = false
 			if mags[current] > 0:
 				_fire()
 			else:
@@ -464,6 +532,8 @@ func _reset_parts() -> void:
 	if info.has("mag"):
 		info["mag"].position = info["mag_rest"]
 		info["mag"].visible = true
+	if current < _rigs.size():
+		_rigs[current].reset()
 
 
 func sway(look: Vector2, speed01: float, bob_t: float, delta: float) -> void:
@@ -481,6 +551,7 @@ func _animate(delta: float) -> void:
 	# from scratch every frame: the offsets below must not pile up between two physics steps
 	m.position = (d["offset"] as Vector3) + _drift + Vector3(0, 0, _kick)
 	var rot := Vector3(_kick * 2.2, 0, 0)
+	var rig: Rig = _rigs[current] if current < _rigs.size() else null
 
 	# switching: weapon comes up from below
 	if _switch_t > 0.0:
@@ -501,34 +572,43 @@ func _animate(delta: float) -> void:
 			info["pump"].position = info["pump_rest"]
 			_pump_t = -1.0
 
-	if _reload_t >= 0.0:
-		var total := _reload_time()
-		var p := _reload_t / total
+	if _reload_t < 0.0 or not rig:
+		m.rotation = rot
+		if rig:
+			rig.hold(info["pump"].position - info["pump_rest"] if info.has("pump") else Vector3.ZERO)
+		return
+	# the logic runs in physics steps, the hand is drawn in between them
+	var t := _reload_t + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
+	if _by_shell():
+		var back := 0.0
+		var w := smoothstep(0.0, Rig.SHELL_IN, t)
+		if _shells_end >= 0.0:
+			back = clampf((t - _shells_end) / (Rig.SHELL_OUT * (0.7 if _shells_stop else 1.0)), 0.0, 1.0)
+			w = _shells_w * (1.0 - smoothstep(0.0, 1.0, back))
+		var gun := rig.shell_gun(w)
+		var nudge := Rig.shell_nudge(t) * w
+		m.position += gun[0] + Vector3(0, 0.006, -0.008) * nudge
+		m.rotation = rot + gun[1] + Vector3(0.02, 0, 0.03) * nudge
+		if _shells_end < 0.0:
+			rig.load_shell(t)
+		else:
+			if not _shells_left:
+				_shells_left = true
+				rig.leave()
+			rig.let_go(back)
+	elif current == 1 and rig.ready():
+		var gun := rig.ak_gun(t)
+		m.position += gun[0]
+		m.rotation = rot + gun[1]
+		rig.change_magazine(t, _reload_mag == 0)
+	else:
+		# one hand on the scooter's handlebar (or a stand-in model): the gun only dips and shakes
+		var p := _reload_t / _reload_time()
 		var tilt := sin(clampf(p, 0, 1) * PI)
-		rot += Vector3(-0.25 * tilt, 0.25 * tilt, 0.55 * tilt)
-		m.position.y -= 0.06 * tilt
-		if d["id"] == "ak74" and info.has("mag"):
-			var mag: Node3D = info["mag"]
-			var rest: Vector3 = info["mag_rest"]
-			if p < 0.25:
-				mag.position = rest + Vector3(0, -0.5 * (p / 0.25), 0)
-			elif p < 0.45:
-				mag.visible = false
-			elif p < 0.7:
-				mag.visible = true
-				mag.position = rest + Vector3(0, -0.4 * (1.0 - (p - 0.45) / 0.25), 0)
-			else:
-				mag.position = rest
-				if p > 0.78 and p < 0.9:
-					rot.z += 0.1 * sin((p - 0.78) / 0.12 * PI)
-		elif d["id"] == "shotgun":
-			# shells pushed in: small bounces, then pump
-			var bounce := absf(sin(p * PI * 6.0)) * 0.03 if p < 0.75 else 0.0
-			m.position.y -= bounce
-			if info.has("pump") and p >= 0.78:
-				var k := sin((p - 0.78) / 0.22 * PI)
-				info["pump"].position = info["pump_rest"] + Vector3(0, 0, 0.13 * maxf(k, 0.0))
-	m.rotation = rot
+		m.position.y -= 0.06 * tilt + (absf(sin(p * PI * 6.0)) * 0.03 if p < 0.75 else 0.0)
+		if info.has("pump") and p >= 0.78:
+			info["pump"].position = info["pump_rest"] + Vector3(0, 0, 0.13 * maxf(sin((p - 0.78) / 0.22 * PI), 0.0))
+		m.rotation = rot + Vector3(-0.25, 0.25, 0.55) * tilt
 
 
 func _emit_ammo() -> void:

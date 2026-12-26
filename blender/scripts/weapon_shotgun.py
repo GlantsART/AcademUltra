@@ -14,7 +14,9 @@ def build():
     for sign in (-1,1):
         for y,z in ((-.326,.012),(-.299,-.013)):
             w.profile([(y,z),(y+.059,z+.010),(y+.131,z+.009),(y+.084,z+.004)],.001,'grain',x=sign*.0221)
-    w.profile([(-.019,.084),(.153,.084),(.179,.070),(.177,.029),(.147,.014),(.026,.014),(-.019,.035)],.054,'steel',bevel=.004)
+    receiver=w.profile([(-.019,.084),(.153,.084),(.179,.070),(.177,.029),(.147,.014),(.026,.014),(-.019,.035)],.054,'steel',bevel=.004)
+    # The loading port: the cartridge goes up into it and forward into the tube.
+    w.pocket(receiver,.079,.1495,-.01,.046,.030)
     w.profile([(.066,.069),(.150,.069),(.159,.061),(.153,.044),(.066,.044),(.061,.051)],.002,'dark',x=.0273)
     w.profile([(.079,.064),(.144,.064),(.148,.060),(.142,.052),(.077,.052)],.002,'silver',x=.0285)
     w.rod((0,.15,.066),(0,.633,.066),.015,'steel',12,.0125)
@@ -35,7 +37,12 @@ def build():
     ring=[(-.024,.045),(-.017,.050),(.017,.050),(.024,.045),(.026,.023),(.021,.007),(.013,.001),(-.013,.001),(-.021,.007),(-.026,.023)]
     verts=[(x*k,y,.028+(z-.028)*k) for y,k in ys for x,z in ring]; n=len(ring); end=len(verts)-n
     faces=[tuple(range(n)),tuple(range(end,end+n))]+[(j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i) for j in range(len(ys)-1) for i in range(n)]
-    w.mesh(verts,faces,'grain'); w.part('Pump',(0,.291,.026)); w.hands((0,0,0),(0,.280,.020)); w.finish('shotgun',(0,.6334,.066))
+    w.mesh(verts,faces,'grain'); w.part('Pump',(0,.291,.026))
+    # A 12-gauge cartridge, its brass at the origin, the nose along +Y.
+    w.rod((0,0,0),(0,.0035,0),.0108,'brass',10); w.rod((0,.0035,0),(0,.018,0),.0098,'brass',10)
+    w.rod((0,.018,0),(0,.058,0),.0094,'shell',10); w.rod((0,.058,0),(0,.062,0),.0094,'shell',10,.0062)
+    w.part('Shell')
+    w.hands((0,0,0),(0,.280,.020)); w.finish('shotgun',(0,.6334,.066))
 
 
 if __name__=='__main__': build()
