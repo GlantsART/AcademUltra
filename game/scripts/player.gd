@@ -144,6 +144,8 @@ var _wall_ready := true
 var _air_carry := false
 var _dash_super := false
 var _dash_blast := false  # a shotgun blast hit mid-dash: _dash_step keeps the real velocity instead of overwriting it
+var _blast := Vector3.ZERO      # the last shotgun push and when (_blast_at): a dash starting within INPUT_WINDOW takes it along
+var _blast_at := -100.0
 var _blast_carry := false  # an angled blast is in the air: its horizontal speed is kept until landing / a wall
 var _dash_press_at := -100.0
 var _jump_press_at := -100.0
@@ -412,6 +414,10 @@ func _physics_process(delta: float) -> void:
 	_update_crouch(_sliding or (slide_held and _was_on_floor))
 	move_and_slide()
 	_after_move(wish, slide_held, dash_ended)
+	if _dash_t > 0.0 and _dash_press_at == _clock and _in_window(_blast_at):
+		# fired just before this dash: the same push as a shot in its first tick (the dash wiped the first one)
+		_push_dash(_blast)
+		_blast_at = -100.0   # used up
 	_update_slide_fx(delta)
 	var on_floor_now := is_on_floor()
 	var hspeed := Vector2(velocity.x, velocity.z).length()
@@ -439,7 +445,7 @@ func _physics_process(delta: float) -> void:
 func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y: Basis, now: float) -> bool:
 	if dash_pressed and dash_charges >= 1.0:
 		var owned := dash_charges
-		var is_super := owned >= SUPER_COST and _clock - _jump_press_at <= INPUT_WINDOW
+		var is_super := owned >= SUPER_COST and _in_window(_jump_press_at)
 		dash_charges -= SUPER_COST if is_super else 1.0
 		_dash_paid_from = owned
 		_begin_dash(wish, basis_y, now, is_super)
@@ -448,12 +454,18 @@ func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y:
 			_jump_press_at = -100.0
 			return false
 	elif jump_pressed and _dash_t > 0.0 and not _dash_super and _dash_paid_from >= SUPER_COST \
-			and _clock - _dash_press_at <= INPUT_WINDOW:
+			and _in_window(_dash_press_at):
 		dash_charges = maxf(dash_charges - (SUPER_COST - 1.0), 0.0)
 		_make_super(now)
 		_jump_press_at = -100.0
 		return false
 	return jump_pressed
+
+
+## Within INPUT_WINDOW of time `at`. The clock sums 1/60 steps, so exactly 6 ticks can read 0.1 + a rounding error:
+## 1 ms of slack keeps the edge deterministic (a tick is 16.7 ms).
+func _in_window(at: float) -> bool:
+	return _clock - at <= INPUT_WINDOW + 0.001
 
 
 func _dash_step(delta: float, slide_held: bool) -> void:
@@ -837,20 +849,29 @@ func add_trauma(amount: float) -> void:
 func blast_jump(impulse: Vector3) -> void:
 	if is_dead:
 		return
-	_blast_carry = Vector2(impulse.x, impulse.z).length() > 0.001
+	_blast = impulse   # a dash that starts within INPUT_WINDOW takes it along (see _physics_process)
+	_blast_at = _clock
 	if _dash_t > 0.0:
-		_dash_blast = true
+		_push_dash(impulse)
 	else:
+		_blast_carry = Vector2(impulse.x, impulse.z).length() > 0.001
 		_slam = false
 		_sliding = false
 		_slide_queued = false
 		_air_carry = false
 		_post_dash = false
 		velocity.y = maxf(velocity.y, 0.0) * 0.5
-	velocity += impulse
+		velocity += impulse
 	_land_dip = -0.08
 	add_trauma(0.25)
 	Audio.play("jump", -4.0)
+
+
+## The blast on top of a running dash, once.
+func _push_dash(impulse: Vector3) -> void:
+	_dash_blast = true
+	_blast_carry = Vector2(impulse.x, impulse.z).length() > 0.001
+	velocity += impulse
 
 
 func add_recoil(pitch: float) -> void:

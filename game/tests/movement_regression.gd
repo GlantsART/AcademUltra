@@ -15,7 +15,7 @@ extends Node3D
 const TestExit := preload("res://tests/test_exit.gd")
 const WALL_FACE_X := 1.6      # плоскость стены, нормаль смотрит в -X
 const PLAYER_RADIUS := 0.4
-const TIMEOUT_S := 120.0      # общий лимит по реальному времени
+const TIMEOUT_S := 300.0      # общий лимит по реальному времени (раздел супербуста длинный)
 const GAP := 3                # «небольшой интервал» между Space и Shift, в кадрах физики (~50 мс)
 const SLIDE_FX := ["SlideLoop", "SlideChunksL", "SlideChunksR", "SlidePowder", "SlidePowderR"]  # дети игрока: петля + эмиттеры
 
@@ -88,6 +88,13 @@ func _send_key(code: Key, pressed: bool) -> void:
 	ev.pressed = pressed
 	ev.shift_pressed = code == KEY_SHIFT and pressed
 	ev.ctrl_pressed = code == KEY_CTRL and pressed
+	Input.parse_input_event(ev)
+
+
+func _send_click(pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
 	Input.parse_input_event(ev)
 
 
@@ -206,6 +213,7 @@ func _run() -> void:
 	await _test_hard_landing()
 	await _test_crouch_and_slide_inertia()
 	await _test_dash()
+	await _test_super_boost()
 	_finish(1 if not _failed.is_empty() else 0)
 
 
@@ -963,3 +971,127 @@ func _test_dash() -> void:
 		var z := await _dash_trial(order, 0.5)
 		_check(float(z["spent"]) <= 0.05 and float(z["peak"]) <= float(z["walk"]) * 1.3 + 0.5,
 			"no full charge (0.5), %s -> no dash at all" % label, _fmt_dash(z))
+
+
+# ------------------------------------------------------------------ супербуст с выстрелом дробовика под ноги
+
+const NO_SHOT := -999
+const BOOST_DEG := 60.0       # дробовик смотрит вниз под этим углом от горизонта
+const BOOST_TICK := 12        # тик первого Shift; Space, выстрелы и второй Shift считаются от него
+const BOOST_TICKS := 150      # достаточно, чтобы приземлиться после буста
+
+## Опыт (W зажата). Space на тике BOOST_TICK + sp, Shift на BOOST_TICK (и на BOOST_TICK + dash2, если задан),
+## выстрелы на BOOST_TICK + sh и BOOST_TICK + sh2; NO_SHOT — ничего не делать. at и yaw — старт и направление взгляда.
+## Возвращает пик подъёма, дальность до приземления от старта, конечный x, заряды, потраченные к 18 тику, число выстрелов.
+func _boost_trial(sp: int, sh: int, sh2 := NO_SHOT, dash2 := NO_SHOT, at := Vector3(-50.0, 0.02, 0.0), yaw := 0.0) -> Dictionary:
+	await _place(at)
+	player.set_look(yaw, -deg_to_rad(BOOST_DEG))
+	player.weapons.mags[0] = 6
+	player.weapons._cooldown = 0.0
+	player.weapons._reload_t = -1.0
+	var mag0: int = player.weapons.mags[0]
+	var start := player.global_position
+	var rise := 0.0
+	var land := -1.0
+	var air := false
+	var spent := 0.0
+	var v2 := Vector3.ZERO
+	press(KEY_W)
+	for f in BOOST_TICKS:
+		if f == BOOST_TICK:
+			# measured from the first Shift: a shot before it has already lifted him, the boost is what follows
+			start = player.global_position
+		if f == BOOST_TICK or f == BOOST_TICK + dash2:
+			_send_key(KEY_SHIFT, true)
+		if f == BOOST_TICK + 1 or f == BOOST_TICK + dash2 + 1:
+			_send_key(KEY_SHIFT, false)
+		if f == BOOST_TICK + sp:
+			_send_key(KEY_SPACE, true)
+		if f == BOOST_TICK + sp + 1:
+			_send_key(KEY_SPACE, false)
+		if f == BOOST_TICK + sh:
+			_send_click(true)
+		if f == BOOST_TICK + sh + 1:
+			_send_click(false)
+		if f == BOOST_TICK + sh2:
+			_send_click(true)
+		if f == BOOST_TICK + sh2 + 1:
+			_send_click(false)
+		await _step(1)
+		if f >= BOOST_TICK:
+			var p := player.global_position
+			rise = maxf(rise, p.y - start.y)
+			if not player.is_on_floor():
+				air = true
+			elif air and land < 0.0:
+				land = Vector2(p.x - start.x, p.z - start.z).length()
+		if f == BOOST_TICK + 2:
+			v2 = player.velocity   # the boost itself: a push adds to this speed once
+		if f == BOOST_TICK + 18:
+			spent = 3.0 - player.dash_charges
+	release(KEY_W)
+	return {"rise": rise, "land": land, "spent": spent, "end_x": player.global_position.x, "v2": v2,
+		"fired": mag0 - player.weapons.mags[0]}
+
+
+func _fmt_boost(r: Dictionary) -> String:
+	var v: Vector3 = r["v2"]
+	return "rise %.2f, landing %.2f, end x %.2f, charges spent %.2f, shots %d, speed 2 ticks in %s" % [r["rise"], r["land"], r["end_x"], r["spent"], r["fired"], v]
+
+
+## Тот же буст: скорость через два тика после начала рывка совпадает до 0.05 м/с (удвоенный толчок дал бы +6 м/с),
+## подъём в пределах 0.2 м. Дальность не сравниваем: полёт до рывка поднимает и сдвигает стартовую точку.
+func _same_boost(a: Dictionary, b: Dictionary) -> bool:
+	var dv: Vector3 = (a["v2"] as Vector3) - (b["v2"] as Vector3)
+	return dv.length() <= 0.05 and absf(float(a["rise"]) - float(b["rise"])) <= 0.2
+
+
+## Выстрел под ноги, пришедший не позже INPUT_WINDOW (6 тиков) до рывка, даёт тот же буст, что выстрел в первом тике рывка,
+## и добавляется один раз (без удвоения). Дальше окна — как раньше, без буста. Space за 7 тиков — обычный рывок.
+func _test_super_boost() -> void:
+	_section("super boost: shotgun blast at the feet with Space + Shift")
+	var base := await _boost_trial(0, NO_SHOT)
+	_check(float(base["spent"]) >= 1.6 and float(base["spent"]) <= 2.1, "Space + Shift without a shot costs two charges",
+		_fmt_boost(base))
+	for sp in [-6, -3, 0, 3, 6]:
+		var ref := await _boost_trial(sp, 0)  # эталон: выстрел в тот же тик, что Shift
+		_check(float(ref["rise"]) > float(base["rise"]) + 2.0 and float(ref["spent"]) >= 1.6,
+			"shot in the dash's first tick -> full boost (Space at tick %d)" % sp, _fmt_boost(ref))
+		for sh in [-6, -4, -2, -1]:
+			var r := await _boost_trial(sp, sh)
+			_check(_same_boost(r, ref) and float(r["spent"]) >= 1.6 and float(r["spent"]) <= 2.1 and int(r["fired"]) == 1,
+				"shot %d ticks before Shift (Space at tick %d): same full boost as the first tick, once" % [-sh, sp],
+				"%s; reference %s" % [_fmt_boost(r), _fmt_boost(ref)])
+	var early := await _boost_trial(0, -8)
+	_check(absf(float(early["land"]) - float(base["land"])) <= 0.05 * float(base["land"]) and float(early["spent"]) >= 1.6,
+		"shot 8 ticks before Shift (outside the window): no boost", "%s; without shot %s" % [_fmt_boost(early), _fmt_boost(base)])
+	var late_space := await _boost_trial(-7, 0)
+	_check(float(late_space["spent"]) >= 0.6 and float(late_space["spent"]) <= 1.1 and float(late_space["land"]) < float(base["land"]),
+		"Space 7 ticks before Shift (outside the window): plain dash, one charge", _fmt_boost(late_space))
+
+	# обычный рывок (без Space): выстрел за 3 тика берётся так же, как в первом тике, и стоит один заряд
+	var plain_ref := await _boost_trial(NO_SHOT, 0)
+	var plain_pre := await _boost_trial(NO_SHOT, -3)
+	_check(float(plain_pre["spent"]) >= 0.6 and float(plain_pre["spent"]) <= 1.1 and _same_boost(plain_pre, plain_ref),
+		"plain dash, shot 3 ticks before: one charge, same boost as the shot in the dash's first tick",
+		"%s; reference %s" % [_fmt_boost(plain_pre), _fmt_boost(plain_ref)])
+
+	# два выстрела подряд: второй попадает под откат (0.82 с), импульс один
+	var one := await _boost_trial(0, -4)
+	var two := await _boost_trial(0, -4, -2)
+	_check(int(two["fired"]) == 1 and _same_boost(two, one), "two shots 2 ticks apart: the second is blocked, one push",
+		"%s; one shot %s" % [_fmt_boost(two), _fmt_boost(one)])
+
+	# рывок в стену: W к стене (yaw -90°), взгляд в ту же сторону, так что выстрел толкает от стены; до рывка и в его первом тике одинаково
+	var wall_at := Vector3(-2.0, 0.02, 0.0)
+	var wall_ref := await _boost_trial(NO_SHOT, 0, NO_SHOT, NO_SHOT, wall_at, -PI * 0.5)
+	var wall_pre := await _boost_trial(NO_SHOT, -3, NO_SHOT, NO_SHOT, wall_at, -PI * 0.5)
+	_check(_same_boost(wall_pre, wall_ref) and absf(float(wall_pre["end_x"]) - float(wall_ref["end_x"])) <= 0.05,
+		"dash into a wall, shot 3 ticks before: same result as in the first tick (stops at the wall, no extra push)",
+		"%s; reference %s" % [_fmt_boost(wall_pre), _fmt_boost(wall_ref)])
+
+	# рывок во время рывка: выстрел в первом рывке за 2 тика до второго Shift переходит во второй рывок, как выстрел в его первом тике
+	var redash_ref := await _boost_trial(NO_SHOT, 5, NO_SHOT, 5)
+	var redash := await _boost_trial(NO_SHOT, 3, NO_SHOT, 5)
+	_check(_same_boost(redash, redash_ref), "shot in a running dash 2 ticks before a second dash: the second dash takes it, once",
+		"%s; reference %s" % [_fmt_boost(redash), _fmt_boost(redash_ref)])
