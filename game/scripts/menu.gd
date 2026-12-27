@@ -190,9 +190,14 @@ func _panel(title:String) -> VBoxContainer:
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_NONE
-	var shade := ColorRect.new()
-	shade.color = Color(0,0,0,0.67)
+	var shade := Control.new()
 	shade.size = SIZE
+	# three stages wide and high: the pause darkens the strips beside the 16:9 stage too (16:10, 4:3, 21:9 screens)
+	var dim := ColorRect.new()
+	dim.color = Color(0,0,0,0.67)
+	dim.position = -SIZE
+	dim.size = SIZE*3
+	shade.add_child(dim)
 	stage.add_child(shade)
 	page = shade
 	# the developer panel (pause only) takes the right side: the pause card moves left
