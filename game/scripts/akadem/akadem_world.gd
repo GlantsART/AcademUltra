@@ -78,6 +78,7 @@ const WALL_HEIGHT := 40.0
 const GF_SHOP := 1    # ground floor shop front, as in facade.gdshader
 const GF_BLANK := 3   # ground floor without windows, as in facade.gdshader
 const S_MODERN := 12  # style number, as in facade.gdshader
+const ENT_DEPTH := 3.6  # how far an entrance reaches out of the wall with its porch, m
 const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75}   # half width of each entrance kit's canopy, m
 
 
@@ -1593,6 +1594,8 @@ func _build_trees() -> void:
 			continue
 		var kind := clampi(int(trees[i + 2]), 0, 4)
 		var s := float(trees[i + 3])
+		if _at_entrance(Vector2(x, z), s if kind == 4 else 0.4):
+			continue
 		var collide := int(trees[i + 4]) == 1 and kind != 4
 		var rot := Basis(Vector3.UP, rng.randf() * TAU)
 		var pos := Vector3(x, 0, z)
@@ -1614,6 +1617,19 @@ func _build_trees() -> void:
 				tree_sway.add(details_root.get_child(c) as MultiMeshInstance3D, (near_meshes[k] as Mesh).get_aabb().end.y)
 		if far_meshes[k] != null:
 			_instances(far_meshes[k], far_xf[k], 100.0, near_end, TREE_FAR, false, "TreeFar_" + TREE_MODELS[k])
+
+
+## Is a bush or a trunk of this radius under the canopy of a house entrance, or right before its porch?
+func _at_entrance(p: Vector2, radius: float) -> bool:
+	for kx in range(floori((p.x - 8.0) / CHUNK), floori((p.x + 8.0) / CHUNK) + 1):
+		for kz in range(floori((p.y - 8.0) / CHUNK), floori((p.y + 8.0) / CHUNK) + 1):
+			for en: Dictionary in _ent_chunks.get(Vector2i(kx, kz), []):
+				var rel: Vector2 = p - (en["p"] as Vector2)
+				var fwd: Vector2 = en["fwd"]
+				var out := rel.dot(fwd)
+				if out > -1.0 and out < ENT_DEPTH + radius and absf(rel.cross(fwd)) < float(en["half"]) + radius:
+					return true
+	return false
 
 
 ## Dark forest edge on the horizon, so the snow plane never shows past the mapped area.

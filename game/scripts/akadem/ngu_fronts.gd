@@ -69,6 +69,7 @@ const REMOVED_DOORS := [Vector2(-409.35, -294.44), Vector2(-366.07, -289.7), Vec
 # Courtyard doors of the west, north and south wings, at least two bays from the arches.
 const EXTRA_DOORS := [Vector2(-466.3, -240.1), Vector2(-428.0, -283.0), Vector2(-440.0, -185.0)]
 const DOOR_W := 3.6 # four-leaf glass door
+const VEST_GAP := 1.8 # from the back of the tower's vestibule to the tower
 
 
 func build(map: AkademWorld) -> void:
@@ -797,6 +798,13 @@ func _vestibule(depth: float) -> void:
 	_doors(width, 0.22, 4)
 	_face(0, 3.87, 0.13, width, 2.84, GLASS, CURTAIN, Vector2(4, 3))
 	_pyramid(Vector3(0, 0, -depth * 0.5), 6.7, 2.24, 2.02)
+	# The way on into the tower, under the canopy slab: the vestibule stands 1.8 m off the glass wall.
+	var front := wall
+	_box(0, 1.67, -depth - VEST_GAP * 0.5, width, 3.34, VEST_GAP + 0.1, CHARCOAL)
+	for side: float in [-1.0, 1.0]:
+		wall = front * Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(side * width * 0.5, 0, -depth - VEST_GAP * 0.5))
+		_face(-0.05 * side, 0.7, 0.03, VEST_GAP - 0.5, 2.4, GLASS, CURTAIN, Vector2(1, 2))
+	wall = front
 
 
 func _pyramid(offset: Vector3, y: float, half: float, h: float) -> void:
