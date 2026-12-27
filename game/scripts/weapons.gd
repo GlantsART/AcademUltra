@@ -47,6 +47,7 @@ var _first_shot_seen := {}   # weapon id -> true once its first shot was logged 
 ## long (no animation for a one-handed reload yet).
 var one_handed := false
 var _hand_l: Node3D
+var _endless := false        # the developer's endless ammo, as last seen
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
@@ -217,10 +218,27 @@ func reload() -> void:
 	_emit_ammo()
 
 
+## Endless ammo (developer mode): everything is full while it is on, a reload under way ends at once.
+func _update_endless() -> void:
+	var on: bool = Game.cheat(&"endless_ammo")
+	if on:
+		if _reload_t >= 0.0:
+			_reload_t = -1.0
+			_reset_parts()
+		for i in DEFS.size():
+			mags[i] = int(DEFS[i]["mag"])
+		if special:
+			special.fill()
+	if on != _endless:
+		_endless = on
+		_emit_ammo()
+
+
 ## Game logic (timers, shooting, ray queries, world changes) runs in the physics step,
 ## after Player (parent) has moved and updated the camera.
 func _physics_process(delta: float) -> void:
 	_update_sun(delta)
+	_update_endless()
 	_cooldown -= delta
 	_switch_t = maxf(_switch_t - delta, 0.0)
 	_spread_bloom = maxf(_spread_bloom - delta * 3.0, 0.0)
@@ -320,7 +338,8 @@ func fire_reaction_shot(g: Granny, point: Vector3) -> void:
 
 func _shot_effects(d: Dictionary) -> Vector3:
 	_cooldown = float(d["interval"])
-	mags[current] -= 1
+	if not Game.cheat(&"endless_ammo"):
+		mags[current] -= 1
 	_kick = float(d["kick"])
 	player.add_recoil(float(d["recoil"]) * randf_range(0.8, 1.2))
 	player.add_trauma(0.18 if d["id"] == "shotgun" else 0.05)

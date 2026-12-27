@@ -9,7 +9,7 @@ const DIM := Color("97939c")
 const ON := Color("ff5a63")
 ## Switches: the key of Game.dev, the caption.
 const SWITCHES := [["god", "Бессмертие"], ["fly", "Полёт"], ["noclip", "Noclip"], ["checkpoints", "Точки респавна"],
-	["random_spawns", "Случайные бабки"], ["endless_dash", "Бесконечные рывки"]]
+	["random_spawns", "Случайные бабки"], ["endless_dash", "Бесконечные рывки"], ["endless_ammo", "Бесконечные патроны"]]
 ## Captions of the route points by their id (StoryStart.SPOTS keys).
 const NAMES := {"tsvetnoy_stop": "Цветной проезд", "tsvetnoy": "Дворы Цветного проезда", "ngu_new": "Новый корпус НГУ",
 	"dorm4": "Общага №4", "comein": "Бар Co.Mein", "ilyich": "Улица Ильича (самокат)", "dom_uchenyh": "Дом учёных",
@@ -58,8 +58,7 @@ func _ready() -> void:
 	_level_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(_level_button)
 	_clear_button = _button("Убрать случайных бабок", _clear, 18)
-	_clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(_clear_button)
+	box.add_child(_clear_button)
 	var caption := _caption("ТОЧКИ МАРШРУТА", 24)
 	caption.add_theme_color_override("font_color", RED)
 	box.add_child(caption)

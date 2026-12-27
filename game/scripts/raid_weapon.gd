@@ -100,6 +100,16 @@ func remaining() -> float:
 	return supply[held]
 
 
+func fill() -> void:
+	for i in DEFS.size():
+		supply[i] = DEFS[i].capacity
+
+
+func _spend(n: float) -> void:
+	if not Game.cheat(&"endless_ammo"):
+		supply[held] -= n
+
+
 func stop() -> void:
 	if not _active:
 		return
@@ -126,7 +136,7 @@ func trigger(dt: float, ready_to_fire: bool) -> bool:
 	if held == Art.DRUM:
 		if not click:
 			return false
-		supply[held] -= 1
+		_spend(1)
 		var weapons := player.weapons
 		weapons._cooldown = 0.78
 		weapons._kick = 0.085
@@ -143,7 +153,7 @@ func trigger(dt: float, ready_to_fire: bool) -> bool:
 		_plume.emitting = held == Art.FIRE
 		Game.hud.laser_tint.visible = held == Art.EYES
 	var duration := minf(dt, remaining())
-	supply[held] -= duration
+	_spend(duration)
 	if remaining() < 0.000001:
 		supply[held] = 0
 	if held == Art.FIRE:

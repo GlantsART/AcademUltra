@@ -185,6 +185,7 @@ func level() -> void:
 	await phys(2)
 	check(p.dash_charges == float(Player.DASH_CHARGES), "endless dash: charges are full")
 	Game.dev.endless_dash = false
+	await endless_ammo()
 	# random grannies off: no ambient, avenue or ride spawns
 	Game.dev.random_spawns = false
 	var before := d.grannies.size()
@@ -201,6 +202,54 @@ func level() -> void:
 	var n := d.dev_clear_random()
 	check(n >= 1 and d.alive_count() == alive - n and Game.kills == kills, "clearing: %d grannies gone, no kill credited" % n)
 	check(not g.is_alive(), "the clear granny is dead")
+
+
+## Endless ammo: no weapon runs dry or reloads, the raid's three as well; off again, they spend as usual.
+func endless_ammo() -> void:
+	var w: Weapons = p.weapons
+	p.set_look(p.rotation.y, 0.0)
+	for i in 2:
+		w._switch_t = 0.0
+		w.switch_to(i)
+		var full: int = Weapons.DEFS[i].mag
+		w.mags[i] = 0
+		w.reload()
+		Game.dev.endless_ammo = true
+		await phys(2)
+		check(w.mags[i] == full and w._reload_t < 0.0 and Game.hud._ammo.text == "∞", "endless ammo: gun %d is full at once, no reload" % i)
+		w._switch_t = 0.0
+		for shot in full + 3:
+			w._cooldown = 0.0
+			w._fire()
+		check(w.mags[i] == full, "endless ammo: gun %d fired more than a magazine" % i)
+		Game.dev.endless_ammo = false
+		w._fire()
+		check(w.mags[i] == full - 1 and Game.hud._ammo.text != "∞", "endless ammo off: gun %d spends again" % i)
+		await phys(2)
+	for item in 3:
+		w.equip_special(item)
+		var s := w.special
+		var full: float = s.DEFS[item].capacity
+		s.supply[item] = 0.0
+		Game.dev.endless_ammo = true
+		await phys(2)
+		for click in 6:   # more grenades than the launcher holds
+			w._switch_t = 0.0
+			w._cooldown = 0.0
+			Input.action_press("fire")
+			await phys(8)
+			Input.action_release("fire")
+			await phys(2)
+		check(s.remaining() == full and Game.hud._ammo.text == "∞", "endless ammo: raid weapon %d never runs dry" % item)
+		Game.dev.endless_ammo = false
+		w._cooldown = 0.0
+		Input.action_press("fire")
+		await phys(6)
+		Input.action_release("fire")
+		await phys(2)
+		check(s.remaining() < full and Game.hud._ammo.text != "∞", "endless ammo off: raid weapon %d spends again" % item)
+	w._switch_t = 0.0
+	w.switch_to(0)
 
 
 ## The panel of the pause: every change works at once (checked through the buttons of the panel).

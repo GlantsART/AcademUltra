@@ -422,7 +422,7 @@ func set_prompt(text: String) -> void:
 
 
 func set_ammo(weapon_name: String, mag: int, mag_size: int, reloading: bool) -> void:
-	_ammo.text = "%d / ∞" % mag
+	_ammo.text = "∞" if Game.cheat(&"endless_ammo") else "%d / ∞" % mag
 	_ammo.add_theme_color_override("font_color", Color(1, 0.35, 0.3) if mag <= mag_size / 5 else Color.WHITE)
 	_weapon.text = ("ПЕРЕЗАРЯДКА…  " if reloading else ("[R] ПЕРЕЗАРЯДИТЬ  " if mag == 0 else "")) + weapon_name.to_upper()
 
@@ -434,7 +434,7 @@ func special_hint(title: String, instruction: String) -> void:
 
 
 func set_special(title: String, amount: String, fraction: float) -> void:
-	_ammo.text = amount
+	_ammo.text = "∞" if Game.cheat(&"endless_ammo") else amount
 	_ammo.add_theme_color_override("font_color", Color("ff6854") if fraction <= 0.2 else Color.WHITE)
 	_weapon.text = "[3] " + title.to_upper()
 

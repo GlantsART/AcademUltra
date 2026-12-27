@@ -6,5 +6,6 @@ var god := false           # player.kill() does nothing and grannies cannot catc
 var fly := false           # WASD along the view, Space up, Ctrl down, Shift faster, no gravity
 var noclip := false        # flight through walls too
 var endless_dash := false  # dash charges are always full
+var endless_ammo := false  # no gun spends ammo or reloads, the raid's weapons too
 var random_spawns := true  # ambient, avenue and scooter grannies come
 var checkpoints := true    # the route is remembered (Game.respawn), a death returns there
