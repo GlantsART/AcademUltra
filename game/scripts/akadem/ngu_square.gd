@@ -63,6 +63,7 @@ const PATTERN_LAT_OUT := 5.7
 const FENCE_LAT := 2.6
 const FENCE_CENTRE_T := 16.0
 const FENCE_SECTIONS := 10
+const FENCE_SKIP := 4  # the first sections of each row (two groups by the tower steps) are left out: a free way to the entrance
 const FENCE_GAP_AFTER := [1, 3, 5, 7]  # gaps after these sections: groups of two, symmetric, none in the middle
 const FENCE_GAP := 2.2  # the passage between the groups (not narrower than 1.8 m)
 const SECTION_LEN := 2.0
@@ -288,7 +289,8 @@ static func _fence_centres() -> Array:
 	var t := FENCE_CENTRE_T - span * 0.5
 	var out := []
 	for k in FENCE_SECTIONS:
-		out.append(t + SECTION_LEN * 0.5)
+		if k >= FENCE_SKIP:
+			out.append(t + SECTION_LEN * 0.5)
 		t += SECTION_LEN
 		if k in FENCE_GAP_AFTER:
 			t += FENCE_GAP
