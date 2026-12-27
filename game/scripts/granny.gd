@@ -94,6 +94,7 @@ var _icpt_clear := false
 var _icpt_t := 0.0
 var _detour := false      # close to the player but stuck on a wall: following a fresh nav path round it
 var _repath_t := randf() * 0.5
+var _round_t := 0.0       # > 0: her path was a long way round a house (see _path_goal)
 var _stuck_t := 0.0         # >0: no way made for half a second: a short sidestep (see _check_progress)
 var _side := Vector3.ZERO   # that sidestep's direction
 var _side_sign := 1.0 if randf() < 0.5 else -1.0
@@ -868,7 +869,7 @@ func prepare_path(early := false) -> void:
 		return
 	var dn := direct.normalized() if dist > 0.01 else Vector3.ZERO
 	var side := Vector3(-dn.z, 0.0, dn.x)
-	var end := goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	var end := _path_goal(goal, side, dist)
 	var nav := get_world_3d().navigation_map
 	var iteration := NavigationServer3D.map_get_iteration_id(nav)
 	if _pending:
@@ -899,6 +900,12 @@ func _query_path(goal: Vector3) -> PackedVector3Array:
 	return NavigationServer3D.map_get_path(nav_map, global_position, goal, true)
 
 
+## Where her path leads: beside him, on her own flank. On a long way round (a house between them), and 5 s after it,
+## straight to him: the place beside him can be past the other end of the house, and she would run back and forth.
+func _path_goal(goal: Vector3, side: Vector3, dist: float) -> Vector3:
+	return goal if _round_t > 0.0 else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+
+
 ## Each granny comes from her own side (flank), zigzags across the line to the player
 ## and follows a path to her own offset goal, so a crowd spreads out instead of forming a queue.
 func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
@@ -913,6 +920,7 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	if raider and goal_override != Vector3.INF:
 		return dn + _separation() * 0.42
 	var side := Vector3(-dn.z, 0.0, dn.x)
+	_round_t -= delta
 	_flank_t -= delta
 	if _flank_t <= 0.0:
 		_flank_t = randf_range(2.5, 6.0)
@@ -935,9 +943,13 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 			if _detour and _clear_to(goal):
 				_detour = false   # the straight line to him is free: the detour ends with this path timer
 			if _detour or not near:
-				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
-				_path = _query_path(sub_goal)
+				_path = _query_path(goal if _detour else _path_goal(goal, side, dist))
 				_path_i = 0
+				var way := 0.0
+				for i in range(1, _path.size()):
+					way += _path[i - 1].distance_to(_path[i])
+				if way > dist * 1.4 + 4.0:
+					_round_t = 5.0
 			if not _detour and not near:
 				_straight = _choose(goal, dist)
 	if not nav_ok or (not _detour and (near or _straight)):
