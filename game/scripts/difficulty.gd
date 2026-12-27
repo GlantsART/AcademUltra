@@ -30,7 +30,7 @@ const LEVELS := [
 			["Толпа", "обычная", true], ["За спиной", "опасно", false]],
 	},
 	{
-		"id": "aleksei", "title": "Aleksei must die",
+		"id": "aleksei", "title": "Alexey must die",
 		"pace": 1.25, "crowd": 1.5, "checkpoints": false, "fair": false,
 		"info": [["Чекпоинты", "нет", false], ["Бабки", "быстрые", false],
 			["Толпа", "огромная", false], ["За спиной", "опасно", false]],
