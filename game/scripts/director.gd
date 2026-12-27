@@ -23,10 +23,23 @@ const STORE_APPROACH_RADIUS := 55.0   # the store's dialogue starts this close
 const MISSION_REACH := 55.0           # closer than this to a route point, its fixed checkpoint takes over
 const STORE_CAPTURE_RADIUS := 5.0
 const STORE_DEFENSE_RADIUS := 2.5
-const AVENUE_GROUPS := [3, 2, 4, 1]
+const AVENUE_GROUPS := [4, 3, 5, 3]
 const AVENUE_FIRST_DISTANCE := 22.0
-const AVENUE_GROUP_DISTANCE := 28.0
-const CROWD_SIZE := 32           # waiting outside when the player leaves the store
+const AVENUE_GROUP_DISTANCE := 24.0
+const AVENUE_DEPTH := Vector2(28.0, 52.0)   # they come from behind the houses this far up the road
+const AVENUE_WAY := 0.75         # her run out onto his way, at most this share of its distance from him
+const CROWD_SIZE := 12           # waiting outside when the player leaves the store
+const CROWD_MORE := 4            # reinforcements stop at CROWD_SIZE + this
+# the drive out: groups come out on the road ahead of the car, to be run over
+const DRIVE_FIRST := 60.0        # the first group, metres along the road
+const DRIVE_GAP := 30.0          # between groups
+const DRIVE_AHEAD := 80.0        # a group appears once the car is this close to its place
+const DRIVE_GROUP := Vector2i(3, 5)
+const DRIVE_HALF_WIDTH := 2.5    # spread across the road
+const DRIVE_BEHIND := 45.0       # left this far behind the car, a granny is gone
+const MARK_PASSED := 8.0         # a mark of the drive goes this far past its corner
+const MARK_ARROW_HEIGHT := 3.0   # over the roof of the Niva
+const MARK_SCALE := 1.5          # a mark of the drive is wider, its arrow is read at speed
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
 const RIDE_WAVE := Vector2(1.3, 2.2)   # seconds between them
@@ -84,6 +97,9 @@ var _avenue_retry := 0.0
 var _outside_t := 0.0
 var _ambush_done := false
 var _marker: MeshInstance3D
+var _arrow: MeshInstance3D       # inside the marker during the drive: which way to turn
+var _drive_marks: Array = []     # the turns still ahead: {"point", "dir", "until" (metres along the road)}
+var _drive_next := DRIVE_FIRST
 var _intro_lines: Array = []
 var _intro_i := -1
 var _intro_t := 0.0
@@ -127,6 +143,8 @@ func _ready() -> void:
 	_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_marker.visible = false
 	add_child(_marker)
+	_arrow = _make_arrow()
+	add_child(_arrow)
 	Audio.start_loop("wind_loop", -20.0)
 	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
 	_load_intro()
@@ -749,6 +767,8 @@ func objective_position() -> Vector3:
 		Phase.ESCAPE_FOOT:
 			return car.global_position
 		Phase.DRIVE:
+			if not _drive_marks.is_empty():
+				return _drive_marks[0].point
 			if map.highway.size() > 0:
 				var e := map.highway[map.highway.size() - 1]
 				return Vector3(e.x, 0, e.y)
@@ -901,10 +921,10 @@ func _avenue_spawn(delta: float) -> void:
 		return
 	if _flat_dist(at, _avenue_anchor) < _avenue_distance or _flat_dist(at, _front_point()) < 32:
 		return
-	# Use the previous group's original approach direction. A sidestep or
-	# camera turn can't make the group count as passed.
-	for g: Granny in nearby_grannies(at, 32):
-		if g.on_avenue and g.spawn_order >= _avenue_group_start and (at-g.global_position).dot(_avenue_heading) < 8:
+	# The next group comes once he has reached the previous one. Its original approach
+	# direction is used: a sidestep or a camera turn can't make the group count as met.
+	for g: Granny in nearby_grannies(at, 40):
+		if g.on_avenue and g.spawn_order >= _avenue_group_start and (g.global_position-at).dot(_avenue_heading) > 16:
 			return
 	_avenue_retry = 0.4
 	var ahead := travel.normalized()
@@ -924,8 +944,8 @@ func _avenue_spawn(delta: float) -> void:
 
 func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) -> bool:
 	var spawned := 0
-	var entries := _spots_near(at, 18.0, 49.0)
-	var focus := at + ahead*27.0 + side*13.0
+	var entries := _spots_near(at, AVENUE_DEPTH.x, AVENUE_DEPTH.y + 10.0)
+	var focus := at + ahead*40.0 + side*13.0
 	entries.sort_custom(func(a: int, b: int):
 		var left: Vector3 = map.spots[a][0]
 		var right: Vector3 = map.spots[b][0]
@@ -933,7 +953,9 @@ func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) 
 	for i in entries:
 		var entry: Array = map.spots[i]
 		var pos: Vector3 = entry[0]
-		if (pos-at).dot(ahead) < 14 or (pos-at).dot(side) < 5:
+		var depth := (pos-at).dot(ahead)
+		var aside := (pos-at).dot(side)
+		if depth < AVENUE_DEPTH.x or depth > AVENUE_DEPTH.y or aside < 5 or aside > 30:
 			continue
 		var yaw: float = entry[1]
 		var bench: bool = entry[2] == 1
@@ -957,7 +979,7 @@ func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) 
 	# Without a door or bench, use a walkable spot screened by a building or
 	# other solid cover. Never fill the missing places in the middle of the road.
 	for attempt in 54:
-		var pos := at + ahead * randf_range(19, 36) + side * randf_range(8, 24)
+		var pos := at + ahead * randf_range(AVENUE_DEPTH.x, AVENUE_DEPTH.y) + side * randf_range(8, 24)
 		pos.y = 0
 		if _spawn_avenue_entry(at, ahead, side, pos, false):
 			spawned += 1
@@ -971,7 +993,7 @@ func _spawn_avenue_entry(at: Vector3, ahead: Vector3, side: Vector3, pos: Vector
 	if spot == Vector3.INF or spot.distance_squared_to(pos) > 3.0*3.0:
 		return null
 	var offset := spot - at
-	if offset.dot(ahead) < 14 or offset.dot(side) < 5 or absf(offset.y) > 2.0:
+	if offset.dot(ahead) < AVENUE_DEPTH.x - 4.0 or offset.dot(side) < 5 or absf(offset.y) > 2.0:
 		return null
 	if not map.in_town(spot) or map.in_yarche(spot, 4) or not nearby_grannies(spot, 1.05 if marked else 2.4).is_empty():
 		return null
@@ -982,31 +1004,38 @@ func _spawn_avenue_entry(at: Vector3, ahead: Vector3, side: Vector3, pos: Vector
 		return null
 	var g := spawn_granny(spot)
 	g.on_avenue = true
-	if exit != at:
-		g.goal_override = exit
-		g.avenue_entry_time = 6.0
 	g.look_at(Vector3(at.x, spot.y, at.z))
+	g.run_out(exit)
 	return g
 
 
+## The point on his way ahead she runs out to from `spot`, level with it or a little nearer; INF: no short way.
 func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector3) -> Vector3:
-	if map.is_nav_ready:
-		var nav := map.get_world_3d().navigation_map
-		var path := NavigationServer3D.map_get_path(nav, spot, at, true)
-		if not path.is_empty() and path[-1].distance_squared_to(at) <= 4.0*4.0:
-			return at
-	if _avenue_path_clear(spot, at):
-		return at
-	# Fast mission starts can reach the street before the navigation bake.
-	# In that case find a corner with a straight way out to the player's lane.
 	var depth := (spot-at).dot(ahead)
-	for shift: float in [-6, 0, 6, -12, 12]:
-		for lateral: float in [2, 5, 9]:
-			var exit := at + ahead * maxf(8, depth+shift) + side*lateral
-			exit.y = spot.y
-			if _avenue_path_clear(spot, exit) and _avenue_path_clear(exit, at):
-				return exit
+	var front := _front_point()
+	var jitter := side * randf_range(-1.5, 2.5)   # not all to one point
+	var way := depth * AVENUE_WAY   # any longer and he would be gone before she is there
+	for shift: float in [0, -6, 6, -12]:
+		var exit := at + ahead * maxf(16.0, depth + shift) + jitter
+		exit.y = spot.y
+		if _flat_dist(exit, front) < 24.0:
+			continue   # the square by the store belongs to its guards
+		if map.is_nav_ready:
+			var nav := map.get_world_3d().navigation_map
+			var path := NavigationServer3D.map_get_path(nav, spot, exit, true)
+			if not path.is_empty() and path[-1].distance_squared_to(exit) <= 3.0*3.0 and _path_length(path) <= way:
+				return path[-1]
+		# Fast mission starts can reach the street before the navigation bake.
+		elif _flat_dist(spot, exit) <= way and _avenue_path_clear(spot, exit):
+			return exit
 	return Vector3.INF
+
+
+static func _path_length(path: PackedVector3Array) -> float:
+	var length := 0.0
+	for i in path.size() - 1:
+		length += path[i].distance_to(path[i + 1])
+	return length
 
 
 func _avenue_path_clear(a: Vector3, b: Vector3) -> bool:
@@ -1589,7 +1618,7 @@ func _spawn_escape_crowd() -> void:
 		if n >= size:
 			break
 		var first := grannies.size()
-		n += _spawn_at_spot(i, randi_range(2, 3), Granny.S.WANDER)
+		n += _spawn_at_spot(i, mini(randi_range(1, 2), size - n), Granny.S.WANDER)
 		for g in grannies.slice(first):
 			g.seated = false
 			g.leash = INF
@@ -1621,18 +1650,18 @@ func _escape_trickle(delta: float) -> void:
 	_spawn_t -= delta
 	if _spawn_t > 0.0:
 		return
-	_spawn_t = randf_range(2.5, 3.5)
-	if alive_count() >= Game.crowd(CROWD_SIZE + 6):
+	_spawn_t = randf_range(3.5, 4.5)
+	if alive_count() >= Game.crowd(CROWD_SIZE + CROWD_MORE):
 		return
 	var car_p := car.global_position
 	var near := _spots_near(car_p, 26.0, 55.0).filter(func(i: int) -> bool: return fair_spot(map.spots[i][0]))
 	if not near.is_empty():
 		var first := grannies.size()
-		_spawn_at_spot(near.pick_random(), Game.crowd(randi_range(2, 3)), Granny.S.CHASE)
+		_spawn_at_spot(near.pick_random(), Game.crowd(randi_range(1, 2)), Granny.S.CHASE)
 		for g in grannies.slice(first):
 			g.leash = INF
 		return
-	for i in Game.crowd(randi_range(2, 3)):
+	for i in Game.crowd(randi_range(1, 2)):
 		var a := randf() * TAU
 		var p := car_p + Vector3(cos(a), 0, sin(a)) * randf_range(28.0, 45.0)
 		if p.distance_to(player.global_position) < 20.0 or map.in_yarche(p, 3.0) or not map.in_town(p):
@@ -1654,7 +1683,7 @@ func _enter_car() -> void:
 	player.collision_layer = 0
 	car.enter()
 	map.open_exit()
-	_marker.visible = false
+	_start_drive()
 	Audio.play("car_door", 0.0, 0.0)
 	Game.hud.set_objective("Гони по шоссе из города!")
 	Game.hud.set_objective_sub("W/S — газ/тормоз · A/D — руль · Пробел — ручник")
@@ -1679,11 +1708,113 @@ func _escape_logic(delta: float) -> void:
 	elif phase == Phase.DRIVE:
 		var progress := _highway_progress(car.global_position)
 		Game.hud.set_objective_sub("До безопасной зоны: %d м" % int(progress.y))
+		_pass_marks(progress.x)
+		_drive_spawn(progress.x, progress.x + progress.y)
 		if progress.y < 40.0:
 			_finish(true)
 			return
 	if timer_left <= 0.0:
 		_finish(false)
+
+
+## A point of the highway `along` metres from its start.
+func _highway_point(along: float) -> Vector3:
+	var hw := map.highway
+	var left := maxf(along, 0.0)
+	for i in hw.size() - 1:
+		var length := hw[i].distance_to(hw[i + 1])
+		if left <= length:
+			var p := hw[i].lerp(hw[i + 1], left / maxf(length, 0.01))
+			return Vector3(p.x, 0.0, p.y)
+		left -= length
+	var end := hw[hw.size() - 1]
+	return Vector3(end.x, 0.0, end.y)
+
+
+## The marks at the turns of the way out, one at a time.
+func _start_drive() -> void:
+	_drive_next = DRIVE_FIRST
+	_drive_marks.clear()
+	for m: Dictionary in map.drive_marks:
+		var corner: Vector2 = m.corner
+		var along := _highway_progress(Vector3(corner.x, 0.0, corner.y)).x
+		var at := along - float(m.get("back", 0.0))
+		var heading := (_highway_point(at) - _highway_point(at - 6.0)).normalized()
+		_drive_marks.append({"point": _highway_point(at), "dir": heading.cross(Vector3.UP) * float(m.side),
+			"until": along + MARK_PASSED})
+	_show_mark()
+
+
+func _show_mark() -> void:
+	_marker.visible = not _drive_marks.is_empty()
+	_arrow.visible = _marker.visible
+	_marker.scale = Vector3.ONE
+	if _drive_marks.is_empty():
+		return
+	var mark: Dictionary = _drive_marks[0]
+	var dir: Vector3 = mark.dir
+	_marker.scale = Vector3(MARK_SCALE, 1.0, MARK_SCALE)
+	_marker.global_position = mark.point + Vector3.UP * 40.0
+	_arrow.global_transform = Transform3D(Basis(dir, Vector3.UP, dir.cross(Vector3.UP)).scaled_local(Vector3.ONE * MARK_SCALE),
+		mark.point + Vector3.UP * MARK_ARROW_HEIGHT)
+
+
+## A mark stays until he has made its turn (one who drives straight on stays at the corner along the road).
+func _pass_marks(along: float) -> void:
+	var passed := false
+	while not _drive_marks.is_empty() and along > float(_drive_marks[0].until):
+		_drive_marks.pop_front()
+		passed = true
+	if passed:
+		_show_mark()
+		Audio.play("hint", -4.0, 0.0)
+
+
+## A flat arrow pointing along its +X, standing in the middle of the marker column, seen from both sides.
+func _make_arrow() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v: Vector2 in [Vector2(-0.75, 0.22), Vector2(0.05, 0.22), Vector2(0.05, -0.22),
+			Vector2(-0.75, 0.22), Vector2(0.05, -0.22), Vector2(-0.75, -0.22),
+			Vector2(0.05, 0.6), Vector2(0.75, 0.0), Vector2(0.05, -0.6)]:
+		st.add_vertex(Vector3(v.x, v.y, 0.0))
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # drawn after the glow of the column, not washed out by it
+	mm.render_priority = 1
+	mm.albedo_color = Color(0.85, 0.08, 0.03)
+	mm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mm.disable_fog = true
+	st.set_material(mm)
+	var arrow := MeshInstance3D.new()
+	arrow.mesh = st.commit()
+	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arrow.visible = false
+	return arrow
+
+
+## Grannies come out on the road ahead of the car and run at it; those left far behind are gone.
+func _drive_spawn(along: float, total: float) -> void:
+	var from := car.global_position
+	for g: Granny in _living.duplicate():
+		var to := g.global_position - from
+		if to.length() > DRIVE_BEHIND and to.dot(car.forward()) < 0.0:
+			_remove_granny(g)
+			g.queue_free()
+	_drive_next = maxf(_drive_next, along + 40.0)   # after a short cut: never right by the car
+	if _drive_next > along + DRIVE_AHEAD or _drive_next > total - 50.0:
+		return
+	var at := _highway_point(_drive_next)
+	var road := (_highway_point(_drive_next + 3.0) - at).normalized()
+	var side := road.cross(Vector3.UP)
+	for i in Game.crowd(randi_range(DRIVE_GROUP.x, DRIVE_GROUP.y)):
+		var s := _snap_nav(at + side * randf_range(-DRIVE_HALF_WIDTH, DRIVE_HALF_WIDTH) + road * randf_range(-4.0, 4.0))
+		if s == Vector3.INF:
+			continue
+		var g := spawn_granny(s)
+		g.rotation.y = atan2(-road.x, -road.z) + PI   # facing the car (model front is -Z)
+		g.charge()
+	_drive_next += DRIVE_GAP
 
 
 ## x = distance travelled along the highway, y = distance left to its end
@@ -1712,6 +1843,8 @@ func _highway_progress(p: Vector3) -> Vector2:
 
 func _finish(won: bool) -> void:
 	phase = Phase.ENDED
+	_drive_marks.clear()
+	_show_mark()
 	Audio.stop_loop("siren_loop")
 	Game.hud.show_timer(false)
 	Game.hud.set_prompt("")

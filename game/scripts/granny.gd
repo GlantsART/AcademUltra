@@ -26,6 +26,7 @@ const SIT_DROP := 0.37
 const SIT_BACK := 0.55
 const SIT_LEG := 1.05         # leg swing (rad) that puts the feet forward on the ground
 const SIT_ARM := 0.55
+const RUN_OUT := 1.3          # hurrying out from behind a house onto his way
 
 static var _capsule: CapsuleShape3D
 static var _hit_geometry := {}  # variant -> part -> local box and immutable shape
@@ -53,7 +54,7 @@ var slow := 1.0               # speed factor set by the director (wading through
 var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
 var wreck_target := false    # a rage target at the wreck: never despawned as a stray
 var on_avenue := false       # the incoming crowd can be shouldered aside at speed
-var avenue_entry_time := 0.0 # follow a clear corner before chasing if navigation is still baking
+var avenue_entry_time := 0.0 # > 0: still running out to goal_override on his way
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
 var leap_range := LEAP_RANGE
 var leap_lead := 0.25
@@ -477,6 +478,22 @@ func pounce() -> void:
 	aggro_radius = 40.0  # waiting by the road, she sets off while he is still ~2.5 s away
 
 
+## Out from behind a house straight onto his way ahead; the chase starts there (or when she sees him close).
+func run_out(point: Vector3) -> void:
+	goal_override = point
+	avenue_entry_time = 7.0
+	_flank = 0.0
+	_flank_t = avenue_entry_time
+
+
+## On the road in front of the car: straight at it, no going round.
+func charge() -> void:
+	leash = INF
+	_flank = 0.0
+	_flank_t = INF
+	_weave_a = 0.15
+
+
 ## Reuse a stranded enemy without changing wounds or kill counts.
 func resume_at(spot: Vector3) -> void:
 	global_position = spot
@@ -589,6 +606,8 @@ func _physics_process(delta: float) -> void:
 				_burst_t = randf_range(0.6, 2.2)
 				_burst = randf_range(0.8, 1.3)
 			var sp := speed * pace * _burst * (1.0 - _flinch * 0.8) * slow
+			if avenue_entry_time > 0.0:
+				sp *= RUN_OUT
 			if standoff > 0:
 				sp *= smoothstep(standoff, standoff + 1.1, dist)
 				if dist < standoff + 0.6:

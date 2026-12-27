@@ -407,6 +407,30 @@ def shotgun_reload():
     add(buf, _clack(r, 0.15, (1000, 1900, 2900), 1.1), 1.18)
     return buf
 
+def shell_insert():
+    # brass and plastic slide into the port, then the latch clicks
+    r = rngs(108); buf = np.zeros(N(0.24))
+    add(buf, bp(white(N(0.07), r), 700, 2600) * np.hanning(N(0.07)) * 0.3, 0.0)
+    s = metal_hit((1600, 2450), (0.018, 0.011), N(0.12), r, 0.5, (2000, 7000), 0.006)
+    s += thud(N(0.12), 300, 140, 0.01, 0.03, 0, None) * 0.6
+    add(buf, s, 0.035, 0.9)
+    return buf
+
+def ak_mag_out():
+    r = rngs(109); buf = np.zeros(N(0.42))
+    add(buf, _clack(r, 0.08, (2200, 3300), 0.7), 0.0)
+    add(buf, bp(white(N(0.2), r), 1000, 5000) * np.hanning(N(0.2)) * 0.28, 0.07)
+    add(buf, thud(N(0.15), 160, 80, 0.02, 0.05, 0.3, r) * 0.6, 0.13)
+    return buf
+
+def ak_mag_in():
+    # the lug scrapes in, the latch snaps
+    r = rngs(110); buf = np.zeros(N(0.40))
+    add(buf, bp(white(N(0.07), r), 1000, 5000) * np.hanning(N(0.07)) * 0.3, 0.0)
+    add(buf, _clack(r, 0.15, (1400, 2300, 3200), 1.0), 0.05)
+    add(buf, thud(N(0.2), 130, 60, 0.02, 0.07, 0.3, r), 0.05)
+    return buf
+
 def dry_fire():
     r = rngs(106); n = N(0.18)
     y = metal_hit((3100, 4700, 1900), (0.004, 0.003, 0.008), n, r, 0.4, (3000, 9000), 0.002)
@@ -1383,6 +1407,7 @@ def registry():
         "bone_crack": bone_crack, "rage_breath_loop": rage_breath_loop,
         "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
+        "shell_insert": shell_insert, "ak_mag_out": ak_mag_out, "ak_mag_in": ak_mag_in,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
         "granny_jump": granny_jump, "granny_mutter_loop": granny_mutter_loop,
         "jump": jump, "land": land, "dash": dash, "slam_snow": slam_snow,

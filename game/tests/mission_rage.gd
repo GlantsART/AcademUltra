@@ -278,7 +278,7 @@ func run() -> void:
 		var wave := d._living.filter(func(g): return g.on_avenue and g.spawn_order >= d._avenue_group_start)
 		check(wave.all(func(g): return d._avenue_entry_hidden(g.home, true)), "new group enters from outside the view or behind cover")
 		check(wave.all(func(g): return g.speed >= 5.0 and g.speed <= 6.3 and g.leap_range == Granny.LEAP_RANGE), "new group has normal speed and leap range")
-		check(wave.size() in range(1, 5) and wave.all(func(g): return (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
+		check(wave.size() in range(1, 6) and wave.all(func(g): return (g.home - d._avenue_anchor).dot(flank) > 0), "group %d comes from the correct side" % seen)
 		if seen == 1:
 			first_wave = wave
 			check(Director._flat_dist(origin, p.global_position) >= 20.0, "first group only after running down the road")

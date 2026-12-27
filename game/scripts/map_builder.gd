@@ -10,6 +10,7 @@ var layout: Dictionary
 var town_poly := PackedVector2Array()
 var forest_poly := PackedVector2Array()
 var highway := PackedVector2Array()
+var drive_marks: Array = []   # turns of the highway with a mark of their own: {"corner", "side", "back"}
 var waypoints: Array = []
 var spawn_zones: Array = []
 var buildings: Array[Node3D] = []

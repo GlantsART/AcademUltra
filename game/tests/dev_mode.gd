@@ -238,6 +238,26 @@ func endless_ammo() -> void:
 		w._fire()
 		check(w.mags[i] == full - 1 and Game.hud._ammo.text != "∞", "endless ammo off: gun %d spends again" % i)
 		await phys(2)
+	# loading shell by shell, and R asked for during the pump stroke: both are over at once
+	w._switch_t = 0.0
+	w.switch_to(0)
+	w.mags[0] = 2
+	w.reload()
+	await phys(20)
+	check(w._by_shell() and w._reload_t > 0.0, "the shotgun is being loaded shell by shell")
+	Game.dev.endless_ammo = true
+	await phys(2)
+	check(w._reload_t < 0.0 and w.mags[0] == int(Weapons.DEFS[0].mag), "endless ammo: the loading ends, the tube is full")
+	Game.dev.endless_ammo = false
+	w._fire()
+	w.reload()
+	check(w._reload_queued, "a reload waits for the pump")
+	Game.dev.endless_ammo = true
+	await phys(60)
+	Game.dev.endless_ammo = false
+	w._fire()
+	await phys(60)
+	check(w._reload_t < 0.0 and w.mags[0] == int(Weapons.DEFS[0].mag) - 1, "endless ammo: the waiting reload is forgotten")
 	for item in 3:
 		w.equip_special(item)
 		var s := w.special
