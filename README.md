@@ -423,10 +423,6 @@ godot --path game --script res://tests/combat_perf.gd -- --mission=4 --fight
 до и после расчёта попаданий. Если игра зависнет, до следующего запуска сохраните журнал
 `%APPDATA%\Godot\app_userdata\Академ Ультра\logs\godot.log`.
 
-На Windows игра рисует через Direct3D 12 (`rendering_device/driver.windows`). На Vulkan она изредка зависала
-насмерть: драйвер NVIDIA не сообщал о готовом кадре, и главный поток вечно ждал в `vkWaitForFences`
-(похожее зависание: godotengine/godot#110718). Для сравнения Vulkan включается так: `godot --rendering-driver vulkan --path game`.
-
 Игровые сценарии:
 
 ```
