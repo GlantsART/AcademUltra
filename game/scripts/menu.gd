@@ -250,9 +250,11 @@ func _credits() -> void:
 	var role := _label(box,"РАЗРАБОТЧИКИ",25)
 	role.add_theme_font_override("font",headline)
 	role.modulate = RED
-	for person in ["KekerDev","Lirow_Dango"]:
+	for person in ["KekerDev","Lirow_Dango","Neko"]:
 		var label := _label(box,person,40)
 		label.add_theme_font_override("font",headline)
+		if not _clicks.has(person):
+			continue   # not a part of the secret
 		# no hover or pointer: only the clicks on the text count (the label is as wide as its text)
 		label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		label.mouse_filter = Control.MOUSE_FILTER_STOP
