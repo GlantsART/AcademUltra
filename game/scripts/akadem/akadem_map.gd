@@ -7,6 +7,7 @@ extends MapBuilder
 
 const NAV_TILE := 200.0
 const NAV_BORDER := 1.0
+const NAV_RETRY := 3000   # ms; the map is ready in about 1.7 s
 ## The turns of the way out that get a mark: the corner and the side he turns to there (-1 left, 1 right),
 ## "back": the mark stands this far before the corner.
 const DRIVE_MARKS := [
@@ -20,7 +21,7 @@ var world: AkademWorld
 var _tiles_left := 0
 var _nav_t0 := 0
 var _nav_polys := 0
-var _baked: Array = []   # [region, mesh] until every tile is done
+var _baked: Array = []   # [tile name, mesh] until every tile is done
 var _panorama: Panorama
 var _panorama_task := -1
 
@@ -178,10 +179,7 @@ func _bake_nav() -> void:
 			# from below the bar's cellar floor (BarSet.F) to above the roofs' reach
 			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, -4.5, area.position.y + j * NAV_TILE - NAV_BORDER),
 				Vector3(NAV_TILE + 2 * NAV_BORDER, 16.5, NAV_TILE + 2 * NAV_BORDER))
-			var region := NavigationRegion3D.new()
-			region.name = "NavTile_%d_%d" % [i, j]
-			add_child(region)
-			NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _tile_baked.bind(region, nm))
+			NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _tile_baked.bind("NavTile_%d_%d" % [i, j], nm))
 
 
 func _nav_settings() -> NavigationMesh:
@@ -201,20 +199,33 @@ func _nav_settings() -> NavigationMesh:
 ## Tiles finish one by one on worker threads; all of them go to the map together, in one frame, so the
 ## map rebuilds once. It is ready when a query near the spawn really lands on the mesh (until the rebuild
 ## is done, queries return points from an older, partial map).
-func _tile_baked(region: NavigationRegion3D, nm: NavigationMesh) -> void:
-	_baked.append([region, nm])
+func _tile_baked(tile: String, nm: NavigationMesh) -> void:
+	_baked.append([tile, nm])
 	_tiles_left -= 1
 	_nav_polys += nm.get_polygon_count()
 	if _tiles_left > 0:
 		return
+	# A region enters the map with its mesh. Added empty and filled a moment later, it could lose the mesh: the server
+	# was still building the empty one, and the map stayed without a surface for the whole level.
+	var regions: Array[NavigationRegion3D] = []
 	for pair in _baked:
-		(pair[0] as NavigationRegion3D).navigation_mesh = pair[1]
+		var region := NavigationRegion3D.new()
+		region.name = pair[0]
+		region.navigation_mesh = pair[1]
+		add_child(region)
+		regions.append(region)
 	_baked.clear()
 	var t0 := Time.get_ticks_msec()
 	var map_rid := get_world_3d().navigation_map
 	var probe := spawn_xf.origin
+	var retry := t0 + NAV_RETRY
 	while is_inside_tree():
 		await get_tree().physics_frame
+		if Time.get_ticks_msec() > retry:   # a lost mesh all the same: given again, it is built
+			retry += NAV_RETRY
+			for region in regions:
+				if not NavigationServer3D.region_get_bounds(region.get_rid()).has_surface():
+					region.navigation_mesh = region.navigation_mesh
 		if NavigationServer3D.map_get_iteration_id(map_rid) == 0:
 			continue
 		var q := NavigationServer3D.map_get_closest_point(map_rid, probe)
