@@ -20,6 +20,8 @@ var _enclosed := 0.0
 var _overlap := 0.0
 var _wedged := 0.0
 var _sunk := 0.0
+var _beyond := 0.0  # past the outer wall
+var _away := 0.0    # immortal outside the town: the forest never kills him
 var _anchor := Vector3.ZERO
 var _probe := PhysicsShapeQueryParameters3D.new()
 var _capsule := CapsuleShape3D.new()
@@ -49,6 +51,8 @@ func _reset() -> void:
 	_overlap = 0.0
 	_wedged = 0.0
 	_sunk = 0.0
+	_beyond = 0.0
+	_away = 0.0
 
 
 func _physics_process(delta: float) -> void:
@@ -68,6 +72,10 @@ func _physics_process(delta: float) -> void:
 	if pos.y < -2.0 and not cellar:
 		rescue_now("under")
 		return
+	var map := Game.map as AkademMap
+	# Past the wall nothing else can bring him back. Immortal in the forest, the ambush never comes: Arkady does.
+	_beyond = _beyond + delta if not Geometry2D.is_point_in_polygon(Vector2(pos.x, pos.z), map.world.wall_ring()) else 0.0
+	_away = _away + delta if Game.cheat(&"god") and not map.in_town(pos) else 0.0
 	_sunk = _sunk + delta if pos.y < -0.5 and not cellar else 0.0
 	_inside = _inside + delta if _in_house(Game.map, pos) else 0.0
 	var enclosed: bool = Game.map.world.in_solid_prop(p._cs.global_position) and not Game.map.in_yarche(pos)
@@ -82,7 +90,9 @@ func _physics_process(delta: float) -> void:
 			_anchor = pos
 			_wedged = 0.0
 		_wedged += delta
-	if _sunk >= 1.0:
+	if _beyond >= 1.0 or _away > Director.FOREST_DEATH:
+		rescue_now("outside")
+	elif _sunk >= 1.0:
 		rescue_now("sunk")
 	elif _inside >= 1.0:
 		rescue_now("building")
@@ -137,6 +147,16 @@ func rescue_now(reason := "debug") -> void:
 	flight.start(Game.player, self)
 
 
+## Horizontal distance to the nearest live granny (INF when none).
+func granny_distance(pos: Vector3) -> float:
+	var nearest := INF
+	for g in Game.director.grannies:
+		if is_instance_valid(g) and g.is_alive():
+			var d: Vector3 = pos - g.global_position
+			nearest = minf(nearest, Vector2(d.x, d.z).length())
+	return nearest
+
+
 ## Use live physics and live enemy positions at drop-off, even after the last replan.
 func is_safe_spot(pos: Vector3, relax_enemies := false) -> bool:
 	if not _open(Game.map, Game.map.get_world_3d().direct_space_state, pos):
@@ -164,7 +184,7 @@ func find_landing(origin: Vector3, report := true) -> Landing:
 			enemies.append(Vector2(g.global_position.x, g.global_position.z))
 	var landing := Landing.new()
 	var town := MapBuilder._rect_of(Game.map.town_poly)
-	landing.point = _search(Game.map, town, Vector2(origin.x, origin.z), enemies)
+	landing.point = _search(Game.map, town, _nearest_in_town(origin), enemies)
 	if landing.point == Vector3.INF:
 		landing.point = _fallback(Game.map, enemies, town)
 		if landing.point != Vector3.INF:
@@ -174,6 +194,20 @@ func find_landing(origin: Vector3, report := true) -> Landing:
 		print("RESCUE reason=%s search_ms=%.3f enemies=%d spot=%s relaxed=%s" % [stuck_reason,
 			(Time.get_ticks_usec() - start) / 1000.0, enemies.size(), landing.point, landing.relaxed])
 	return landing
+
+
+## Far outside, the rings would sweep a whole kilometre of forest first (0.1 s): start at the edge of the town.
+func _nearest_in_town(p: Vector3) -> Vector2:
+	var q := Vector2(p.x, p.z)
+	if Game.map.in_town(p):
+		return q
+	var poly: PackedVector2Array = Game.map.town_poly
+	var best := poly[0]
+	for i in poly.size():
+		var c := Geometry2D.get_closest_point_to_segment(q, poly[i], poly[(i + 1) % poly.size()])
+		if c.distance_squared_to(q) < best.distance_squared_to(q):
+			best = c
+	return best
 
 
 func _search(map: AkademMap, town: Rect2, origin: Vector2, enemies: PackedVector2Array) -> Vector3:

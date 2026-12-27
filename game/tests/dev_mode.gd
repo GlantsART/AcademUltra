@@ -377,6 +377,8 @@ func missions() -> void:
 		var start: Button = line.get_child(2)
 		start.pressed.emit()
 		await reloaded()
+		for i in 5:   # the revenge and the escape begin two physics ticks after the load (Director._come_back)
+			await get_tree().physics_frame
 		d = Game.director
 		p = Game.player
 		var size: int = Game.map.waypoints.size()

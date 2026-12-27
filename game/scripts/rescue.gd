@@ -16,6 +16,9 @@ const LAND_TURN := -PI + atan2(LAND_LEFT, LAND_AHEAD)
 const TURN_CLEARANCE := 0.1
 const MAX_EXTENSION := 3.0
 const REDIRECT_SPEED := 60.0
+# A granny this close to the landing moves it, once per flight. Closer than SHIELD_DISTANCE lengthens the shield.
+const CROWD_DISTANCE := 25.0
+const SHIELD_DISTANCE := 40.0
 
 var _player: Player
 var _hero: Node3D
@@ -40,6 +43,14 @@ var _elapsed := 0.0
 var _duration := 0.0
 var _departure_at := 0.0
 var _released := false
+# The current leg: a new landing starts a new leg where he is, so the path does not jump.
+var _seg_from: Vector3
+var _seg_t0 := 0.0
+var _seg_end := 0.0
+var _seg_lift := 0.0
+var _seg_arc := 0.0
+var _seg_wait := 0.1  # the first part of the leg he spends in place: only right after the pickup
+var _crowd_moved := false
 
 
 func start(player: Player, watch: StuckWatch) -> void:
@@ -72,6 +83,11 @@ func start(player: Player, watch: StuckWatch) -> void:
 	_arrival_pitch = player.head.rotation.x
 	_flight_yaw = _arrival_yaw
 	_lift = _pickup_lift()
+	_seg_from = _from
+	_seg_t0 = ARRIVAL
+	_seg_end = _duration
+	_seg_lift = _lift
+	_seg_arc = 30.0 + absf(_from.y) * 0.5
 	_approach(0.0)
 
 
@@ -93,7 +109,8 @@ func _pickup_lift() -> float:
 func _approach(t: float) -> void:
 	var level := smoothstep(0.0, 0.32, t)
 	_player.set_look(_arrival_yaw, lerpf(_arrival_pitch, -0.16, level))
-	var rise := maxf(0.32, _lift / 39.0)
+	# Finish the climb inside the approach, even from far below the slab.
+	var rise := clampf(_lift / 39.0, 0.32, 1.0)
 	_player.global_position.y = _from.y + _lift * smoothstep(0.0, rise, t * ARRIVAL)
 	var far := (1.0 - minf(t / 0.82, 1.0)) ** 2
 	var chest := _player.eye_position() + _player.forward() * (PICKUP_DISTANCE * _framing + 8.0 * far)
@@ -185,58 +202,86 @@ func _physics_process(delta: float) -> void:
 	# A missing destination means hover and retry. Never interpolate towards INF.
 	_recheck -= delta
 	if _recheck <= 0.0:
-		if not _watch.is_safe_spot(_to, _relaxed):
-			_plan()
+		_review()
 		_recheck = 0.2
 	if _to == Vector3.INF:
 		_player.global_position.y = move_toward(_player.global_position.y, 30.0, 24.0 * delta)
 	else:
-		_carry(u, delta)
+		_carry(delta)
 	_in_flight(u, delta)
-	if u >= 1.0 and _player.global_position == _to:
-		# Recompute the farthest fallback with live enemy positions. A changed
-		# destination needs another leg, even on the very last physics tick.
-		if _relaxed or not _watch.is_safe_spot(_to):
-			_plan()
-			_recheck = 0.2
-		if _player.global_position != _to or not _watch.is_safe_spot(_player.global_position, _relaxed):
+	if _to != Vector3.INF and _elapsed >= _seg_end and _player.global_position == _to:
+		# Last look at the spot before touchdown. A new landing needs another leg.
+		_review()
+		if _player.global_position != _to or not _watch.is_safe_spot(_to, true):
 			return
 		_departure_at = _elapsed
 		_farewell = _hero.global_position
 		_away = _player.forward()
 		_player.velocity = Vector3.ZERO
-		_player.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 2.0
+		var shield := 3.5 if _watch.granny_distance(_to) < SHIELD_DISTANCE else 2.0
+		_player.invulnerable_until = Time.get_ticks_msec() / 1000.0 + shield
 		_release()
 
 
+## The first search starts at the pickup; later ones start at the current landing, so it moves as little as possible.
 func _plan(report := false) -> void:
-	var landing := _watch.find_landing(_from, report)
-	_to = landing.point
+	var landing := _watch.find_landing(_from if _to == Vector3.INF else _to, report)
+	var point: Vector3 = landing.point
 	_relaxed = landing.relaxed
-	if not _watch.is_safe_spot(_to, _relaxed):
-		_to = Vector3.INF
+	if not _watch.is_safe_spot(point, _relaxed):
+		point = Vector3.INF
 		# Even a spawn verified at startup might now be blocked by a vehicle.
 		if _elapsed >= _duration + MAX_EXTENSION and _watch.is_safe_spot(_watch.verified_spawn, true):
-			_to = _watch.verified_spawn
+			point = _watch.verified_spawn
 			_relaxed = true
+	_land(point)
 
 
-func _carry(u: float, delta: float) -> void:
-	var speed := maxf(REDIRECT_SPEED, _from.distance_to(_to) * 2.0 / (_duration - ARRIVAL))
-	var remaining := _duration + MAX_EXTENSION - _elapsed
-	if u >= 1.0 and _player.global_position.distance_to(_to) > speed * remaining:
+## Every 0.2 s and before touchdown. The landing moves when its spot is taken, or once per flight
+## when a granny runs within 25 m of it.
+func _review() -> void:
+	if _to != Vector3.INF and _watch.is_safe_spot(_to, true):
+		if _crowd_moved or _watch.granny_distance(_to) >= CROWD_DISTANCE:
+			return
+		_crowd_moved = true
+	_plan()
+
+
+func _land(point: Vector3) -> void:
+	if point == _to:
+		return
+	_to = point
+	if point == Vector3.INF or _elapsed < ARRIVAL:
+		return
+	_seg_from = _player.global_position
+	_seg_t0 = _elapsed
+	var way := Vector2(point.x - _seg_from.x, point.z - _seg_from.z).length()
+	_seg_end = maxf(_duration, _elapsed + clampf(way / 30.0, 0.8, 4.0))
+	_seg_lift = 0.0
+	# Over the roofs again, unless it is a step aside; less of it when he is high already.
+	_seg_arc = maxf(0.0, minf(30.0, way * 0.5) - _seg_from.y * 0.5) if way > 8.0 else 0.0
+	_seg_wait = 0.0
+
+
+func _carry(delta: float) -> void:
+	var span := _seg_end - _seg_t0
+	var speed := maxf(REDIRECT_SPEED, _seg_from.distance_to(_to) * 2.0 / span)
+	var remaining := maxf(_duration + MAX_EXTENSION - _elapsed, 0.0)
+	if _elapsed >= _seg_end and _player.global_position.distance_to(_to) > speed * remaining:
 		var below := _player.global_position
 		below.y = 0.0
 		if _watch.is_safe_spot(below):
-			_to = below
+			_land(below)
 			_relaxed = false
-	var pos := _from.lerp(_to, smoothstep(0.1, 0.9, u))
-	pos.y += _lift * (1.0 - smoothstep(0.0, 0.5, u))
-	pos.y += (30.0 + absf(_from.y) * 0.5) * sin(PI * u) ** 2
-	if u > 0.65:
+			return
+	var c := clampf((_elapsed - _seg_t0) / span, 0.0, 1.0)
+	var pos := _seg_from.lerp(_to, smoothstep(_seg_wait, 0.9, c))
+	pos.y += _seg_lift * (1.0 - smoothstep(0.0, 0.5, c))
+	pos.y += _seg_arc * sin(PI * c) ** 2
+	if c > 0.65:
 		var offset := _to - _player.global_position
 		pos.y = maxf(pos.y, minf(8.0, Vector2(offset.x, offset.z).length() * 0.4))
-	if u >= 1.0 and _player.global_position.distance_to(_to) <= speed * delta:
+	if c >= 1.0 and _player.global_position.distance_to(_to) <= speed * delta:
 		pos = _to
 	_player.global_position = _player.global_position.move_toward(pos, speed * delta)
 

@@ -3,6 +3,7 @@ extends Node
 ## godot --headless --fixed-fps 60 --path game res://tests/stuck_rescue.tscn
 
 const TestExit := preload("res://tests/test_exit.gd")
+const DevMode := preload("res://scripts/dev_mode.gd")
 const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE  # rescue clearance and rays
 const PLAYER_MASK := MASK | Game.LAYER_PROP
 const RELOAD_KEY := &"stuck_rescue_reload"
@@ -300,6 +301,10 @@ func _run() -> void:
 		_check(far.distance_to(remote) > 300 and far.distance_to(remote) < 400, "town-wide strict search", str(far))
 		_check_spot(far)
 	if _failed.is_empty():
+		await _crowd()
+	if _failed.is_empty():
+		await _outside()
+	if _failed.is_empty():
 		await _interrupt("restart")
 		return
 	_finish()
@@ -388,11 +393,14 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	_check(not _p.is_dead and _p.controls_enabled and _p.is_physics_processing(), "alive, controls and physics restored")
 	_check(_p.collision_mask == mask and _p.collision_layer == layer and _p.velocity == Vector3.ZERO, "collisions restored, at rest")
 	var grace := _p.invulnerable_until - Time.get_ticks_msec() / 1000.0
-	_check(grace > 1.9 and grace < 2.001, "two seconds of immunity", str(grace))
+	var shield := 3.5 if _watch.granny_distance(_p.global_position) < Rescue.SHIELD_DISTANCE else 2.0
+	_check(grace > shield - 0.1 and grace < shield + 0.001, "%.1f s of immunity after landing" % shield, str(grace))
 	_check_spot(_p.global_position)
-	var distance := pickup.distance_to(_p.global_position)
-	var reference := _reference(pickup, 65.0)
-	_check(is_finite(reference) and distance <= reference + 0.75, "nearest to pickup within 0.75 m", "actual=%.3f dense=%.3f" % [distance, reference])
+	# An obstruction moves the landing from the old one, so the nearest spot is measured from there.
+	var origin := pickup if obstruction.is_empty() else goal
+	var distance := origin.distance_to(_p.global_position)
+	var reference := _reference(origin, 65.0)
+	_check(is_finite(reference) and distance <= reference + 0.75, "nearest to the search origin within 0.75 m", "actual=%.3f dense=%.3f" % [distance, reference])
 	if obstruction == "car":
 		car.global_transform = parked
 		car.freeze = false
@@ -469,7 +477,8 @@ func _check_spot(pos: Vector3, relaxed := false) -> void:
 		_check(reference > 0 and reference < 50.0 and absf(nearest - reference) <= 0.75,
 			"relaxed: farthest from live grannies within 0.75 m", "actual=%.3f dense=%.3f" % [nearest, reference])
 	else:
-		_check(nearest >= 50.0 and nearest < INF, "at least 50 m from all live grannies", str(nearest))
+		# Touchdown needs 25 m: a granny closer than that moves the landing once, and the pick needs 50 m (see _reference).
+		_check(nearest >= Rescue.CROWD_DISTANCE and nearest < INF, "at least 25 m from all live grannies at touchdown", str(nearest))
 	_check(absf(pos.y) < 0.05 and _map.in_town(pos), "street level in town", str(pos))
 	_check(not _map.in_building(pos, 3.0) and not _map.world.in_store(pos.x, pos.z, 3.0), "away from houses and store")
 	var down := _ray(pos + Vector3.UP * 80, pos + Vector3.DOWN)
@@ -536,6 +545,133 @@ func _fallback_release(spawn: Vector3) -> void:
 	await _step(106)
 	_check_view()
 	_check(_watch.get_child_count() == 0 and _p.is_on_floor(), "fallback: player landed and hero departed")
+
+
+## Thirty grannies run at him from every side. The landing moves at most once and the flight stays short.
+func _crowd() -> void:
+	var spawn := _map.spawn_xf.origin
+	_place(spawn + Vector3.DOWN * 5)
+	var placed := 0
+	for i in 30:
+		var a := TAU * i / 30.0
+		var s: Vector3 = _d._snap_nav(spawn + Vector3(cos(a), 0, sin(a)) * (20.0 + 25.0 * (i % 3)))
+		if s.is_finite():
+			_d.spawn_granny(s, 1, Granny.S.CHASE)
+			placed += 1
+	_check(placed >= 25, "crowd: grannies placed on the navigation mesh", str(placed))
+	_watch.rescue_now("crowd")
+	var flight := _watch.get_node_or_null("Rescue") as Rescue
+	_check(flight != null, "crowd: rescue started")
+	if flight == null:
+		return
+	# one granny stands on the landing: it must move the landing once, and the crowd must not move it again
+	var on_spot: Vector3 = _d._snap_nav(flight._to + Vector3(4, 0, 0))
+	_check(on_spot.is_finite(), "crowd: a granny can be placed next to the landing")
+	if on_spot.is_finite():
+		_d.spawn_granny(on_spot, 1, Granny.S.CHASE)
+	var start := _p.global_position
+	var moves := 0
+	var last := flight._to
+	var path := 0.0
+	var prev := start
+	var ticks := 0
+	var still := 0   # ticks after the change that he hangs in place, or looks out of a house's inside
+	var walls := 0
+	while Game.intervention == "rescue" and ticks < 60 * 8:
+		await get_tree().physics_frame
+		ticks += 1
+		if is_instance_valid(flight) and flight._to.is_finite() and flight._to.distance_to(last) > 1.0:
+			moves += 1
+			last = flight._to
+		var step := prev.distance_to(_p.global_position)
+		path += step
+		prev = _p.global_position
+		if is_instance_valid(flight) and not flight._released and moves > 0 and _p.global_position != flight._to:
+			still += int(step < 0.02)
+			walls += int(_map.in_building(_p.eye_position(), 0.0))
+	var straight := start.distance_to(prev)
+	var shield := 3.5 if _watch.granny_distance(prev) < Rescue.SHIELD_DISTANCE else 2.0
+	var grace := _p.invulnerable_until - Time.get_ticks_msec() / 1000.0
+	_check(moves == 1, "crowd: landing moves once, not again", "moves=%d" % moves)
+	_check(path <= 2.0 * straight + 60.0, "crowd: path within 2 x straight line + 60 m", "path=%.0f straight=%.0f" % [path, straight])
+	_check(Game.intervention == "" and ticks <= 60 * 6, "crowd: released within 6 s", "%.1f s" % (ticks / 60.0))
+	_check(still <= 10 and walls == 0, "crowd: over the roofs without a halt after the change", "still=%d walls=%d" % [still, walls])
+	_check(_map.in_town(prev), "crowd: landed in town")
+	_check(grace > shield - 0.1 and grace < shield + 0.001, "crowd: %.1f s of immunity" % shield, str(grace))
+	for g in _d.grannies.duplicate():
+		_d._remove_granny(g)
+		g.queue_free()
+	await _step(120)
+	_check(_watch.get_child_count() == 0 and _p.is_on_floor(), "crowd: hero departed, player on the ground")
+
+
+## A point on a ray from the town centre: `gap` metres past the outer wall, or past the town outline.
+func _edge(gap: float, past_wall: bool) -> Vector2:
+	var center := MapBuilder._rect_of(_map.town_poly).get_center()
+	var dir := Vector2.from_angle(0.4)
+	var d := 0.0
+	while d < 3000.0:
+		var q := center + dir * d
+		var inside := Geometry2D.is_point_in_polygon(q, _map.world.wall_ring()) if past_wall else _map.in_town(Vector3(q.x, 0, q.y))
+		if not inside:
+			break
+		d += 0.5
+	return center + dir * (d + gap)
+
+
+## Put him at `at`: the watch must pick him up as `reason` within the window, and he must land in town.
+func _escape(at: Vector3, reason: String, label: String, earliest := 0, latest := 120) -> void:
+	_d._outside_t = 0.0
+	_place(at)
+	var waited := 0
+	while Game.intervention != "rescue" and waited < latest:
+		await get_tree().physics_frame
+		waited += 1
+	_check(Game.intervention == "rescue" and _watch.stuck_reason == reason and waited >= earliest,
+		label + ": picked up as " + reason, "%s after %.1f s" % [_watch.stuck_reason, waited / 60.0])
+	if Game.intervention != "rescue":
+		return
+	var ticks := 0
+	while Game.intervention == "rescue" and ticks < 60 * 8:
+		await get_tree().physics_frame
+		ticks += 1
+	_check(Game.intervention == "" and _map.in_town(_p.global_position) and ticks <= 60 * 6,
+		label + ": back in town within 6 s", "%.1f s at %s" % [ticks / 60.0, _p.global_position])
+	await _step(120)
+
+
+## Beyond the outer wall he is carried back at once. In the forest band he is carried back only when immortal,
+## after the 6.5 s the ambush would have needed; mortal, the ambush decides and Arkady does not come.
+func _outside() -> void:
+	var spawn := _map.spawn_xf.origin
+	var wall := _edge(0.5, true)
+	await _escape(Vector3(wall.x, 0.1, wall.y), "outside", "half a metre past the wall", 60, 120)
+	var near := _edge(200.0, true)
+	await _escape(Vector3(near.x, 20.0, near.y), "outside", "200 m past the wall, high", 60, 120)
+	var far := _edge(2000.0, true)
+	await _escape(Vector3(far.x, 20.0, far.y), "outside", "2 km past the wall, high", 60, 120)
+	await _escape(Vector3(far.x, -30.0, far.y), "under", "2 km past the wall, below the slab", 0, 60)
+	var band := _edge(30.0, false)
+	_check(not _map.in_town(Vector3(band.x, 0, band.y)) and Geometry2D.is_point_in_polygon(band, _map.world.wall_ring()),
+		"forest band point is outside the town and inside the wall")
+	_place(Vector3(band.x, 0.1, band.y))
+	_d._outside_t = 0.0
+	await _quiet(330, "mortal in the forest band")
+	var dev := DevMode.new()
+	dev.god = true
+	Game.dev = dev
+	await _escape(Vector3(band.x, 0.1, band.y), "outside", "immortal in the forest band", 60 * 6, 60 * 8)
+	# while Arkady carries him the forest count stays at zero: the ambush would kill him mid-flight
+	Game.dev = null
+	Game.intervention = "rescue"
+	_place(Vector3(band.x, 0.1, band.y))
+	_d._outside_t = 0.0
+	await _step(420)
+	_check(not _d._ambush_done and not _p.is_dead and _d._outside_t == 0.0, "rescue in progress: no forest ambush after 7 s")
+	Game.intervention = ""
+	_place(spawn + Vector3.UP * 0.15)
+	_d._outside_t = 0.0
+	await _step(30)
 
 
 func _quiet(ticks: int, label: String) -> void:

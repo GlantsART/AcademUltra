@@ -1489,8 +1489,8 @@ func _clear_to_line(p: Vector3, pp: Vector3, dir: Vector3) -> bool:
 func _forest_check(delta: float) -> void:
 	if player.is_dead or _ambush_done:
 		return
-	if Game.flying() or Game.cheat(&"god"):
-		_outside_t = 0.0   # flying or immortal: the forest does not count; the count starts from zero afterwards
+	if Game.flying() or Game.cheat(&"god") or Game.intervention == "rescue":
+		_outside_t = 0.0   # flying, immortal or carried out by Arkady: the forest does not count; the count starts from zero afterwards
 		return
 	if map.in_town(player.global_position):
 		if _outside_t > FOREST_WARN:
