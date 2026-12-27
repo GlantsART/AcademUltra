@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, PREP, VAULT }
 
 signal limb_shot(part: String)
 
@@ -27,6 +27,13 @@ const SIT_BACK := 0.55
 const SIT_LEG := 1.05         # leg swing (rad) that puts the feet forward on the ground
 const SIT_ARM := 0.55
 const RUN_OUT := 1.3          # hurrying out from behind a house onto his way
+const JUMP_MAX := 4.3         # the highest obstacle she clears: a one-storey house
+const NECK := 1.25            # above this (from her feet, times her size) she crouches and jumps high; a rink board is below
+# a detour and a straight run are compared in seconds
+const JUMP_CLEAR_COST := 0.3  # straight on, only low things on the line (the run-through)
+const JUMP_HIGH_COST := 1.6   # a high thing on the line: stop, crouch, jump, settle
+const STRAIGHT_MARGIN := 0.4  # one must be faster than the other by this much to change the choice
+const MAX_JUMP_VH := 9.0      # the fastest horizontal speed over an obstacle in a flight
 
 static var _capsule: CapsuleShape3D
 static var _hit_geometry := {}  # variant -> part -> local box and immutable shape
@@ -113,6 +120,34 @@ var _wander_goal := Vector3.INF
 var _wander_t := 0.0
 var _blind_dir := Vector3.FORWARD
 var _blind_turn := 1.0
+# jumping over obstacles
+const JUDGE_T := 0.6          # s a judgement of an obstacle holds
+const MAX_CLEAR := 1.4         # the most clearance over an obstacle's top a flight takes
+const COS_TURN := 0.966        # cos 15 degrees: the profile of the obstacle is looked at again after a bigger turn
+var can_jump := true           # off for scripted grannies
+var jumps := 0                 # jumps started
+var last_jump := {}            # h, prep, onto, from, to of the last jump
+var _straight := false         # the run is straight at him (_choose); false: by the path
+var _over := false             # the judgement of the obstacle on her line: over it (true) or round it
+var _judge_t := 0.0            # > 0: the judgement holds
+var _prof := {}                # the obstacle on her line (see _profile); {}: none
+var _prof_t := 0.0             # > 0: the profile is kept as it is
+var _pause_t := 0.0            # > 0: no new jump (after a failed crouch)
+var _choose_t := 0.0          # > 0: far from him, the choice straight or round is kept
+static var _asked := -1        # the physics tick of the last path asked for by _choose: one a tick for the whole crowd
+var _prep_t := 0.0
+var _prep_dur := 0.3
+var _plan := {}                # the flight in progress (see _flight_fit)
+var _jump_t := 0.0             # time since take-off
+var _jump_T := 0.0             # flight time (the pose)
+var _jump_dir := Vector3.ZERO
+var _jump_low := true
+var _jump_settle := 0.0        # > 0: crouching after a high landing
+var _jump_pose := 0.0          # 0..1: how far the jump pose is blended in
+var _roof_age := 0.0           # s since the last landing on a roof (a drop off its edge waits 0.3 s)
+var _roof := false             # on a roof: no navigation, straight on and off the edge
+var _roof_y := 0.0
+var _roof_still := 0.0
 
 
 func setup(v: int, player: Player) -> void:
@@ -363,7 +398,8 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 			_flinch = clampf(_flinch + damage / 60.0, 0.0, 1.0)
 			_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0
 			_state_t = minf(_state_t, 0.0)
-			velocity *= 0.3
+			if state != S.VAULT:   # in the air she flies on
+				velocity *= 0.3
 			if torso_hp <= 0.0:
 				Effects.blood_burst(point, dir, 60, true)
 				_die(dir, false)
@@ -503,6 +539,7 @@ func resume_at(spot: Vector3) -> void:
 	_path_i = 0
 	_repath_t = 0.0
 	_detour = false
+	_jump_reset()
 	start_chase()
 
 
@@ -571,6 +608,7 @@ func _physics_process(delta: float) -> void:
 	to_p.y = 0.0
 	var dist := to_p.length()
 	_leap_cd -= delta
+	_jump_tick(delta)
 	_scream_t -= delta
 	if _scream_t <= 0.0:
 		_scream_t = randf_range(3.0, 7.0)
@@ -617,16 +655,15 @@ func _physics_process(delta: float) -> void:
 			if dir.length() > 0.1:
 				_face(dir, delta * 8.0)
 			hspeed = Vector2(velocity.x, velocity.z).length()
-			if standoff == 0 and not target.is_dead and _touches_player(KILL_RADIUS) and not _wall_between():
-				if on_avenue and (target.is_invulnerable() or target.velocity.slide(Vector3.UP).length() > 3.5 or target.forward().dot(to_p) >= 0):
-					knockback(-to_p + target.global_basis.x * signf(-to_p.dot(target.global_basis.x)), 7.5)
-				elif not target.is_invulnerable():
-					_catch_player()
+			if standoff == 0 and _grab(to_p):
+				pass
 			elif dist < leap_range and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
 					and goal_override == Vector3.INF and absf(goal.y - global_position.y) < 1.5:
 				state = S.WINDUP
 				_state_t = 0.0
 				Audio.play_at("granny_jump", global_position, 2.0, 0.1)
+			if state == S.CHASE and is_on_floor():
+				_look_for_jump(delta, goal, dist)
 		S.WINDUP:
 			velocity.x = lerpf(velocity.x, 0.0, delta * 10.0)
 			velocity.z = lerpf(velocity.z, 0.0, delta * 10.0)
@@ -667,10 +704,16 @@ func _physics_process(delta: float) -> void:
 					state = S.RECOVER
 					_state_t = 0.2
 			_flinch = 1.0
+		S.PREP:
+			hspeed = _prep(delta)
+		S.VAULT:
+			hspeed = _vault(delta)
 		S.AMBUSH:
 			velocity = Vector3.ZERO
 	if not is_on_floor():
 		velocity.y -= 20.0 * delta
+	# no floor snap on a take-off, or she is pulled back to the ground
+	floor_snap_length = 0.0 if state == S.VAULT else 0.5
 	move_and_slide()
 	_flinch = maxf(_flinch - delta * 2.2, 0.0)
 	_animate(delta, hspeed)
@@ -680,11 +723,22 @@ func _physics_process(delta: float) -> void:
 			and crowd.map and crowd.map.is_nav_ready and (goal_override != Vector3.INF \
 			or (target.velocity == Vector3.ZERO and crowd.phase != Director.Phase.DRIVE)):
 		prepare_path(true)
-	if state == S.CHASE and standoff == 0 and not interceptor and not (raider and goal_override != Vector3.INF):
+	if state == S.CHASE and standoff == 0 and not interceptor and not _roof and not (raider and goal_override != Vector3.INF):
 		_check_progress(delta, goal, dist)
 	else:
 		_stuck_t = 0.0
 		_prog_pos = Vector3.INF   # a leap or a stand is no lack of progress: measure afresh afterwards
+
+
+## By him: she takes him, or is shouldered aside (the crowd on the avenue). True if she was close enough.
+func _grab(to_p: Vector3) -> bool:
+	if target.is_dead or not _touches_player(KILL_RADIUS) or _wall_between():
+		return false
+	if on_avenue and (target.is_invulnerable() or target.velocity.slide(Vector3.UP).length() > 3.5 or target.forward().dot(to_p) >= 0):
+		knockback(-to_p + target.global_basis.x * signf(-to_p.dot(target.global_basis.x)), 7.5)
+	elif not target.is_invulnerable():
+		_catch_player()
+	return true
 
 
 func _catch_player() -> void:
@@ -802,8 +856,8 @@ func _exit_tree() -> void:
 
 
 func prepare_path(early := false) -> void:
-	if _stuck_t > 0.0:
-		return   # on a sidestep: nobody would take the path
+	if _stuck_t > 0.0 or _roof:
+		return   # on a sidestep or on a roof: nobody would take the path
 	if interceptor or (raider and goal_override != Vector3.INF):
 		return   # her paths are short and to a moving point: asked for when needed (_intercept_steer)
 	var goal := _goal_pos()
@@ -848,6 +902,8 @@ func _query_path(goal: Vector3) -> PackedVector3Array:
 ## Each granny comes from her own side (flank), zigzags across the line to the player
 ## and follows a path to her own offset goal, so a crowd spreads out instead of forming a queue.
 func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
+	if _roof:
+		return Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z).normalized()   # no navigation up here
 	if interceptor and target.vehicle != null:
 		return _intercept_steer(delta, goal)
 	var map_b: MapBuilder = Game.map as MapBuilder
@@ -864,26 +920,27 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	var t := Engine.get_physics_frames() / float(Engine.physics_ticks_per_second)  # physics time: repeatable runs
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
 	var nav_ok := map_b != null and map_b.is_nav_ready
-	# close and on the same level: straight at him (not over the bar's cellar while he is down in it)
 	var near := dist < 9.0 and absf(goal.y - global_position.y) < 1.5
-	if not near or not nav_ok:
+	if not nav_ok or (not near and _judge_t <= 0.0):
 		_detour = false
-	elif not _detour and is_on_wall():
+	elif near and not _detour and is_on_wall():
 		_detour = true   # close and pressed against a wall: walk the nav path round it
 		_repath_t = 0.0  # a fresh close path at once, never the old far one
 	if _stuck_t > 0.0:
 		return (_side + dn * 0.4).normalized() + _separation() * 0.3   # round what holds her, no flank or weave
-	if nav_ok and (_detour or not near):
+	if nav_ok:
 		_repath_t -= delta
 		if _repath_t <= 0.0:
 			_repath_t = randf_range(0.4, 0.9)
 			if _detour and _clear_to(goal):
 				_detour = false   # the straight line to him is free: the detour ends with this path timer
-			else:
+			if _detour or not near:
 				var sub_goal := goal if _detour else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
 				_path = _query_path(sub_goal)
 				_path_i = 0
-	if not nav_ok or (near and not _detour):
+			if not _detour and not near:
+				_straight = _choose(goal, dist)
+	if not nav_ok or (not _detour and (near or _straight)):
 		return (dn + weave).normalized() + _separation()
 	var reach := 0.35 if _detour else 1.2  # a tight detour must hug the corner
 	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < reach:
@@ -1005,6 +1062,524 @@ func _wander(delta: float) -> float:
 	return Vector2(velocity.x, velocity.z).length()
 
 
+# ------------------------------------------------------------------ jumping over obstacles
+
+## Her own jump: the rules that hold on any ground (steering and the look alike).
+func _base_ok(goal: Vector3) -> bool:
+	if not can_jump or legs_left() < 2 or raider or steroid or standoff > 0:
+		return false
+	if Game.director == null or Game.director.phase == Director.Phase.DRIVE:
+		return false
+	var map_b: MapBuilder = Game.map as MapBuilder
+	if map_b == null:
+		return false
+	return not (map_b.in_yarche(goal) or map_b.in_yarche(global_position) \
+		or map_b.in_cellar(goal) or map_b.in_cellar(global_position))
+
+
+func _may_jump(goal: Vector3) -> bool:
+	return _base_ok(goal) and _pause_t <= 0.0
+
+
+## Straight at him (over what is on the line), or round by the path: the choice by time. The path is queried
+## fresh. A path that does not reach him, or whose first 3 m are blocked by what stands on her line, is no way round.
+## Once straight, the way round must be faster by STRAIGHT_MARGIN to change; and the other way too.
+## Never straight with nothing to jump on the line (the usual path then) or with something too tall on it.
+## A path costs almost 3 ms: the rays come first, far from him (not fresh) the choice is kept for a while.
+func _choose(goal: Vector3, dist: float, fresh := false) -> bool:
+	var map_b: MapBuilder = Game.map as MapBuilder
+	if map_b == null or not map_b.is_nav_ready:
+		return true
+	var solid := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	if not _may_jump(goal) or _line_clear(goal, global_position.y + 0.35, solid | Game.LAYER_BREAKABLE) \
+			or not _line_clear(goal, maxf(global_position.y, goal.y) + JUMP_MAX + 0.2, solid):
+		return false
+	if not fresh and (_choose_t > 0.0 or _asked == Engine.get_physics_frames()):
+		return _straight
+	_choose_t = randf_range(1.0, 1.6)
+	_asked = Engine.get_physics_frames()
+	var space := get_world_3d().direct_space_state
+	var cost := JUMP_CLEAR_COST if _line_clear(goal, global_position.y + NECK * model.scale.y, solid) else JUMP_HIGH_COST
+	var run := maxf(speed * pace * slow, 1.0)
+	var straight_t := dist / run + cost
+	var detour_t := INF
+	var path := _query_path(goal)
+	if not path.is_empty():
+		var end := path[path.size() - 1]
+		if Vector2(end.x - goal.x, end.z - goal.z).length() <= 2.5 and absf(end.y - goal.y) <= 1.5:
+			var length := 0.0
+			var prev := global_position
+			var blocked := false
+			var mask := solid | Game.LAYER_BREAKABLE   # the same as _survey: a breakable fence on the path is in the way too
+			for p in path:
+				var seg := Vector2(p.x - prev.x, p.z - prev.z).length()
+				if length < 3.0:
+					# each segment of the first 3 m (a corner of the way round is no straight line through the car),
+					# at the same heights as _survey
+					for lift: float in [0.35, 0.8]:
+						var q3 := PhysicsRayQueryParameters3D.create(prev + Vector3.UP * lift, p + Vector3.UP * lift, mask)
+						q3.exclude = [get_rid()]
+						blocked = blocked or not space.intersect_ray(q3).is_empty()
+				length += seg
+				prev = p
+			if not blocked:
+				detour_t = length / run
+	if _straight:
+		return detour_t + STRAIGHT_MARGIN >= straight_t
+	return straight_t + STRAIGHT_MARGIN < detour_t
+
+
+## Nothing solid between her and the goal at the height y.
+func _line_clear(goal: Vector3, y: float, mask: int) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(global_position.x, y, global_position.z), Vector3(goal.x, y, goal.z), mask)
+	q.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+## The judgement on the obstacle on her line: over it (straight) or round (_detour). Held for JUDGE_T seconds.
+func _judge(goal: Vector3, dist: float) -> void:
+	if _asked == Engine.get_physics_frames():
+		return   # another one's turn: the next tick
+	_over = _choose(goal, dist, true)
+	_straight = _over
+	_detour = not _over
+	_judge_t = JUDGE_T
+
+
+## Every tick in the run: the profile of the obstacle on her line (looked at again after a turn of 15 degrees
+## or 0.5 s), the judgement, and the jump when it is time. A high one: a crouch at 2.6 m, then the flight from
+## where she stands. A low one: from the run, when the face is one run-rise ahead.
+func _look_for_jump(delta: float, goal: Vector3, dist: float) -> void:
+	_judge_t = maxf(_judge_t - delta, 0.0)
+	_prof_t -= delta
+	if dist < 0.05 or not _may_jump(goal):
+		return
+	var dn := Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z) / dist
+	if _roof and _roof_age >= 0.3:
+		var drop := _roof_drop(dn, dist)
+		if not drop.is_empty():
+			_take_off(dn, drop, false)
+			return
+	if _prof_t <= 0.0 or (not _prof.is_empty() and dn.dot(_prof["dn"]) < COS_TURN):
+		_prof = _profile(dn)
+		_prof_t = 0.07 if _prof.is_empty() else 0.5
+	if _prof.is_empty() or bool(_prof["done"]):
+		return
+	var f := _along(_prof["face"], dn)
+	if f < -0.3:
+		_prof = {}   # passed
+		_prof_t = 0.0
+		return
+	if f > 3.5 or (f > dist and goal.y - global_position.y < 1.5):
+		return   # far, or behind him
+	if not _roof and not bool(_prof["brk"]):
+		if _judge_t <= 0.0:
+			_judge(goal, dist)
+		if _judge_t <= 0.0 or not _over:
+			return   # round it: her path, no jump
+	if float(_prof["h"]) >= NECK * model.scale.y:
+		if interceptor or f > 2.6:
+			return
+		_start_prep(dn)
+		return
+	var v := speed * pace * slow
+	if f - BODY_RADIUS - 0.03 > v * (_rise_time(float(_prof["h"]), 0.3) + delta):
+		return   # not yet: the run carries her to the take-off at full speed
+	_prof["done"] = true
+	var plan := _plan_now(dn, v, 0.3)
+	if not plan.is_empty():
+		_take_off(dn, plan, true)
+	elif not bool(_prof["brk"]):
+		_give_up()
+
+
+## No room for the flight (a canopy over it, no landing): round it, by the path, for a while.
+func _give_up() -> void:
+	_pause_t = 4.0
+	_straight = false
+	_over = false
+	_detour = true
+	_judge_t = JUDGE_T
+	_repath_t = 0.0
+
+
+## The obstacle on her line as points (so it stays in place while she moves): the face, the far face, the landing.
+func _profile(dn: Vector3) -> Dictionary:
+	var s := _survey(dn)
+	if s.is_empty():
+		return {}
+	var o := global_position
+	s["dn"] = dn
+	s["face"] = o + dn * float(s["f"])
+	s["pe"] = o + dn * float(s["edge"])
+	s["pd"] = (o + dn * float(s["d"])) if float(s["d"]) >= 0.0 else o
+	s["done"] = false
+	return s
+
+
+## Distance along dn from her, to a point (flat).
+func _along(p: Vector3, dn: Vector3) -> float:
+	return Vector2(p.x - global_position.x, p.z - global_position.z).dot(Vector2(dn.x, dn.z))
+
+
+## The flight over the kept profile from where she stands now.
+func _plan_now(dn: Vector3, v: float, clear: float) -> Dictionary:
+	var f := _along(_prof["face"], dn)
+	var edge := _along(_prof["pe"], dn)
+	var d := _along(_prof["pd"], dn) if float(_prof["d"]) >= 0.0 else -1.0
+	return _plan_flight(dn, f, edge, float(_prof["h"]), d, float(_prof["hl"]), v, clear)
+
+
+## The first obstacle on her line within 4 m, as distances along dn from her feet: f (near face), h (top),
+## edge (far face), and a landing on the ground beyond it (d, hl) when one is found within 6 m (else d = -1).
+## {}: nothing to jump (a post, a wall, too tall, too low).
+func _survey(dn: Vector3) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var o := global_position
+	var solid := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	var mask := solid | Game.LAYER_BREAKABLE   # a breakable fence does not stop her walking: always jumped
+	var f := -1.0
+	var brk := false
+	for lift: float in [0.35, 0.8]:   # shin height and rail height
+		var q := PhysicsRayQueryParameters3D.create(o + Vector3.UP * lift, o + Vector3.UP * lift + dn * 4.0, mask)
+		q.exclude = [get_rid()]
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty() and absf(hit["normal"].y) < 0.5:
+			var fd := Vector2(hit["position"].x - o.x, hit["position"].z - o.z).length()
+			if f < 0.0 or fd < f:
+				f = fd
+				brk = _is_breakable(hit)
+	if f < 0.0 or not _wide(dn, f, mask):   # a post, a sign, a trunk: run round
+		return {}
+	# nothing tall on the way (a tree, a high house, the wall round the town)
+	var top := Vector3.UP * (JUMP_MAX + 0.2)
+	var hz := PhysicsRayQueryParameters3D.create(o + top, o + top + dn * (f + 4.5), solid)
+	hz.exclude = [get_rid()]
+	if not space.intersect_ray(hz).is_empty():
+		return {}
+	var h := 0.0
+	var edge := f
+	var d := -1.0
+	var hl := 0.0
+	var s := f + 0.02
+	while s <= f + 6.0:
+		var yr := _surface(dn, s, mask)
+		if yr != INF and yr > 0.5:
+			h = maxf(h, yr)
+			edge = s
+		elif yr == INF:
+			edge = s   # a drop
+		elif s >= edge + BODY_RADIUS + 0.25 and _fits(o + dn * s + Vector3.UP * yr):
+			d = s
+			hl = yr
+			break
+		s += 0.35
+	if h < 0.45 or h > JUMP_MAX:
+		return {}
+	return {"f": f, "h": h, "edge": edge, "d": d, "hl": hl, "brk": brk}
+
+
+## Height of the first surface down from above at distance s along dn from her feet; INF: none.
+func _surface(dn: Vector3, s: float, mask: int, depth := 3.5) -> float:
+	var p := global_position + dn * s
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * (JUMP_MAX + 0.2), p + Vector3.DOWN * depth, mask)
+	q.exclude = [get_rid()]
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return INF
+	return float(hit["position"].y - global_position.y)
+
+
+## Both sides, 0.6 m off her line at knee height, hit the same thing within a metre past f: a wall-like obstacle.
+func _wide(dn: Vector3, f: float, mask: int) -> bool:
+	var side := Vector3(-dn.z, 0.0, dn.x)
+	var space := get_world_3d().direct_space_state
+	for sg: float in [-1.0, 1.0]:
+		var o := global_position + side * (0.6 * sg) + Vector3.UP * 0.35
+		var q := PhysicsRayQueryParameters3D.create(o, o + dn * (f + 1.0), mask)
+		q.exclude = [get_rid()]
+		if space.intersect_ray(q).is_empty():
+			return false
+	return true
+
+
+func _is_breakable(hit: Dictionary) -> bool:
+	var col = hit["collider"]
+	return col is CollisionObject3D and (col.collision_layer & Game.LAYER_BREAKABLE) != 0
+
+
+## Room for the body with her feet at p (no house, nothing solid in the capsule).
+func _fits(p: Vector3) -> bool:
+	var map_b: MapBuilder = Game.map as MapBuilder
+	# lifted off the roof top: a point exactly on it counts as inside the house
+	if map_b != null and map_b.in_building(p + Vector3.UP * 0.2, BODY_RADIUS):
+		return false
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = body_capsule()
+	q.transform = Transform3D(Basis(), p + Vector3.UP * (BODY_HEIGHT * 0.5 + 0.08))
+	q.collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	q.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
+
+## Time to rise past the top of an obstacle of height h (with clearance clear): the first part of the flight.
+func _rise_time(h: float, clear: float) -> float:
+	var vy := sqrt(40.0 * (h + clear))
+	var root := sqrt(maxf(vy * vy - 40.0 * (h + 0.06), 0.0))
+	return (vy - root) / 20.0
+
+
+## One flight over the obstacle (or onto/beyond it). The height is ballistic (gravity 20); the horizontal
+## distance is in three parts: [0, t1] 0..s1 (not nearer to the face than s1 before the rise), [t1, t2] s1..s2
+## (over the obstacle, past its far face at t2), [t2, T] s2..d (down to the landing). Keys: vy, T, t1, t2,
+## s1, s2, d, hl, onto, v1, v2, v3, h, clear. {} when no clearance fits.
+func _flight_fit(dn: Vector3, f: float, edge: float, h: float, d: float, hl: float, onto: bool, v: float, clear: float) -> Dictionary:
+	var s1 := maxf(f - BODY_RADIUS - 0.03, 0.0)
+	var c := h + 0.06   # the feet over the top
+	var top := maxf(h, hl) if onto else h
+	var cl := clear
+	while cl <= MAX_CLEAR + 0.001:
+		var H := top + cl
+		var vy := sqrt(40.0 * H)
+		var T := vy / 20.0 + sqrt(2.0 * (H - hl) / 20.0)
+		var root := sqrt(maxf(vy * vy - 40.0 * c, 0.0))
+		var t1 := (vy - root) / 20.0
+		var t2 := T if onto else (vy + root) / 20.0
+		# part 1 at the run speed (or slower: a take-off from a stand, or closer than a run-rise); she is at v1 * t1 <= s1
+		var v1 := minf(s1 / maxf(t1, 0.01), v if v > 0.0 else 6.0)
+		var s1e := v1 * t1
+		# past the far face by t2, and never slower than she ran
+		var s2 := d if onto else maxf(edge + BODY_RADIUS + 0.03, s1e + v * (t2 - t1))
+		var dd := d if onto else maxf(d, s2 + v * (T - t2))
+		var v2 := (s2 - s1e) / maxf(t2 - t1, 0.01)
+		var v3 := 0.0 if onto else (dd - s2) / maxf(T - t2, 0.01)
+		if v2 <= MAX_JUMP_VH:
+			var p := {"vy": vy, "T": T, "t1": t1, "t2": t2, "s1": s1e, "s2": s2, "d": dd, "hl": hl, "onto": onto,
+				"v1": v1, "v2": v2, "v3": v3, "h": h, "clear": cl}
+			if _flight_free(dn, p):
+				return p
+		cl += 0.15
+	return {}
+
+
+## On top of the obstacle: the farthest landing (within 2 m of the face) where a body fits on a roof.
+func _flight_top(dn: Vector3, f: float, edge: float, h: float, v: float, clear: float) -> Dictionary:
+	var solid := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	for x: float in [2.0, 1.6, 1.2, 0.9]:
+		var dx: float = f + x
+		var hx := _surface(dn, dx, solid)
+		if hx == INF or hx <= 0.5 or hx > JUMP_MAX or not _fits(global_position + dn * dx + Vector3.UP * hx):
+			continue
+		var p := _flight_fit(dn, f, edge, h, dx, hx, true, v, clear)
+		if not p.is_empty():
+			return p
+	return {}
+
+
+## The flight over an obstacle at distance f with its top h: through (landing at d on the ground at hl) first,
+## then on top. d < 0: there is no landing beyond it (on top only). {} when neither fits.
+func _plan_flight(dn: Vector3, f: float, edge: float, h: float, d: float, hl: float, v: float, clear: float) -> Dictionary:
+	if d >= 0.0:
+		var p := _flight_fit(dn, f, edge, h, d, hl, false, v, clear)
+		if not p.is_empty():
+			return p
+	return _flight_top(dn, f, edge, h, v, clear)
+
+
+## Along the flight at time t (distance from the take-off, along dn).
+func _flight_s(p: Dictionary, t: float) -> float:
+	if t < float(p["t1"]):
+		return float(p["v1"]) * t
+	if t < float(p["t2"]):
+		return float(p["s1"]) + float(p["v2"]) * (t - float(p["t1"]))
+	return float(p["s2"]) + float(p["v3"]) * (t - float(p["t2"]))
+
+
+## The body's capsule at 7 points of the flight (not the start and the end), and the landing: the ground at hl
+## and room for the body there.
+func _flight_free(dn: Vector3, p: Dictionary) -> bool:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = body_capsule()
+	q.collision_mask = Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	q.exclude = [get_rid()]
+	var lift := Vector3.UP * (BODY_HEIGHT * 0.5)
+	var T: float = p["T"]
+	for k in range(1, 8):
+		var t := T * k / 8.0
+		var s := _flight_s(p, t)
+		var y := float(p["vy"]) * t - 10.0 * t * t
+		q.transform = Transform3D(Basis(), global_position + dn * s + Vector3.UP * y + lift)
+		if not space.intersect_shape(q, 1).is_empty():
+			return false
+	var d := float(p["d"])
+	var yl := _surface(dn, d, Game.LAYER_WORLD | Game.LAYER_VEHICLE, 4.5)
+	if yl == INF or absf(yl - float(p["hl"])) > 0.3:
+		return false
+	return _fits(global_position + dn * d + Vector3.UP * yl)
+
+
+## A roof's edge (no floor 0.5 m ahead) with a free place below: a small hop off it, no obstacle.
+func _roof_drop(dn: Vector3, dist: float) -> Dictionary:
+	var solid := Game.LAYER_WORLD | Game.LAYER_VEHICLE
+	var ahead := _surface(dn, 0.5, solid, 6.0)   # deep enough to see the roof itself (her feet are at its level)
+	if ahead != INF and ahead > -0.5:
+		return {}
+	var v := clampf((dist - 1.0) / 0.9, 1.5, maxf(speed * pace * slow, 3.0))   # down by him, not past him
+	for dd: float in [1.0, 1.5, 2.0, 2.5, 3.0]:
+		var hl := _surface(dn, dd, solid, 6.0)
+		if hl == INF or hl > -0.5:
+			continue
+		var p := _flight_fit(dn, BODY_RADIUS + 0.03, 0.5, 0.0, dd, hl, false, v, 0.35)
+		if not p.is_empty():
+			return p
+	return {}
+
+
+## Start of the crouch before a high jump: she stops by the obstacle, then flies from where she stands.
+func _start_prep(dn: Vector3) -> void:
+	state = S.PREP
+	_state_t = 0.0
+	_prep_t = 0.0
+	_jump_dir = dn
+	_prep_dur = lerpf(0.28, 0.6, clampf((float(_prof["h"]) - NECK) / (JUMP_MAX - NECK), 0.0, 1.0))
+	Audio.play_at("granny_jump", global_position, -4.0, 0.1)
+
+
+func _prep(delta: float) -> float:
+	velocity.x = lerpf(velocity.x, 0.0, delta * 6.0)
+	velocity.z = lerpf(velocity.z, 0.0, delta * 6.0)
+	_face(_jump_dir, delta * 12.0)
+	_prep_t += delta
+	if _prep_t < _prep_dur:
+		return 0.0
+	var plan := {}
+	if not _prof.is_empty():
+		plan = _plan_now(_jump_dir, 0.0, 0.6)
+	if plan.is_empty():
+		state = S.CHASE
+		_prof = {}
+		_give_up()
+		return 0.0
+	_take_off(_jump_dir, plan, false)
+	return 0.0
+
+
+## Takes off on a flight plan: the vertical speed is the plan's, gravity does the rest.
+func _take_off(dn: Vector3, p: Dictionary, low: bool) -> void:
+	_plan = p
+	state = S.VAULT
+	_state_t = 0.0
+	_jump_dir = dn
+	_jump_t = 0.0
+	_jump_T = float(p["T"])
+	_jump_low = low
+	_jump_settle = 0.0
+	jumps += 1
+	var v1 := float(p["v1"])
+	velocity = Vector3(dn.x * v1, float(p["vy"]), dn.z * v1)
+	var land := global_position + dn * float(p["d"])
+	land.y = global_position.y + float(p["hl"])
+	last_jump = {"h": p["h"], "prep": 0.0 if low else _prep_dur, "onto": p["onto"], "from": global_position, "to": land}
+	if low:
+		Audio.play_at("granny_jump", global_position, -12.0, 0.1)
+
+
+## Horizontal speed of the current part of the flight.
+func _seg_speed(t: float) -> float:
+	if t < float(_plan["t1"]):
+		return float(_plan["v1"])
+	if t < float(_plan["t2"]):
+		return float(_plan["v2"])
+	return float(_plan["v3"])
+
+
+func _vault(delta: float) -> float:
+	if _jump_settle > 0.0:
+		_jump_settle -= delta
+		velocity.x = lerpf(velocity.x, 0.0, delta * 12.0)
+		velocity.z = lerpf(velocity.z, 0.0, delta * 12.0)
+		if _jump_settle <= 0.0:
+			state = S.CHASE
+		return 0.0
+	_jump_t += delta
+	var seg := _seg_speed(_jump_t)
+	velocity.x = _jump_dir.x * seg
+	velocity.z = _jump_dir.z * seg
+	_face(_jump_dir, delta * 6.0)
+	_grab((target.global_position - global_position) * Vector3(1, 0, 1))
+	if state != S.VAULT:
+		return seg   # shouldered aside
+	if (is_on_floor() and _jump_t > maxf(float(_plan["t1"]), 0.1)) or _jump_t > _jump_T + 0.5:
+		_land()
+	return seg
+
+
+## Down: on the floor after the rise (over the obstacle, or on top of it), or the flight's time is out.
+func _land() -> void:
+	var on := is_on_floor()
+	if on and bool(_plan["onto"]) and global_position.y > float(last_jump["to"].y) - 0.4:
+		_roof = true
+		_roof_y = global_position.y
+		_roof_still = 0.0
+		_roof_age = 0.0
+	elif on and _roof and global_position.y > _roof_y:
+		_roof_y = global_position.y   # a higher roof
+		_roof_age = 0.0
+	if on and not _jump_low:
+		_jump_settle = 0.22   # a short crouch on the landing
+	else:
+		state = S.CHASE
+
+
+## Timers and the roof (the states themselves run in _prep and _vault).
+func _jump_tick(delta: float) -> void:
+	_pause_t = maxf(_pause_t - delta, 0.0)
+	_choose_t = maxf(_choose_t - delta, 0.0)
+	if state != S.PREP and state != S.VAULT:
+		_jump_settle = 0.0
+	if _roof:
+		_roof_age += delta
+		if is_on_floor() and global_position.y < _roof_y - 0.4:
+			_roof = false   # down on the ground (a drop off the edge lands at least 0.5 m lower)
+		elif is_on_floor() and Vector2(velocity.x, velocity.z).length() < 0.5:
+			_roof_still += delta
+			if _roof_still > 3.0:
+				# stuck up there: by the path again, it leads off the nearest edge
+				_roof = false
+				_straight = false
+		else:
+			_roof_still = 0.0
+
+
+## Back to plain running (a resume after a fall, or a fresh start).
+func _jump_reset() -> void:
+	_straight = false
+	_roof = false
+	_jump_settle = 0.0
+	_pause_t = 0.0
+	_judge_t = 0.0
+	_prof = {}
+	if state == S.PREP or state == S.VAULT:
+		state = S.CHASE
+
+
+## Jump pose by state, blended in by _jump_pose: [lean, body drop, leg swing, reach left arm, reach right arm].
+func _jump_target(s: float) -> Array:
+	if _jump_settle > 0.0:
+		var k := _jump_settle / 0.22
+		return [0.5 * k, -0.28 * k, 0.5 * k, -0.4, -0.4]
+	if state == S.PREP:
+		var kp := clampf(_state_t / maxf(_prep_dur, 0.01), 0.0, 1.0)
+		return [0.6 + 0.3 * kp, -0.33 * kp + _twitch.y * 0.02 * kp, 0.45 * kp, 0.9 + 0.1 * s, 0.9 + 0.1 * s]
+	var p := clampf(_jump_t / maxf(_jump_T, 0.01), 0.0, 1.0)
+	if _jump_low:
+		# a short nod, legs tucked forward, one arm up
+		return [0.3 * sin(PI * p), 0.0, 0.75, -2.8, -1.0]
+	# high: stretched on the way up, tucked at the top, legs forward on the way down
+	return [lerpf(-0.3, 0.2, smoothstep(0.25, 0.55, p)), 0.0, lerpf(-0.6, 0.9, smoothstep(0.45, 0.75, p)), -2.9, -2.9]
+
+
 # ------------------------------------------------------------------ procedural animation
 
 func _animate(delta: float, hspeed: float) -> void:
@@ -1037,6 +1612,13 @@ func _animate(delta: float, hspeed: float) -> void:
 		_duck = move_toward(_duck, low, delta * 8.0)
 		lean += 0.9 * _duck
 		body_y -= 0.25 * _duck
+	# the jump pose blends in and out, so it flows from the run and back
+	var jt: Array = []
+	_jump_pose = move_toward(_jump_pose, 1.0 if (state == S.PREP or state == S.VAULT) else 0.0, delta * 6.0)
+	if _jump_pose > 0.0:
+		jt = _jump_target(s)
+		lean = lerpf(lean, jt[0], _jump_pose)
+		body_y = lerpf(body_y, jt[1], _jump_pose)
 	if legs == 1:
 		_hop += delta * 7.0
 		body_y += absf(sin(_hop)) * 0.25 - 0.05
@@ -1076,6 +1658,8 @@ func _animate(delta: float, hspeed: float) -> void:
 				swing = -0.9 * sgn
 			if sit:
 				swing = SIT_LEG + 0.05 * sgn
+			if _jump_pose > 0.0:
+				swing = lerpf(swing, jt[2], _jump_pose)
 			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
 		if parts.has(arm):
 			var ar: Transform3D = rest[arm]
@@ -1106,6 +1690,8 @@ func _animate(delta: float, hspeed: float) -> void:
 				# hands on the knees, fidgeting
 				reach = SIT_ARM + 0.08 * sin(_phase * 0.7 + sgn)
 				side_flail = sgn * 0.12
+			if _jump_pose > 0.0:
+				reach = lerpf(reach, jt[3 + side], _jump_pose)
 			parts[arm].transform = Transform3D(Basis.from_euler(Vector3(reach, 0, side_flail)) * ar.basis, ar.origin)
 	if legs == 0:
 		_settle_crawl(delta)

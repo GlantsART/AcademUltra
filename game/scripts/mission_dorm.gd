@@ -439,6 +439,7 @@ func _spawn_one(base: float) -> bool:
 			continue
 		var g := director.spawn_granny(s)
 		g.arena = true
+		g.can_jump = false   # the unseen navigation walls, the barricade and the minigun keep her balance
 		var to := _spawn_from - s
 		g.rotation.y = atan2(to.x, to.z) + PI
 		return true
@@ -599,6 +600,7 @@ func _bus_unload(delta: float) -> void:
 		var p: Vector3 = bus.global_transform * (BUS_DOORS[bus_grannies.size() % BUS_DOORS.size()] as Vector3)
 		var s := director._snap_nav(p)
 		var g := director.spawn_arena_granny(s if s != Vector3.INF and s.distance_to(p) < 3.0 else p)
+		g.can_jump = false
 		var out := bus.global_basis.x
 		g.rotation.y = atan2(out.x, out.z) + PI
 		bus_grannies.append(g)
