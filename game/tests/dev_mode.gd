@@ -134,6 +134,15 @@ func level() -> void:
 	p.kill("granny")
 	check(p.is_invulnerable() and not p.is_dead, "god mode: kill does nothing")
 	Game.dev.god = false
+	# a flight begun in a slide: the slide's sound and snow stop at once
+	p._sliding = true
+	p._update_slide_fx(0.1)
+	check(p._slide_loop.playing, "the slide is heard")
+	Game.dev.fly = true
+	await phys(2)
+	check(not p._sliding and not p._slide_loop.playing and p._slide_fx.all(func(f): return not f.emitting), "flight begun in a slide: no slide sound or snow")
+	Game.dev.fly = false
+	await phys(2)
 	# flight along the view, Space up
 	var start := p.global_position
 	Game.dev.fly = true
@@ -184,6 +193,9 @@ func level() -> void:
 	p.dash_charges = 0.0
 	await phys(2)
 	check(p.dash_charges == float(Player.DASH_CHARGES), "endless dash: charges are full")
+	p.dash_charges = 0.0
+	p._ride_swerve(0.0, 0.0)
+	check(p.dash_charges == float(Player.DASH_CHARGES), "endless dash: full on the scooter too")
 	Game.dev.endless_dash = false
 	await endless_ammo()
 	# random grannies off: no ambient, avenue or ride spawns

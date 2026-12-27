@@ -920,6 +920,7 @@ func _switch_flight(on: bool) -> void:
 	_air_carry = false
 	_dash_super = false
 	_dash_blast = false
+	_stop_move_fx()   # flight does not run _update_slide_fx
 	velocity = Vector3.ZERO
 	# standing up where there is room; the body mask comes back (flight sets 0 per tick for noclip)
 	if on and _crouched and _can_stand():
@@ -1073,6 +1074,8 @@ func _ride_step(delta: float) -> void:
 ## no granny can take him. Uses a dash charge; the charges come back as on foot.
 func _ride_swerve(delta: float, steer: float) -> void:
 	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
+	if Game.cheat(&"endless_dash"):
+		dash_charges = float(DASH_CHARGES)
 	_swerve_v = _swerve_v.move_toward(Vector3.ZERO, SWERVE_DECAY * delta)
 	if not controls_enabled or not Input.is_action_just_pressed("dash") or dash_charges < 1.0:
 		return
