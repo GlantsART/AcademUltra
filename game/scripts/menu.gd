@@ -91,6 +91,8 @@ func _ready() -> void:
 		for state in ["focus","normal","hover","pressed","disabled"]:
 			b.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		b.disabled = i == 1 and not can_continue
+		if b.disabled:   # the keyboard passes it by
+			b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_ARROW if b.disabled else Control.CURSOR_POINTING_HAND
 		if not b.disabled:
 			b.mouse_entered.connect(_hover.bind(b))
@@ -160,7 +162,7 @@ func _back() -> void:
 		d.visible = true
 	for child in stage.get_children():
 		if child is Button:
-			child.focus_mode = Control.FOCUS_ALL
+			child.focus_mode = Control.FOCUS_NONE if child.disabled else Control.FOCUS_ALL
 	page.queue_free()
 	page = null
 	if resume_mode:
@@ -225,10 +227,10 @@ static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
 	var melt := func() -> void:
 		var goal := 1.0 if b.has_focus() or b.is_hovered() else 0.0
 		var now: float = mat.get_shader_parameter("frost")
-		if goal == now:
-			return
 		if body.has_meta("melt"):
 			(body.get_meta("melt") as Tween).kill()
+		if goal == now:
+			return
 		var tw := body.create_tween()
 		body.set_meta("melt",tw)
 		tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("frost",v),now,goal,0.35 if goal > now else 0.25)

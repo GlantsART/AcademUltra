@@ -69,6 +69,29 @@ var _twinkles: Array = []
 static var _glow: GradientTexture2D
 
 
+## Coloured polygons collected into one triangle list: one draw call instead of one for every polygon.
+class Batch extends RefCounted:
+	var points := PackedVector2Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+
+	func add(polygon: PackedVector2Array, color: Color, convex := false) -> void:
+		var first := points.size()
+		if convex:
+			for k in range(1, polygon.size() - 1):
+				indices.append_array([first, first + k, first + k + 1])
+		else:
+			for i in Geometry2D.triangulate_polygon(polygon):
+				indices.append(first + i)
+		points.append_array(polygon)
+		for i in polygon.size():
+			colors.append(color)
+
+	func draw(canvas: CanvasItem) -> void:
+		if not indices.is_empty():
+			RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), indices, points, colors)
+
+
 ## One drawing node: static shapes, plus an optional painter that runs every redraw.
 class Layer extends Node2D:
 	var shapes: Array = []   # [points, color]
@@ -77,8 +100,10 @@ class Layer extends Node2D:
 	var clock := 0.0
 
 	func _draw() -> void:
+		var batch := Batch.new()
 		for shape in shapes:
-			draw_colored_polygon(shape[0], shape[1])
+			batch.add(shape[0], shape[1])
+		batch.draw(self)
 		for line in lines:
 			draw_polyline(line[0], line[1], line[2])
 		if painter.is_valid():
@@ -147,6 +172,7 @@ static func wire(canvas: CanvasItem, points: PackedVector2Array, size := 1.0) ->
 static func bulbs(canvas: CanvasItem, points: PackedVector2Array, time: float, size := 1.0) -> void:
 	var tex := glow_texture()
 	var spots := _bulb_points(_wire_path(points), 38.0 * size)
+	var glass := Batch.new()
 	for i in spots.size():
 		var p: Vector2 = spots[i]
 		var c: Color = Palette.BULBS[i % Palette.BULBS.size()]
@@ -154,10 +180,11 @@ static func bulbs(canvas: CanvasItem, points: PackedVector2Array, time: float, s
 		var mid := p + Vector2(0, 7.0) * size
 		canvas.draw_texture_rect(tex, _square(mid, 70.0 * size), false, Color(c.r, c.g, c.b, 0.07 * lit))
 		canvas.draw_texture_rect(tex, _square(mid, 24.0 * size), false, Color(c.r, c.g, c.b, 0.6 * lit))
-		canvas.draw_colored_polygon(_at(p, SOCKET_BOX, size), SOCKET)
-		canvas.draw_colored_polygon(_at(p, BULB_LEFT, size), _tint(c, lit * 0.5))
-		canvas.draw_colored_polygon(_at(p, BULB_RIGHT, size), _tint(c, lit))
-		canvas.draw_colored_polygon(_at(p, BULB_SHINE, size), Color(1, 1, 1, 0.5 * lit))
+		glass.add(_at(p, SOCKET_BOX, size), SOCKET, true)
+		glass.add(_at(p, BULB_LEFT, size), _tint(c, lit * 0.5), true)
+		glass.add(_at(p, BULB_RIGHT, size), _tint(c, lit), true)
+		glass.add(_at(p, BULB_SHINE, size), Color(1, 1, 1, 0.5 * lit), true)
+	glass.draw(canvas)
 
 
 ## Dense polyline of the wire through the anchor points: smooth between the hooks, each span sags.
@@ -268,12 +295,14 @@ func _paint_tree(canvas: CanvasItem, t: float) -> void:
 	var tex := glow_texture()
 	var pulse := 0.8 + 0.2 * sin(t * 1.6)
 	canvas.draw_texture_rect(tex, _square(STAR, 40.0), false, Color(gold.r, gold.g, gold.b, 0.5 * pulse))
+	var sparks := Batch.new()
 	for i in _twinkles.size():
 		var p: Vector2 = _twinkles[i][0]
 		var c: Color = Palette.BULBS[_twinkles[i][1]]
 		var blink := 0.5 + 0.5 * sin(t * (1.1 + 0.3 * i) + i * 2.3)
 		canvas.draw_texture_rect(tex, _square(p, 8.0), false, Color(c.r, c.g, c.b, 0.6 * blink))
-		canvas.draw_colored_polygon(_at(p, DIAMOND, 0.8 + 0.4 * blink), c.lerp(Color.WHITE, 0.3 * blink))
+		sparks.add(_at(p, DIAMOND, 0.8 + 0.4 * blink), c.lerp(Color.WHITE, 0.3 * blink), true)
+	sparks.draw(canvas)
 
 
 # ---- title caps and icicles (front) ----

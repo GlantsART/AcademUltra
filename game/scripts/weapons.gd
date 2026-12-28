@@ -202,6 +202,7 @@ func _cancel_animation() -> void:
 		special.stop()
 	_cancel_inspect(false)
 	_swing_t = -1.0
+	_knife_n = 0
 	_reload_t = -1.0
 	_pump_t = -1.0
 	_fire_queued = false
@@ -253,6 +254,8 @@ func equip_special(item: int) -> void:
 ## The left hand goes to the handlebar (on) or back to the pump (off); the shotgun comes out if the AK was in hand.
 func set_one_handed(on: bool) -> void:
 	one_handed = on
+	if on:
+		_cancel_inspect(false)
 	if on and current != 0:
 		_cancel_animation()
 		models[current].visible = false
@@ -639,7 +642,7 @@ func _knife_step(delta: float, may: bool) -> void:
 		_knife_idle += delta
 	if not may or _swing_t >= 0.0 or _cooldown > 0.0 or _switch_t > 0.0:
 		return
-	if _fire_queued or Input.is_action_pressed("fire"):
+	if _fire_queued or Input.is_action_pressed("fire") or Input.is_action_just_pressed("fire"):
 		_knife_start()
 
 
@@ -684,8 +687,8 @@ func _knife_hit() -> void:
 		var g = h[1]
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
-		# a thrust goes through an arm held in front of the body
-		var part: String = "Torso" if thrust and String(h[2]).begins_with("Arm") else h[2]
+		# a thrust goes through an arm held in front of the body (not in the revenge: there the arms are the task)
+		var part: String = "Torso" if thrust and not player.rage and String(h[2]).begins_with("Arm") else h[2]
 		g.take_hit(part, dmg, h[3], h[4])
 		if thrust:
 			g.knockback(h[3], 3.0)
@@ -776,7 +779,7 @@ func _blend_out(m: Node3D, rig: Rig) -> void:
 	var k := smoothstep(0.0, 1.0, 1.0 - _inspect_out / BLEND)
 	m.transform = _pose_prev.interpolate_with(m.transform, k)
 	if rig and rig.hand:
-		rig.hand.transform = _hand_prev.interpolate_with(rig.hand.transform, k)
+		rig._place(_hand_prev.interpolate_with(rig.hand.transform, k), rig._fingers)   # the sleeve goes along
 
 
 ## The knife in hand: the root pose (rest, swing, inspection or draw), the hand and blade of the inspection, and the

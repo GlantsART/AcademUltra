@@ -333,7 +333,7 @@ func _run() -> void:
 	await _tap(KEY_R)
 	_check(_w._reload_t < 0.0 and not _w._reload_queued and _w.mags[KNIFE] == 0, "R does not start or queue a reload with the knife")
 
-	# 10. Inspection (T): it starts with the weapon ready, a second T does not restart it, it ends in about 3.4 s.
+	# 10. Inspection (T): it starts with the weapon ready, a second T does not restart it, it ends in about 3.85 s.
 	await _wait_until(_can_swing, 200)
 	var t_start := _ticks
 	await _tap(KEY_T)
@@ -344,7 +344,7 @@ func _run() -> void:
 	_check(_w._inspect_t >= t_mid, "a second T does not restart the inspection", "%.2f -> %.2f" % [t_mid, _w._inspect_t])
 	await _wait_until(func() -> bool: return _w._inspect_t < 0.0, 400)
 	var dur := float(_ticks - t_start) / Engine.physics_ticks_per_second
-	_check(_w._inspect_t < 0.0 and dur > 2.9 and dur < 3.9, "the knife inspection ends on its own, about 3.4 s", "%.2f s" % dur)
+	_check(_w._inspect_t < 0.0 and dur > 3.7 and dur < 4.1, "the knife inspection ends on its own, about 3.85 s", "%.2f s" % dur)
 
 	# 11. A swing interrupts an inspection at once; T during a swing does nothing.
 	await _wait_until(_can_swing, 200)
@@ -423,6 +423,39 @@ func _run() -> void:
 	await _tap(KEY_3)
 	await _wait_until(func() -> bool: return _w._switch_t <= 0.0, 60)
 
-	# 15. Back on the knife with nothing going on.
+	# 15. The scooter, holstering and F end an inspection under way; every part is back in its place.
+	for gun in 2:
+		var info: Dictionary = _w._parts[gun]
+		var rig = _w._rigs[gun]
+		for how in ["scooter", "holster", "F"]:
+			await _tap([KEY_1, KEY_2][gun])
+			await _wait_until(func() -> bool: return _w._switch_t <= 0.0, 60)
+			await _tap(KEY_T)
+			await _step(118)   # the shotgun: the thumb in the port; the AK: the magazine before the eyes
+			var under_way: bool = _w._inspect_t > 1.5
+			match how:
+				"scooter": _w.set_one_handed(true)
+				"holster": _w.set_holstered(true)
+				"F": _key(KEY_F, true)
+			await _step(2)
+			var parts_home: bool = rig.hand.transform.is_equal_approx(rig._rest)
+			if info.has("pump"):
+				parts_home = parts_home and info["pump"].position.is_equal_approx(info["pump_rest"])
+			if info.has("mag"):
+				parts_home = parts_home and rig.item.transform.is_equal_approx(rig._item_rest) and rig.item.visible
+			_check(under_way and _w._inspect_t < 0.0 and parts_home, "%s ends the inspection of gun %d, its parts are in place" % [how, gun],
+				"under way %s, inspect %.2f, home %s" % [under_way, _w._inspect_t, parts_home])
+			if how == "scooter":
+				_w.set_one_handed(false)
+			elif how == "holster":
+				_w.set_holstered(false)
+			else:
+				_key(KEY_F, false)
+				await _wait_until(func() -> bool: return not _w._holstered, 240)
+			await _wait_until(func() -> bool: return _w._switch_t <= 0.0, 60)
+	await _tap(KEY_3)
+	await _wait_until(func() -> bool: return _w._switch_t <= 0.0, 60)
+
+	# 16. Back on the knife with nothing going on.
 	_check(_w.current == KNIFE and _w._swing_t < 0.0 and _w._inspect_t < 0.0, "back on the knife with nothing going on")
 	_finish(0 if _failed.is_empty() else 1)
