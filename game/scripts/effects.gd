@@ -20,8 +20,9 @@ const MARK_PELLET := 1
 const MARK_CUT := 2
 const MARK_STAB := 3
 const MARK_VARIANTS := 3
-const MARK_DEPTH := 0.4         # decal box depth along the normal (m); the visible trunks and car bodies stand up to ~0.25 m out of their colliders
-const MARK_LIFT := 0.1          # box centre above the hit point along the normal: reaches -0.1 .. +0.3 m
+const MARK_DEPTH := 0.8         # decal box depth along the normal (m): the visible trunks and car bodies stand up to ~0.3 m out of or behind
+                                # their colliders; what faces away from the hit is left out by normal_fade
+const MARK_LIFT := 0.0          # box centre above the hit point along the normal
 const MARK_FADE_BEGIN := 35.0   # from this distance (m) a mark fades; gone 10 m further
 const BULLET_SIZE := 0.2        # decal width of a bullet hole (m): the hole itself is ~6 cm, seen from 5-10 m
 const PELLET_SIZE := 0.09       # a pellet: the hole is ~3.5 cm
