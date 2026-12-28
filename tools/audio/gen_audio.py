@@ -353,65 +353,6 @@ def sword_slash():
     add(x, thud(n, 265, 64, 0.018, 0.034, 0.58, r, 1300), 0.068, 0.96)
     return reverb(np.tanh(x * 1.5), 0.35, 0.055, seed=929)
 
-def _knife_swing(i):
-    """Fast air pass of a blade, no impact. Two heights so the repeats don't sound identical."""
-    r = rngs(600 + i); n = N(0.30); t = T(n)
-    lo, hi, whi = ((1300, 3300, 1900), (800, 2100, 1200))[i - 1]
-    env = np.exp(-((t - 0.11) / 0.065) ** 2)
-    air = sweep(white(n, r), "bp", lo, hi, 10, 1.5, curve=lambda u: u ** 0.7)
-    whistle = sine_f(whi * (1 - 0.45 * np.clip(t / 0.2, 0, 1))) * 0.06
-    return env * (air * 1.6 + whistle)
-
-def knife_draw():
-    """Steel sliding out of the sheath (stick-slip scrape), then a short ring as the blade clears the mouth."""
-    r = rngs(610); n = N(0.45); t = T(n)
-    scrape = sweep(white(n, r), "bp", 1400, 4200, 10, 1.6, curve=lambda u: u ** 0.8)
-    stick = 0.6 + 0.4 * np.sin(2 * np.pi * (34 + 6 * t / 0.36) * t)
-    env = np.minimum(1, t / 0.03) * np.clip((0.36 - t) / 0.06, 0, 1)
-    y = scrape * stick * env * 0.9
-    m = N(0.14); tr = T(m)
-    ring = metal_hit((2300, 3700, 5400), (0.05, 0.035, 0.02), m, r, 0.3, (3000, 9000), 0.004, [0.6, 0.4, 0.25])
-    add(y, ring * np.clip((0.14 - tr) / 0.03, 0, 1) * 0.5, 0.30)
-    return y
-
-def knife_flip():
-    """Light metal rustle of a spinning blade, accelerating then easing, and a quiet grip click."""
-    r = rngs(620); buf = np.zeros(N(0.30)); K = 18
-    add(buf, bp(white(N(0.30), r), 1800, 7000) * np.sin(np.pi * np.clip(T(N(0.30)) / 0.28, 0, 1)) ** 2 * 0.12, 0.0)
-    for k in range(1, K + 1):
-        m = N(0.006)
-        tick = bp(white(m, r), 2500, 9000) * np.hanning(m)
-        add(buf, tick, 0.26 * (k / K) ** 1.4, r.uniform(0.4, 1.0) * 0.6)
-    add(buf, _clack(r, 0.05, (2800, 4100), 0.45), 0.25)
-    return buf
-
-def knife_wall():
-    """Steel hits concrete: a bright, short strike with a small ring and a bit of grit."""
-    r = rngs(630); n = N(0.35); t = T(n)
-    strike = metal_hit((1500, 2750, 4300, 6400), (0.05, 0.035, 0.022, 0.012), n, r, 0.55, (1800, 9000), 0.003,
-                       [0.8, 0.5, 0.3, 0.15])
-    body = thud(n, 210, 70, 0.008, 0.03, 0.5, r, 1100) * 0.7
-    grit = bp(white(n, r), 900, 4200) * np.exp(-t / 0.012) * 0.5
-    return sat(strike + body + grit, 1.3)
-
-def ice_freeze():
-    """Ice setting: a soft crunch of tiny clicks rising in pitch, then a faint glassy ring. Quiet, not sharp."""
-    r = rngs(640); n = N(0.55); buf = np.zeros(n); K = 42
-    for k in range(K):
-        tk = 0.03 + 0.37 * (k / (K - 1)) ** 0.9 + r.uniform(-0.006, 0.006)
-        f = 1500 + 2600 * (k / (K - 1)) + r.uniform(-150, 150)
-        m = N(0.014); t = T(m)
-        ping = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.0045)
-        grit = bp(white(m, r), 2500, 8000) * np.exp(-t / 0.0025) * 0.5
-        env = np.minimum(1, t / 0.0008) * np.clip((0.014 - t) / 0.003, 0, 1)
-        add(buf, (ping * 0.6 + grit) * env * r.uniform(0.45, 0.8) * (0.8 + 0.2 * k / K), tk)
-    d = 0.22; m = N(d); t = T(m); f = 2349.0
-    ring = (np.sin(2 * np.pi * f * t) * np.exp(-t / 0.10) + 0.35 * np.sin(2 * np.pi * f * 2.76 * t) * np.exp(-t / 0.05)
-            + 0.12 * np.sin(2 * np.pi * f * 5.4 * t) * np.exp(-t / 0.025))
-    ring *= np.minimum(1, t / 0.002) * np.clip((d - t) / 0.06, 0, 1) * 0.35
-    add(buf, ring, 0.33)
-    return lp(buf, 7000, 2)
-
 def shotgun_shot():
     r = rngs(102); n = N(0.95); t = T(n)
     crack = hp(white(n, r), 1200) * np.exp(-t / 0.009) * 1.6
@@ -1463,8 +1404,6 @@ LOOPS = {"granny_mutter_loop", "siren_loop", "car_engine_loop", "wind_loop", "sl
 def registry():
     reg = {
         "sword_slash": sword_slash,
-        "knife_swing_1": lambda: _knife_swing(1), "knife_swing_2": lambda: _knife_swing(2),
-        "knife_draw": knife_draw, "knife_flip": knife_flip, "knife_wall": knife_wall, "ice_freeze": ice_freeze,
         "bone_crack": bone_crack, "rage_breath_loop": rage_breath_loop,
         "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
         "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,

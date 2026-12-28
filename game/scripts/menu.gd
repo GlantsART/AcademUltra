@@ -20,8 +20,6 @@ var frost := PackedFloat32Array([0,0,0,0,0])
 var _buttons: Array[Button] = []
 var _decor: Array = []
 var _black: ColorRect
-var _chosen := -1
-var _opened := false
 
 ## The command line level starts on the first menu visit of this launch only: after a victory the menu must show.
 static var _launch_level_done := false
@@ -101,7 +99,7 @@ func _ready() -> void:
 		stage.add_child(b)
 		_buttons.append(b)
 		if i == 0:
-			b.grab_focus()
+			b.grab_focus(true)   # for the arrow keys; it does not look chosen yet
 	# the theme goes on through the difficulty screen and back, it does not restart
 	Audio.play_music_continue("menu_theme",true,-12)
 
@@ -119,22 +117,20 @@ func _resize() -> void:
 func _process(dt: float) -> void:
 	if _buttons.is_empty():
 		return
-	# the chosen button (mouse or keyboard focus) freezes; nothing does while a panel is open
+	# the button under the mouse, or the one reached with the keys (its focus is not a hidden one), freezes
 	var chosen := -1
-	if not page and focus:
-		chosen = _buttons.find(focus)
+	if not page:
+		chosen = _buttons.find_custom(func(b: Button) -> bool: return b.has_focus(true))
+		if chosen < 0:
+			chosen = _buttons.find_custom(func(b: Button) -> bool: return b.is_hovered() and not b.disabled)
 	for i in frost.size():
 		var goal := 1.0 if i == chosen else 0.0
 		frost[i] = move_toward(frost[i], goal, dt / (0.35 if goal > frost[i] else 0.25))
-	if chosen != _chosen and chosen >= 0 and _opened:
-		Audio.play("ice_freeze", -14.0, 0.06)
-	_chosen = chosen
-	_opened = true
 	paint.set_shader_parameter("frost",frost)
 
 func _hover(button:Button) -> void:
 	if not page:
-		button.grab_focus()
+		button.grab_focus(true)
 
 func _poster_input(event:InputEvent) -> void:
 	if not page and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -170,7 +166,7 @@ func _back() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		queue_free()
 	elif focus:
-		focus.grab_focus()
+		focus.grab_focus(true)
 
 func _label(parent:Control, title:String, font_size:int = 27) -> Label:
 	var label := Label.new()
@@ -201,7 +197,7 @@ func _brush(canvas:Control, rect:Rect2, color:Color, rough:float) -> void:
 			points.append(pos)
 	canvas.draw_colored_polygon(points,color)
 
-## Gives a button a frozen body under its label (menu_ice.gdshader). It freezes while the button has focus or the mouse is on it.
+## Gives a button a frozen body under its label (menu_ice.gdshader). It freezes while the mouse is on the button or the keys have brought the focus to it.
 static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://scripts/menu_ice.gdshader")
@@ -225,7 +221,7 @@ static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
 	b.resized.connect(resize)
 	resize.call()
 	var melt := func() -> void:
-		var goal := 1.0 if b.has_focus() or b.is_hovered() else 0.0
+		var goal := 1.0 if b.has_focus(true) or b.is_hovered() else 0.0
 		var now: float = mat.get_shader_parameter("frost")
 		if body.has_meta("melt"):
 			(body.get_meta("melt") as Tween).kill()
@@ -253,7 +249,7 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	b.mouse_entered.connect(b.grab_focus)
+	b.mouse_entered.connect(b.grab_focus.bind(true))
 	b.pressed.connect(fn)
 	parent.add_child(b)
 	return b
@@ -388,7 +384,7 @@ func _footer(box:VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",30)
 	box.add_child(row)
-	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus()
+	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus(true)
 	if resume_mode:
 		_action(row,"В ГЛАВНОЕ МЕНЮ",_home)
 

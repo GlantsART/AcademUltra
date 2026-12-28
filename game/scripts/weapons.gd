@@ -77,6 +77,7 @@ var _pose_prev := Transform3D.IDENTITY
 var _hand_prev := Transform3D.IDENTITY
 var _pose_idx := -1
 var _idle_t := 0.0
+var _elbows_in := 0.0  # how far an inspection has the elbows drawn in (0 at rest)
 var _sleeve_k := 0.0   # how far the right arm of a gun is aimed at the elbow (0 at rest, 1 in use)
 # knife: the swing under way (-1 none), its kind (0 slash right to left, 1 left to right, 2 thrust), whether it has hit
 var _swing_t := -1.0
@@ -85,13 +86,22 @@ var _swing_hit := false
 var _knife_n := 0            # swings in the chain; a pause of 0.9 s starts it over
 var _knife_idle := 0.0       # s since the last swing ended
 var swing_count := 0         # knife swings started (for tests)
+# T again during the knife's inspection, or within AGAIN s after it, spins the knife
+const AGAIN := 1.0
+var _spinning := false       # the show under way is the spin
+var _since_show := INF       # s since the last show of the knife ended by itself
+var _draw_t := INF           # s since the knife was drawn: the draw is seen longer than it holds the hand
+var _knife_mode := -1        # what the knife was last seen doing, and the pose to come from when that changes
+var _knife_shown: Array = []
+var _knife_from: Array = []
+var _knife_ease := 1.0
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
 	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "shell_insert", "ak_mag_out", "ak_mag_in", "weapon_switch",
-	"dry_fire", "jump", "head_pop", "limb_rip", "knife_wall", "knife_draw", "knife_flip",
+	"dry_fire", "jump", "head_pop", "limb_rip", "knife_stab", "knife_draw", "knife_flip",
 ]
-const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2, "knife_swing": 2}
+const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2, "knife_swing": 3, "knife_hit": 3, "knife_wall": 2}
 
 
 func _ready() -> void:
@@ -148,6 +158,7 @@ func _ready() -> void:
 			info["elbow_rest"] = Poses.ELBOW if knife else wrist + (rest_m.basis.orthonormalized() * sr.transform.basis.z).normalized() * arm_len * Poses.SCALE
 		_parts.append(info)
 		_rigs.append(Rig.new(m))
+		info["elbow_l"] = _rigs[-1]._elbow
 	models[current].visible = true
 
 	_flash = MeshInstance3D.new()
@@ -201,6 +212,8 @@ func _cancel_animation() -> void:
 	if current == SPECIAL_SLOT:
 		special.stop()
 	_cancel_inspect(false)
+	_since_show = INF
+	_draw_t = INF
 	_swing_t = -1.0
 	_knife_n = 0
 	_reload_t = -1.0
@@ -218,6 +231,7 @@ func set_holstered(value: bool) -> void:
 		_emit_ammo()
 	else:
 		_switch_t = 0.18
+		_draw_t = 0.0
 
 
 func switch_to(i: int) -> void:
@@ -228,6 +242,7 @@ func switch_to(i: int) -> void:
 	current = i
 	models[current].visible = true
 	_switch_t = 0.3
+	_draw_t = 0.0
 	_cooldown = maxf(_cooldown, 0.25)
 	Audio.play("knife_draw" if i == KNIFE_SLOT else "weapon_switch", -6.0)
 	_emit_ammo()
@@ -539,10 +554,15 @@ func _fire() -> void:
 					pushes[gid][1] += 1
 					pushes[gid][2] += dir
 			else:
+				Effects.bullet_mark(res.position, res.normal, col, d["id"] == "shotgun", res.shape)
 				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)
+		# cars that drive do not stop the bullets, but they keep the holes
+		var car := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, end, Game.LAYER_VEHICLE))
+		if car:
+			Effects.bullet_mark(car.position, car.normal, car.collider, d["id"] == "shotgun")
 		if d["id"] == "ak74" or i % 3 == 0:
 			Effects.tracer(muzzle, end)
 	if trace and OS.is_stdout_verbose():
@@ -626,7 +646,7 @@ func _knife_start() -> void:
 	var thrust := _swing_kind == 2
 	player.add_recoil(0.02 if thrust else 0.01)
 	player.add_trauma(0.07 if thrust else 0.04)
-	Audio.play("knife_swing_%d" % (_swing_kind % 2 + 1), -6.0, 0.05)
+	Audio.play("knife_swing_%d" % (_swing_kind + 1), -6.0, 0.05)
 
 
 func _knife_step(delta: float, may: bool) -> void:
@@ -662,6 +682,7 @@ func _knife_hit() -> void:
 	var space := get_world_3d().direct_space_state
 	var near := {}   # granny id -> [|offset from the sight|, granny, part, dir, point]
 	var wall := {}
+	var near_wall := INF
 	for i in n:
 		var u := 0.0 if n == 1 else lerpf(-1.0, 1.0, float(i) / float(n - 1))
 		var dir := fwd.rotated(cam.global_basis.y, u * span)
@@ -678,8 +699,9 @@ func _knife_hit() -> void:
 				var key: int = g.get_instance_id()
 				if not near.has(key) or absf(u) < float(near[key][0]):
 					near[key] = [absf(u), g, String(col.get_meta("part")), dir, res.position]
-		elif wall.is_empty():
+		elif wall.is_empty() or absf(u) < near_wall:   # the mark is where the blade was closest to the sight
 			wall = res
+			near_wall = absf(u)
 	var list: Array = near.values()
 	list.sort_custom(func(a, b): return a[0] < b[0])
 	var dmg := KNIFE_THRUST if thrust else KNIFE_SLASH
@@ -689,7 +711,7 @@ func _knife_hit() -> void:
 			continue
 		# a thrust goes through an arm held in front of the body (not in the revenge: there the arms are the task)
 		var part: String = "Torso" if thrust and not player.rage and String(h[2]).begins_with("Arm") else h[2]
-		g.take_hit(part, dmg, h[3], h[4])
+		g.take_hit(part, dmg, h[3], h[4], "knife_stab" if thrust else Audio.pick("knife_hit", 3))
 		if thrust:
 			g.knockback(h[3], 3.0)
 	if not list.is_empty():
@@ -702,34 +724,45 @@ func _knife_hit() -> void:
 			Effects.snow_puff(at, wall.normal)
 		else:
 			Effects.sparks(at, wall.normal)
-		Audio.play("knife_wall", -4.0, 0.05)
+		# the cut follows the blade: down to the left, back to the right
+		var along := cam.global_basis * (Vector3(-1.0, -0.45, 0.0) if _swing_kind == 0 else Vector3(1.0, -0.25, 0.0))
+		Effects.knife_mark(at, wall.normal, wall.collider, along, thrust, wall.shape)
+		Audio.play(Audio.pick("knife_wall", 2), -5.0, 0.05)
 
 
 # ------------------------------------------------------------------ inspection
 
-## T: looks the weapon over. Only when it is ready and nothing else is going on; a second T does not restart it.
+## T: looks the weapon over. Only when it is ready and nothing else is going on; a second T does not restart it, but
+## with the knife (or within AGAIN s after its show) it spins the knife.
 func inspect() -> void:
-	if _inspect_t >= 0.0 or _holstered or one_handed or current == SPECIAL_SLOT:
+	var spin := current == KNIFE_SLOT and (_since_show <= AGAIN or (_inspect_t >= 0.0 and not _spinning))
+	if (_inspect_t >= 0.0 and not spin) or _holstered or one_handed or current == SPECIAL_SLOT:
 		return
 	if _reload_t >= 0.0 or _switch_t > 0.0 or _pump_t >= 0.0 or _swing_t >= 0.0:
 		return
 	if player == null or not player.controls_enabled or player.duel != null or player.mount != null:
 		return
+	_spinning = spin
+	_since_show = INF
 	_inspect_t = 0.0
 	_inspect_ev = 0
 	_inspect_out = 0.0
 
 
 func _inspect_step(delta: float) -> void:
+	_since_show += delta
 	if _inspect_t < 0.0:
 		return
 	_inspect_t += delta
-	var ev: Array = Poses.events(current)
+	var show := current + int(_spinning)
+	var ev: Array = Poses.events(show)
 	while _inspect_ev < ev.size() and _inspect_t >= float(ev[_inspect_ev][0]):
 		Audio.play(String(ev[_inspect_ev][1]), float(ev[_inspect_ev][2]), 0.03)
 		_inspect_ev += 1
-	if _inspect_t >= Poses.duration(current):
+	if _inspect_t >= Poses.duration(show):
 		_inspect_t = -1.0
+		_since_show = 0.0
+		_spinning = false
 		_reset_parts()
 
 
@@ -738,6 +771,7 @@ func _cancel_inspect(blend: bool) -> void:
 	if _inspect_t < 0.0:
 		return
 	_inspect_t = -1.0
+	_spinning = false
 	_inspect_out = BLEND if blend else 0.0
 	if blend and current < models.size():
 		_pose_prev = models[current].transform
@@ -757,6 +791,9 @@ func _apply_inspect(m: Node3D, rig: Rig, info: Dictionary) -> void:
 	m.transform = Transform3D(m.transform.basis * dl.basis, m.transform.origin + dl.origin)
 	if rig.hand == null:
 		return
+	# the elbows come up to the eyes with the gun and go back with it
+	_elbows_in = smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(-0.55, 0.0, t - Poses.duration(current)))
+	rig._elbow = (info["elbow_l"] as Vector3).lerp(Poses.ELBOW_L, _elbows_in)
 	if current == 0:
 		# the hand lags the gun a little and travels with the pump
 		var ht := maxf(t - Poses.HAND_LAG, 0.0)
@@ -782,43 +819,47 @@ func _blend_out(m: Node3D, rig: Rig) -> void:
 		rig._place(_hand_prev.interpolate_with(rig.hand.transform, k), rig._fingers)   # the sleeve goes along
 
 
-## The knife in hand: the root pose (rest, swing, inspection or draw), the hand and blade of the inspection, and the
-## sleeve, whose elbow stays out of the frame while the wrist moves.
-func _animate_knife(m: Node3D, info: Dictionary) -> void:
+## The knife in hand: the root pose, the blade in the hand and the open palm of what is going on (a swing, a show, the
+## draw or the rest); a change from one to another is eased. The sleeve goes from the wrist to the elbow.
+func _animate_knife(m: Node3D, info: Dictionary, delta: float) -> void:
 	var frac := Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
-	var root: Transform3D
-	var hand := Transform3D.IDENTITY
-	var blade := Transform3D.IDENTITY
-	var open := 0.0
-	if _switch_t > 0.0:
-		root = Poses.draw(Poses.DRAW_TIME - _switch_t)
-	elif _swing_t >= 0.0:
-		root = Poses.swing(_swing_kind, _swing_t + frac)
+	var mode := 0
+	var pose: Array
+	if _swing_t >= 0.0:
+		mode = 1 + _swing_kind
+		pose = [Poses.swing(_swing_kind, _swing_t + frac), Transform3D.IDENTITY, 0.0]
 	elif _inspect_t >= 0.0:
-		var pose: Array = Poses.knife_inspect(_inspect_t + frac)
-		root = pose[0]
-		hand = pose[1]
-		blade = pose[2]
-		open = float(pose[3])
+		mode = 5 if _spinning else 4
+		pose = Poses.knife_spin(_inspect_t + frac) if _spinning else Poses.knife_inspect(_inspect_t + frac)
+	elif _draw_t < Poses.DRAW_TIME:
+		mode = 6
+		pose = Poses.draw(_draw_t)
 	else:
-		root = Poses.knife_rest()
+		var root := Poses.knife_rest()
 		root.basis = Basis.from_euler(Vector3(sin(_idle_t * 1.3) * 0.012, sin(_idle_t * 0.9) * 0.01, 0.0)) * root.basis
-	root.origin += _drift
-	m.transform = Transform3D(root.basis * Basis.from_scale(Vector3.ONE * Poses.SCALE), root.origin)
-	var hand_node: Node3D = info.get("hand")
-	if hand_node:
-		hand_node.transform = hand
-		var mi := hand_node as MeshInstance3D
-		if mi and int(info.get("open", -1)) >= 0:
-			mi.set_blend_shape_value(int(info["open"]), open)
+		pose = [root, Transform3D.IDENTITY, 0.0]
+	if mode != _knife_mode:
+		_knife_from = _knife_shown if mode != 6 else []
+		_knife_mode = mode
+		_knife_ease = 0.0
+	_knife_ease += delta / (0.04 if mode in [1, 2, 3] else 0.14)
+	if _knife_ease < 1.0 and not _knife_from.is_empty():
+		var k := smoothstep(0.0, 1.0, _knife_ease)
+		pose = [(_knife_from[0] as Transform3D).interpolate_with(pose[0], k), (_knife_from[1] as Transform3D).interpolate_with(pose[1], k),
+			lerpf(_knife_from[2], pose[2], k)]
+	_knife_shown = pose
+	var root: Transform3D = pose[0]
+	m.transform = Transform3D(root.basis * Basis.from_scale(Vector3.ONE * Poses.SCALE), root.origin + _drift)
+	var hand := info.get("hand") as MeshInstance3D
+	if hand and int(info["open"]) >= 0:
+		hand.set_blend_shape_value(int(info["open"]), pose[2])
 	var knife_node: Node3D = info.get("knife")
 	if knife_node:
-		knife_node.transform = blade
+		knife_node.transform = pose[1]
 	var sleeve: Node3D = info.get("sleeve_r")
-	if sleeve and hand_node:
-		var wrist := hand.origin + hand.basis * Poses.WRIST
-		var elbow: Vector3 = info["elbow_rest"] + (m.transform * wrist - info["wrist_rest"]) * Rig.ELBOW_FOLLOW
-		sleeve.transform = Poses.arm_in(m.transform, wrist, elbow, sleeve.transform)
+	if sleeve:
+		var elbow: Vector3 = info["elbow_rest"] + (m.transform * Poses.WRIST - info["wrist_rest"]) * Rig.ELBOW_FOLLOW
+		sleeve.transform = Poses.arm_in(m.transform, Poses.WRIST, elbow, sleeve.transform, Poses.ARM)
 
 
 # ------------------------------------------------------------------ the pose
@@ -831,6 +872,8 @@ func _reset_parts() -> void:
 		info["mag"].position = info["mag_rest"]
 		info["mag"].visible = true
 	if current < _rigs.size():
+		_elbows_in = 0.0
+		_rigs[current]._elbow = info["elbow_l"]
 		_rigs[current].reset()
 
 
@@ -849,7 +892,8 @@ func _animate(delta: float) -> void:
 	_idle_t += delta
 	_inspect_out = maxf(_inspect_out - delta, 0.0)
 	if current == KNIFE_SLOT:
-		_animate_knife(m, info)
+		_draw_t += delta
+		_animate_knife(m, info, delta)
 		return
 	# from scratch every frame: the offsets below must not pile up between two physics steps
 	m.position = (d["offset"] as Vector3) + _drift + Vector3(0, 0, _kick)
@@ -894,7 +938,8 @@ func _aim_sleeve(m: Node3D, info: Dictionary, delta: float) -> void:
 	var busy := _inspect_t >= 0.0 or _inspect_out > 0.0 or _reload_t >= 0.0 or _pump_t >= 0.0 or _switch_t > 0.0
 	_sleeve_k = move_toward(_sleeve_k, 1.0 if busy else 0.0, delta * 4.0)
 	var rest: Transform3D = info["sleeve_rest"]
-	var elbow: Vector3 = info["elbow_rest"] + (m.transform * rest.origin - info["wrist_rest"]) * Rig.ELBOW_FOLLOW
+	var elbow: Vector3 = (info["elbow_rest"] as Vector3).lerp(Poses.ELBOW_R, _elbows_in) \
+		+ (m.transform * rest.origin - info["wrist_rest"]) * Rig.ELBOW_FOLLOW
 	var aim := Poses.arm_in(m.transform, rest.origin, elbow, rest)
 	sleeve.transform = rest.interpolate_with(aim, smoothstep(0.0, 1.0, _sleeve_k))
 

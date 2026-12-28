@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://vlvibmv7oe1l"
-path="res://.godot/imported/knife_wall.wav-7312345b4600ce594fefaa2c5b973413.sample"
+uid="uid://bby8s8aqd6w67"
+path="res://.godot/imported/knife_stab.wav-2a0f5197177cbe4642c169a9c44520f5.sample"
 
 [deps]
 
-source_file="res://assets/audio/knife_wall.wav"
-dest_files=["res://.godot/imported/knife_wall.wav-7312345b4600ce594fefaa2c5b973413.sample"]
+source_file="res://assets/audio/knife_stab.wav"
+dest_files=["res://.godot/imported/knife_stab.wav-2a0f5197177cbe4642c169a9c44520f5.sample"]
 
 [params]
 

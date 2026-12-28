@@ -269,8 +269,8 @@ func _run() -> void:
 
 	# 5. Three grannies in the fan: at most two are hit, one blow each.
 	var mid := await _enemy(1.5)
-	var left := _spawn_at(1.5, -0.4)
-	var right := _spawn_at(1.5, 0.4)
+	var left := _spawn_at(1.5, -0.6)
+	var right := _spawn_at(1.5, 0.6)
 	await _step(3)
 	var mh: Area3D = mid.hitboxes.get("Torso")
 	if mh and mh.get_child_count() > 0:
@@ -333,18 +333,40 @@ func _run() -> void:
 	await _tap(KEY_R)
 	_check(_w._reload_t < 0.0 and not _w._reload_queued and _w.mags[KNIFE] == 0, "R does not start or queue a reload with the knife")
 
-	# 10. Inspection (T): it starts with the weapon ready, a second T does not restart it, it ends in about 3.85 s.
+	# 10. Inspection (T): it ends by itself in about 5 s. T again during it, or within a second after, spins the knife.
 	await _wait_until(_can_swing, 200)
 	var t_start := _ticks
 	await _tap(KEY_T)
 	_check(_w._inspect_t >= 0.0, "T starts the knife inspection")
-	await _step(60)
-	var t_mid := _w._inspect_t
-	await _tap(KEY_T)
-	_check(_w._inspect_t >= t_mid, "a second T does not restart the inspection", "%.2f -> %.2f" % [t_mid, _w._inspect_t])
+	_check(not _w._spinning, "the first T looks the knife over")
 	await _wait_until(func() -> bool: return _w._inspect_t < 0.0, 400)
 	var dur := float(_ticks - t_start) / Engine.physics_ticks_per_second
-	_check(_w._inspect_t < 0.0 and dur > 3.7 and dur < 4.1, "the knife inspection ends on its own, about 3.85 s", "%.2f s" % dur)
+	_check(_w._inspect_t < 0.0 and dur > 4.8 and dur < 5.3, "the knife inspection ends on its own, about 5 s", "%.2f s" % dur)
+	await _step(30)
+	await _tap(KEY_T)
+	_check(_w._spinning and _w._inspect_t >= 0.0, "T half a second after the inspection spins the knife")
+	await _step(40)
+	var t_mid := _w._inspect_t
+	await _tap(KEY_T)
+	_check(_w._spinning and _w._inspect_t >= t_mid, "T during the spin does not restart it")
+	await _wait_until(func() -> bool: return _w._inspect_t < 0.0, 200)
+	await _step(75)
+	await _tap(KEY_T)
+	_check(_w._inspect_t >= 0.0 and not _w._spinning, "after more than a second T looks the knife over again")
+	await _step(60)
+	await _tap(KEY_T)
+	_check(_w._spinning and _w._inspect_t < 0.2, "T during the inspection starts the spin")
+	# the wrist never goes round: the forearm stays within its bend of the hand
+	var worst := 0.0
+	for show in [_w.Poses.knife_inspect, _w.Poses.knife_spin]:
+		var before: Transform3D = show.call(0.0)[0]
+		for i in 200:
+			var now: Transform3D = show.call(5.0 * i / 199.0)[0]
+			worst = maxf(worst, before.basis.get_rotation_quaternion().angle_to(now.basis.get_rotation_quaternion()))
+			before = now
+	_check(worst < 0.5, "the hand turns smoothly in both shows", "%.2f rad in 25 ms at most" % worst)
+	await _wait_until(func() -> bool: return _w._inspect_t < 0.0, 200)
+	await _step(75)
 
 	# 11. A swing interrupts an inspection at once; T during a swing does nothing.
 	await _wait_until(_can_swing, 200)

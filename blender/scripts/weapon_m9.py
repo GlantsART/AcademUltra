@@ -22,10 +22,11 @@ import common_weapons as w
 ROOT = w.ROOT
 LOG = []
 GRIP_R = .0145                  # handle radius
-FINGER_R = .0076                # finger rod radius
-WRIST = (.043, -.043, -.035)    # same wrist as the right hand of the rifles
-KNIFE_DZ = -.0205               # knife moved down: fist centre stays at origin, guard sits 7 mm above the fist
-FINGER_Z = (.0218, .0073, -.0072, -.0217)   # four fingers, stacked tightly
+FINGER_R = .0100                # finger rod radius
+WRIST = (.046, -.052, -.010)
+ARM = (.040, -.130, -.045)      # the forearm runs this way from the wrist when the wrist is straight
+KNIFE_DZ = -.0100               # knife moved down: fist centre stays at origin, guard sits just above the fist
+FINGER_Z = (.0300, .0100, -.0100, -.0295)   # four fingers, stacked tightly
 
 
 def say(*args):
@@ -147,26 +148,41 @@ def polar(r, deg, z):
 
 def hand_rods(o):
     """Glove rods (a, b, ra, rb, material, sides) of the right hand.
-    o = 0: hammer grip round the handle; o = 1: open hand. Same list length, so the poses are shape keys."""
+    o = 0: hammer grip round the handle; o = 1: open palm, fingers spread. Same list length: the poses are shape keys."""
     rods = []
-    # joints lie on a circle just outside the grip; the chord midpoints clear it too (see clearance())
-    rc = (GRIP_R + FINGER_R) / math.cos(math.radians(20)) + .0002 + .008 * o
-    for z in FINGER_Z:      # four fingers wrap the front of the grip, tight to each other
-        a, b, c, d = (polar(rc, deg + 10 * o, z) for deg in (2, 42, 82, 116))
-        rods += [(a, b, .0076, .0071, 'knuckle', 6), (b, c, .0071, .0066, 'glove', 6),
-                 (c, d, .0066, .0062, 'glove', 6)]
-    # thumb lies over the back of the grip, on its surface, not out to the side
-    rt = (GRIP_R + .0080) / math.cos(math.radians(20)) + .0002 + .008 * o
-    ta, tb, tc = (polar(rt, deg - 10 * o, 0) for deg in (-20, -60, -100))
-    heel = (.036, -.014 - .012 * o, -.012)
-    knuckle = polar(rc, 2, -.004)
-    rods += [(WRIST, heel, .0165, .0125, 'glove', 6), (heel, knuckle, .0125, .0085, 'glove', 6)]
-    rods += [(heel, ta, .0100, .0080, 'glove', 6), (ta, tb, .0080, .0076, 'knuckle', 6),
-             (tb, tc, .0076, .0072, 'glove', 6)]
+    rc = (GRIP_R + FINGER_R) / math.cos(math.radians(24)) + .0004
+    for i, z in enumerate(FINGER_Z):
+        k = (.036, .014, z)
+        if o:
+            fan = 1.0 + .35 * (1 - abs(i - 1.2) * .1)
+            pts = [k, (.026, .045, z * 1.15), (.008, .068, z * fan), (-.012, .082, z * (fan + .12))]
+        else:
+            pts = [k] + [polar(rc, deg, z) for deg in (52, 102, 152)]
+        r = FINGER_R * (.92 if i == 3 else 1)
+        rods += [(pts[0], pts[1], r * 1.06, r, 'knuckle', 7), (pts[1], pts[2], r, r * .94, 'glove', 7),
+                 (pts[2], pts[3], r * .94, r * .80, 'glove', 7)]
+    if o:
+        t = [(.026, -.030, .010), (.012, -.046, .034), (.002, -.054, .058), (-.006, -.052, .078)]
+    else:
+        t = [(.026, -.030, .010), (.006, -.032, .022), (-.017, -.022, .026), (-.029, -.004, .027)]
+    rods += [(t[0], t[1], .0150, .0120, 'glove', 7), (t[1], t[2], .0120, .0105, 'knuckle', 7),
+             (t[2], t[3], .0105, .0085, 'glove', 7)]
     return rods
 
 
+def palm(o):
+    """The body of the hand: a wedge from the wrist, inside the cuff, to the four knuckles."""
+    s = .004 * o
+    ring = [((.0160 + s, -.016), .040), ((.0160 + s, .010), .041), ((.030, .025), .040), ((.046, .012), .039),
+            ((.064, -.046), .026), ((.034, -.066), .026)]
+    n = len(ring)
+    verts = [(x, y, z) for (x, y), z in ring] + [(x, y, -z - (.008 if i > 3 else 0)) for i, ((x, y), z) in enumerate(ring)]
+    faces = [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)]
+    w.mesh(verts, faces, 'glove')
+
+
 def build_hand(name, o):
+    palm(o)
     for a, b, ra, rb, mat, n in hand_rods(o):
         w.rod(a, b, ra, mat, n, rb)
     return w.part(name)
@@ -190,12 +206,12 @@ def hand():
 
 def sleeve():
     # Same as Sleeve_L: origin at the wrist, the arm runs along local -Y, the game turns it to the elbow.
-    w.rod((0, -.62, 0), (0, -.014, 0), .068, 'cloth', 8, .036)
-    w.rod((0, -.050, 0), (0, -.004, 0), .041, 'cuff', 8, .037)
+    w.rod((0, -.62, 0), (0, -.020, 0), .070, 'cloth', 8, .044)
+    w.rod((0, -.058, 0), (0, -.004, 0), .049, 'cuff', 8, .043)
     arm = w.part('Sleeve_R')
     arm.location = Vector(WRIST)
     arm.rotation_mode = 'QUATERNION'
-    arm.rotation_quaternion = Vector((.053, -.128, -.057)).to_track_quat('-Y', 'Z')
+    arm.rotation_quaternion = Vector(ARM).to_track_quat('-Y', 'Z')
     return arm
 
 
