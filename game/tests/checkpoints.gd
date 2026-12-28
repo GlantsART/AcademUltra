@@ -34,7 +34,7 @@ func flat(a: Vector3, b: Vector3) -> float:
 
 func spot_of(id: String) -> Vector3:
 	var s: Array = ss.SPOTS[id]
-	return Vector3(s[0], ss.SPOT_Y, s[1])
+	return load("res://scripts/akadem/akadem_terrain.gd").ground(Vector3(s[0], 0, s[1]), ss.SPOT_Y)
 
 func mission_point(k: int):
 	var n: int = game.map.waypoints.size()
@@ -101,7 +101,7 @@ func put_at(k: int, dist: float) -> void:
 	var side: Vector3 = spot_of(String(game.map.waypoints[k].id)) - target
 	side.y = 0.0
 	side = side.normalized()
-	game.player.global_position = target + side * dist + Vector3.UP * ss.SPOT_Y
+	game.player.global_position = load("res://scripts/akadem/akadem_terrain.gd").ground(target + side * dist, ss.SPOT_Y)
 
 ## 57 m is not yet the point, 53 m is: then the checkpoint is the point's own spot, facing its route.
 func threshold(k: int) -> void:

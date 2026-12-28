@@ -81,7 +81,7 @@ func _run() -> void:
 	var out := Vector2(b.y - a.y, a.x - b.x).normalized()
 	if Geometry2D.is_point_in_polygon(mid + out * 2.0, town):
 		out = -out
-	var from := Vector3(mid.x - out.x * 3.0, 1.5, mid.y - out.y * 3.0)
+	var from := AkademTerrain.ground(Vector3(mid.x - out.x * 3.0, 0, mid.y - out.y * 3.0), 1.5)
 	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3(out.x, 0, out.y) * 200.0, Game.LAYER_WORLD)
 	var hit_d := INF
 	var exclude: Array[RID] = []
@@ -139,7 +139,7 @@ func _run() -> void:
 
 	# --- 4. лес за городом
 	var p2 := mid + out * (AkademWorld.FOREST_BAND * 0.5)
-	_p.global_position = Vector3(p2.x, 0.2, p2.y)
+	_p.global_position = AkademTerrain.ground(Vector3(p2.x, 0, p2.y), 0.2)
 	_p.velocity = Vector3.ZERO
 	var t_out := _ticks
 	var behind := false

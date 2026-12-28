@@ -8,7 +8,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 //   CUSTOM0 = (floor height, bay width, window width, window height); S_MODERN: z = start of its door span
 //   CUSTOM1 = (style, plinth height, ground floor mode, part base height)
 //   CUSTOM2 = accent colour (linear), a = 1 for a pitched roof (thin eave instead of a parapet)
-//   CUSTOM3 = plinth colour (linear), a = strength of horizontal floor bands in the accent colour; S_MODERN: a = end of its door span
+//   CUSTOM3 = plinth colour (linear), a = strength of horizontal floor bands in the accent colour (above 1.5: the street floor in the accent colour instead); S_MODERN: a = end of its door span
 // Style numbers match tools/akadem/style.py.
 //
 // Nothing here is sampled at a point: every rectangle, bar and seam is integrated over the piece of
@@ -30,6 +30,8 @@ const int S_BLANK = 10;
 const int S_SHOP = 11;
 const int S_MODERN = 12;   // light stone panels in vertical strips, windows 1-3 modules wide, staggered per floor
 const int S_BRICK = 13;    // dark red brick, scattered windows of three sizes, French balconies
+const int S_MASONRY = 14;  // ordinary brick houses: half-brick bond, soft mortar, plain window grid
+const int S_TILED = 15;    // ordinary windows on a 0.3 m square tile grid with dark joints (S_TILES is a blank cube)
 const int GF_SHOP = 1;
 const int GF_DARK = 2;
 const int GF_BLANK = 3;     // no ground floor windows, glass or panes: the ground row starts at the first floor
@@ -188,16 +190,45 @@ void fragment() {
 	vec4 sv = wrap(ff, y0, fh, nf);                                       // floors
 	vec4 sw = g0 > 0.5 ? wrap(ff, y0 + fh, fh, nf - 1.0) : sv;            // floors with windows
 
-	// --- horizontal floor bands (brick houses on Морской, schools)
-	if (bands > 0.01 && style != S_MODERN && style != S_BRICK) {
-		col = mix(col, acc, share(sv, 0.0, 0.16) * bands);
+	// --- horizontal floor bands (brick houses on Морской, schools); bands > 1.5: the street floor in the accent colour
+	if (style != S_MODERN && style != S_BRICK) {
+		if (bands > 1.5) {
+			if (street) {
+				col = mix(col, acc, cover(fv, 0.0, y0 + fh));
+			}
+		} else if (bands > 0.01) {
+			col = mix(col, acc, share(sv, 0.0, 0.16) * bands);
+		}
 	}
 
 	// --- main pattern
-	if (style == S_PLAIN || style == S_PANEL || style == S_STAINED || style == S_BLANK_PANEL) {
+	if (style == S_PLAIN || style == S_PANEL || style == S_STAINED || style == S_BLANK_PANEL || style == S_MASONRY
+			|| style == S_TILED) {
 		bool ends = style == S_BLANK_PANEL;  // coloured end wall of a panel house: white seams, two windows per floor
 		float w = ends ? ww * 0.85 : ww;
 		bool windows = ends ? L > 7.5 : nb > 0.5;
+		if (style == S_MASONRY || style == S_TILED) {
+			// detail = 1 close, 0 far: tone and joints fade to the wall colour (shared by both styles)
+			float detail = 1.0 - smoothstep(0.08, 0.25, max(px.x, px.y));
+			if (style == S_MASONRY) {
+				// running bond: courses 0.075 m, bricks 0.26 m, joints 0.01 m wide at any distance (no bold);
+				// lines() box-integrates them over the pixel
+				float row = floor(v / 0.075);
+				float bu = floor(u / 0.26 + mod(row, 2.0) * 0.5);
+				// random tone is not box-integrated: it fades early, before a course is a pixel
+				float tone_fade = 1.0 - smoothstep(0.025, 0.07, max(px.x, px.y));
+				col *= 1.0 + 0.06 * tone_fade * (hash12(vec2(bu + seed * 91.0, row)) - 0.5);
+				vec3 mortar = mix(col, vec3(0.8, 0.78, 0.74), 0.3);
+				float joint = either(lines(fv, 0.0, 0.075, 0.005),
+					mix(lines(fu, 0.0, 0.26, 0.005), lines(fu, 0.13, 0.26, 0.005),
+						share(wrap(fv, 0.0, 0.15, 1e6), 0.075, 0.15)));
+				col = mix(col, mortar, joint * 0.6 * detail);
+			} else {
+				// tiles: 0.3 m square grid, thin dark joints
+				float joint = either(lines(fv, 0.0, 0.3, 0.004), lines(fu, 0.0, 0.3, 0.004));
+				col = mix(col, mix(col, vec3(0.3, 0.31, 0.33), 0.25), joint * detail);
+			}
+		}
 		if (style == S_PANEL && nb > 0.5) {
 			float s = either(share(sv, 0.0, 0.025 + bold.y) * cover(fu, margin, margin + nb * bay),
 				(share(su, 0.0, 0.025 + bold.x) + share(su, bay - 0.025 - bold.x, bay)) * in_floors);

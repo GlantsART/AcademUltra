@@ -257,16 +257,16 @@ func level() -> void:
 	g.global_position.y = -30.0
 	for i in 5:
 		await get_tree().physics_frame
-	check(g.is_alive() and g.global_position.y > -1.0, "one that fell through the map is back")
+	check(g.is_alive() and g.global_position.y > AkademTerrain.at(g.global_position) - 1.0, "one that fell through the map is back")
 
 	# waves: as many as promised really come, and never more at once than allowed
 	var wp: Dictionary = d.map.waypoints[0]
 	var kills := int(wp.arena_kills)
-	p.global_position = MapBuilder.v3(wp.pos) + Vector3.UP * 0.2
+	p.global_position = AkademTerrain.ground(MapBuilder.v3(wp.pos), 0.2)
 	clear()
 	var first := d._spawn_order
 	var peak := 0
-	d._start_arena(MapBuilder.v3(wp.pos), kills, false)
+	d._start_arena(AkademTerrain.ground(MapBuilder.v3(wp.pos)), kills, false)
 	check(d.arena_target == roundi(kills * many), "arena of %d" % d.arena_target)
 	for i in 4000:
 		if d.arena_budget <= 0:

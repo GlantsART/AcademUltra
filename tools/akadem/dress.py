@@ -20,6 +20,12 @@ PLAY_ITEMS = [('swing', 2.6), ('slide', 2.4), ('climber', 2.6), ('carousel', 2.2
 RESIDENTIAL_ARCH = ('khrush', 'panel9', 'modern', 'stalin', 'dorm')
 
 
+def detail_anchor(b):
+    """Match the vertex-average origin used to place the building in AkademWorld."""
+    v = b['v']
+    return [sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v)]
+
+
 def yaw_facing(dx, dz):
     """Yaw that turns local -Z (model front) towards (dx, dz)."""
     return math.degrees(math.atan2(-dx, -dz))
@@ -441,7 +447,7 @@ class Dresser:
                     round(p[0], 2), round(p[1], 2), round(rng.uniform(0, 360), 0), round(rng.uniform(0.6, 1.3), 2), 0]
 
     # ------------------------------------------------------------ signs
-    def add_sign(self, wall, u, y, w, h, text, bg, fg, kind='shop'):
+    def add_sign(self, bw, wall, u, y, w, h, text, bg, fg, kind='shop'):
         """wall = (a, b) outer edge; u = metres from a; sign stands 0.12 m off the wall."""
         a, b = wall
         L = math.dist(a, b) or 1
@@ -450,7 +456,8 @@ class Dresser:
         p = (a[0] + d[0] * u + n[0] * 0.12, a[1] + d[1] * u + n[1] * 0.12)
         self.signs.append({'p': [round(p[0], 2), round(p[1], 2)], 'y': round(y, 2),
                            'yaw': round(math.degrees(math.atan2(n[0], n[1])), 1), 'w': round(w, 2),
-                           'h': round(h, 2), 'text': text, 'bg': bg, 'fg': fg, 'kind': kind})
+                           'h': round(h, 2), 'text': text, 'bg': bg, 'fg': fg, 'kind': kind,
+                           'terrain_anchor': bw['b'].get('_detail_anchor') or detail_anchor(bw['b'])})
 
     # ------------------------------------------------------------ shop signs & plates
     def _wall_slot(self, used, key, L, want, w):
@@ -519,7 +526,7 @@ class Dresser:
                 y = bw['b']['top'] - 0.75
             else:
                 y = base + plinth + fh + 0.55
-            self.add_sign((a, b), u, y, w, 0.85, text, bg, fg, 'shop')
+            self.add_sign(bw, (a, b), u, y, w, 0.85, text, bg, fg, 'shop')
             placed_text[(bi, text)] += 1
             # ground floor of that wall turns into shop windows
             codes = bw['b']['ws'][0]
@@ -550,7 +557,7 @@ class Dresser:
                 a, b = bw['edges'][ei]
                 L = bw['lens'][ei]
                 y = min(3.1, bw['b']['top'] - 0.6) + bw['b']['base']
-                self.add_sign((a, b), min(1.2, L / 2), y, 0.95, 0.55, f'{num}\n{street}', '#1F4E8C', '#FFFFFF', 'plate')
+                self.add_sign(bw, (a, b), min(1.2, L / 2), y, 0.95, 0.55, f'{num}\n{street}', '#1F4E8C', '#FFFFFF', 'plate')
 
     def name_plate(self, bw, ei, text, kind='name', y=None, bg='#F4F2EC', fg='#1E2A3A', h=0.7, w=None, u=None):
         a, b = bw['edges'][ei]
@@ -559,7 +566,7 @@ class Dresser:
             w = max(1.6, min(L - 0.6, 0.16 * len(text) + 0.8))
         if y is None:
             y = bw['b']['base'] + 2.7
-        self.add_sign((a, b), L / 2 if u is None else u, y, w, h, text, bg, fg, kind)
+        self.add_sign(bw, (a, b), L / 2 if u is None else u, y, w, h, text, bg, fg, kind)
 
 
 # ---------------------------------------------------------------- sign colours

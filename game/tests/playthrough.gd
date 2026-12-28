@@ -253,12 +253,12 @@ func move() -> void:
 		return
 	if p.vehicle and d.map.waypoints[d.wp_index].id == "dom_uchenyh":
 		# Navigation ignores trunks. Stay on Ilyicha up to the crossing with Morskoy (as in debug_tools.gd).
-		var junction := Vector3(127.88, 0, 388.36)
-		var lane := Vector3(-277.48, 0, -140.24)
+		var junction := AkademTerrain.ground(Vector3(127.88, 0, 388.36))
+		var lane := AkademTerrain.ground(Vector3(-277.48, 0, -140.24))
 		if p.global_position.z < 376.0:
 			to = Geometry3D.get_closest_point_to_segment(p.global_position, lane, junction) + lane.direction_to(junction) * 28.0
 		elif p.global_position.z < 389.0:
-			to = Vector3(139.18, 0, 389.7)
+			to = AkademTerrain.ground(Vector3(139.18, 0, 389.7))
 		path = PackedVector3Array([to])
 	else:
 		path_t -= DT

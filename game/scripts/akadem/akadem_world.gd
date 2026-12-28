@@ -19,13 +19,6 @@ const KEY_COLOR := {
 	"tsvetnoy_stop": Color(0.95, 0.2, 0.6),
 	"spawn": Color(0.9, 0.1, 0.1),
 }
-const ROAD_Y := {
-	"trunk": 0.07, "primary": 0.07, "secondary": 0.065, "tertiary": 0.06, "unclassified": 0.055,
-	"residential": 0.055, "living_street": 0.05, "service": 0.045, "pedestrian": 0.04,
-	"footway": 0.035, "cycleway": 0.035, "path": 0.03, "track": 0.03, "steps": 0.035, "bridleway": 0.03,
-}
-const CAR_ROADS := ["trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"]
-const MAIN_ROADS := ["trunk", "primary", "secondary", "tertiary"]
 ## floor bands in the accent colour (brick houses with light belts, schools)
 const ARCH_BANDS := {"stalin": 1.0, "school": 0.8, "institute": 0.35}
 ## how far each kind of thing is drawn (metres)
@@ -66,7 +59,6 @@ var _foot := {}                         # game mode: chunk (Vector2i) -> footpri
 var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
 var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free of trees and props (story sets)
 var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
-var _ground_cs: CollisionShape3D        # the one box the whole ground stands on (until a cellar cuts it)
 var _ground_mats: Array[ShaderMaterial] = []
 var _ground_outer: MeshInstance3D       # flat snow plane past the map, hidden by prepare_aerial_view
 var _treeline: MeshInstance3D           # dark forest band on the horizon, hidden by prepare_aerial_view
@@ -78,6 +70,7 @@ const WALL_HEIGHT := 40.0
 const GF_SHOP := 1    # ground floor shop front, as in facade.gdshader
 const GF_BLANK := 3   # ground floor without windows, as in facade.gdshader
 const S_MODERN := 12  # style number, as in facade.gdshader
+const S_BLANK := 10   # plain wall, no windows: gable ends (_gables)
 const ENT_DEPTH := 3.6  # how far an entrance reaches out of the wall with its porch, m
 const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75}   # half width of each entrance kit's canopy, m
 
@@ -89,6 +82,7 @@ func build() -> void:
 		push_error("Cannot read %s — run python tools/akadem/build_akadem.py" % DATA_PATH)
 		return
 	data = parsed
+	AkademTerrain.setup(data.get("terrain", {}))
 	preload("res://scripts/akadem/ngu_passages.gd").cut(self)  # arches through the NGU wings, before walls and nav
 	preload("res://scripts/akadem/ngu_square.gd").clear(self)  # no trees or props on the NGU square, before props and trees
 	keypoints = data.get("keypoints", [])
@@ -96,7 +90,7 @@ func build() -> void:
 		boundary.append(Vector2(p[0], p[1]))
 	var sp: Dictionary = data.get("spawn", {})
 	var s: Array = sp.get("p", [0, 0])
-	spawn_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(sp.get("yaw_deg", 0.0)))), Vector3(s[0], 0, s[1]))
+	spawn_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(sp.get("yaw_deg", 0.0)))), AkademTerrain.ground(Vector3(s[0], 0, s[1])))
 	if game_mode:
 		var y: Dictionary = data.get("game", {}).get("yarche", {})
 		if y.has("door"):
@@ -132,7 +126,7 @@ func build() -> void:
 	add_child(tree_sway)
 
 	var t0 := Time.get_ticks_msec()
-	var steps := [_build_ground, _build_roads, _build_markings, _build_buildings, _build_domes, _build_details,
+	var steps := [_build_ground, _build_roads, _build_buildings, _build_domes, _build_details,
 		_build_stops, _build_props, _build_rinks, _build_stadium, _build_signs, _build_trees, _build_treeline, _build_boundary]
 	if not game_mode:
 		steps += [_build_labels, _build_beacons]
@@ -346,61 +340,6 @@ func _add_mesh(mesh: ArrayMesh, node_name: String, shadows := true, parent: Node
 	return mi
 
 
-## Flat quad facing up; corners in any winding.
-static func _quad_up(st: SurfaceTool, c: Array, y: float) -> void:
-	var a: Vector2 = c[0]
-	var b: Vector2 = c[1]
-	var d: Vector2 = c[2]
-	var area := (b - a).cross(d - a)
-	var order := [0, 1, 2, 0, 2, 3] if area > 0 else [0, 2, 1, 0, 3, 2]
-	for i in order:
-		var p: Vector2 = c[i]
-		st.set_normal(Vector3.UP)
-		st.add_vertex(Vector3(p.x, y, p.y))
-
-
-## Left/right offset lines of a polyline (miter joints, capped).
-static func _offsets(pts: PackedVector2Array, off: float) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	for i in pts.size():
-		var dir: Vector2
-		var miter := 1.0
-		if i == 0:
-			dir = (pts[1] - pts[0]).normalized()
-		elif i == pts.size() - 1:
-			dir = (pts[i] - pts[i - 1]).normalized()
-		else:
-			var d0 := (pts[i] - pts[i - 1]).normalized()
-			var d1 := (pts[i + 1] - pts[i]).normalized()
-			dir = (d0 + d1).normalized()
-			if dir == Vector2.ZERO:
-				dir = d1
-			miter = clampf(1.0 / maxf(absf(Vector2(-dir.y, dir.x).dot(Vector2(-d0.y, d0.x))), 0.01), 1.0, 2.0)
-		out.append(pts[i] + Vector2(-dir.y, dir.x) * off * miter)
-	return out
-
-
-static func _ribbon(st: SurfaceTool, pts: PackedVector2Array, width: float, y: float) -> void:
-	if pts.size() < 2:
-		return
-	var left := _offsets(pts, width * 0.5)
-	var right := _offsets(pts, -width * 0.5)
-	for i in pts.size() - 1:
-		_quad_up(st, [left[i], right[i], right[i + 1], left[i + 1]], y)
-	for p in [pts[0], pts[pts.size() - 1]]:
-		_disc(st, p, width * 0.5, y)
-
-
-static func _disc(st: SurfaceTool, c: Vector2, r: float, y: float, seg := 10) -> void:
-	for k in seg:
-		var a0 := TAU * k / seg
-		var a1 := TAU * (k + 1) / seg
-		# CCW in (x, z) numbers = clockwise when seen from above = front face up
-		for p in [c, c + Vector2(cos(a0), sin(a0)) * r, c + Vector2(cos(a1), sin(a1)) * r]:
-			st.set_normal(Vector3.UP)
-			st.add_vertex(Vector3(p.x, y, p.y))
-
-
 static func _pts(arr: Array) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	for p in arr:
@@ -511,213 +450,17 @@ func ground_rect() -> Rect2:
 
 
 func _build_ground() -> void:
-	var g: Dictionary = data.get("ground", {})
-	var rect := ground_rect()
-	var size := rect.size
-	var centre := Vector3(rect.get_center().x, 0, rect.get_center().y)
-
-	var map := MeshInstance3D.new()
-	map.name = "GroundMap"
-	var pm := PlaneMesh.new()
-	pm.size = size
-	var m := ShaderMaterial.new()
-	m.shader = GROUND_SHADER
-	var tex_path := String(g.get("texture", ""))
-	if ResourceLoader.exists(tex_path):
-		m.set_shader_parameter("albedo_tex", load(tex_path))
-	else:
-		push_warning("Ground texture not imported yet: run Godot --import once")
-		var c: Array = g.get("color", [233, 237, 242])
-		m.set_shader_parameter("use_tex", false)
-		m.set_shader_parameter("albedo", Color8(int(c[0]), int(c[1]), int(c[2])))
-	_ground_mats.append(m)
-	pm.material = m
-	map.mesh = pm
-	map.position = centre
-	map.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(map)
-
-	var outer := MeshInstance3D.new()
-	outer.name = "GroundOuter"
-	var om := PlaneMesh.new()
-	om.size = size + Vector2(6000, 6000)
-	var c2: Array = g.get("color", [233, 237, 242])
-	var omat := ShaderMaterial.new()
-	omat.shader = GROUND_SHADER
-	omat.set_shader_parameter("use_tex", false)
-	omat.set_shader_parameter("albedo", Color8(int(c2[0]) - 8, int(c2[1]) - 6, int(c2[2]) - 3))
-	_ground_mats.append(omat)
-	om.material = omat
-	outer.mesh = om
-	outer.position = centre + Vector3(0, -0.03, 0)
-	outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(outer)
-	_ground_outer = outer
-
-	var cs := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(size.x + 4000, 2, size.y + 4000)
-	cs.shape = box
-	cs.position = centre + Vector3(0, -1, 0)
-	_body.add_child(cs)
-	_ground_cs = cs
+	AkademTerrain.build(self)
 
 
-## Game mode: a cellar under the street (the Co.Mein bar). The ground box gives way over `cut` (a rectangle in
-## `frame`'s x, z): boxes round it keep the rest of the ground as it was, and over the cut a slab from `slab_y`
-## to 0 is left, open over `hole` (the stairwell), where the ground is not drawn either. All of them are boxes
-## of the ground body, so everything that tells the ground by its BoxShape3D (StuckWatch) still does.
 func cut_ground(frame: Transform3D, cut: Rect2, hole: Rect2, slab_y: float) -> void:
-	if _ground_cs == null:
-		return
-	var box := _ground_cs.shape as BoxShape3D
-	var c := _ground_cs.position
-	var full := Rect2(c.x - box.size.x * 0.5, c.z - box.size.z * 0.5, box.size.x, box.size.z)
-	_body.remove_child(_ground_cs)
-	_ground_cs.free()
-	_ground_cs = null
-	var h := Rect2()
-	for k in 4:
-		var q := frame * Vector3(cut.position.x + cut.size.x * (k % 2), 0.0, cut.position.y + cut.size.y * (k / 2))
-		h = Rect2(q.x, q.z, 0, 0) if k == 0 else h.expand(Vector2(q.x, q.z))
-	h = h.grow(0.5)
-	# the rest of the ground: four axis-aligned boxes round the cut's bounds
-	for r: Rect2 in [Rect2(full.position.x, full.position.y, h.position.x - full.position.x, full.size.y),
-			Rect2(h.end.x, full.position.y, full.end.x - h.end.x, full.size.y),
-			Rect2(h.position.x, full.position.y, h.size.x, h.position.y - full.position.y),
-			Rect2(h.position.x, h.end.y, h.size.x, full.end.y - h.end.y)]:
-		_ground_piece(Transform3D.IDENTITY, r, -2.0, 0.0)
-	# between those bounds and the cut: four boxes along its sides in its own frame, reaching past the bounds
-	var L := h.size.length()
-	for r: Rect2 in [Rect2(cut.position.x - L, cut.end.y, cut.size.x + 2.0 * L, L),
-			Rect2(cut.position.x - L, cut.position.y - L, cut.size.x + 2.0 * L, L),
-			Rect2(cut.end.x, cut.position.y, L, cut.size.y), Rect2(cut.position.x - L, cut.position.y, L, cut.size.y)]:
-		_ground_piece(frame, r, -2.0, 0.0)
-	# the slab over the cellar, round the stairwell
-	for r: Rect2 in [Rect2(cut.position.x, cut.position.y, cut.size.x, hole.position.y - cut.position.y),
-			Rect2(cut.position.x, hole.end.y, cut.size.x, cut.end.y - hole.end.y),
-			Rect2(cut.position.x, hole.position.y, hole.position.x - cut.position.x, hole.size.y),
-			Rect2(hole.end.x, hole.position.y, cut.end.x - hole.end.x, hole.size.y)]:
-		_ground_piece(frame, r, slab_y, 0.0)
-	for m in _ground_mats:
-		m.set_shader_parameter("hole_o", Vector2(frame.origin.x, frame.origin.z))
-		m.set_shader_parameter("hole_t", Vector2(frame.basis.x.x, frame.basis.x.z).normalized())
-		m.set_shader_parameter("hole_r", Vector4(hole.position.x, hole.position.y, hole.end.x, hole.end.y))
-
-
-func _ground_piece(frame: Transform3D, r: Rect2, y0: float, y1: float) -> void:
-	if r.size.x <= 0.01 or r.size.y <= 0.01:
-		return
-	var cs := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(r.size.x, y1 - y0, r.size.y)
-	cs.shape = box
-	cs.transform = frame * Transform3D(Basis.IDENTITY, Vector3(r.get_center().x, (y0 + y1) * 0.5, r.get_center().y))
-	_body.add_child(cs)
+	AkademTerrain.cut_ground(self, frame, cut, hole, slab_y)
 
 
 # ------------------------------------------------------------ roads, kerbs & markings
 
 func _build_roads() -> void:
-	var car := SurfaceTool.new()
-	car.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var main := SurfaceTool.new()
-	main.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var walk := SurfaceTool.new()
-	walk.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var kerb := AkademKit.Builder.new()
-	var kerb_col := Color.html("#BDBAB3")
-	for r in data.get("roads", []):
-		var cls := String(r.get("cls", "footway"))
-		var pts := _pts(r.get("pts", []))
-		var w := float(r.get("w", 2.0))
-		var y := float(ROAD_Y.get(cls, 0.03))
-		if cls in MAIN_ROADS:
-			_ribbon(main, pts, w, y)
-		elif cls in CAR_ROADS:
-			_ribbon(car, pts, w, y)
-		else:
-			_ribbon(walk, pts, w, y)
-		if cls in CAR_ROADS and cls != "service" and pts.size() > 1:
-			for side in [-1.0, 1.0]:
-				_kerb(kerb, pts, side * (w * 0.5 + 0.1), 0.22, 0.14, kerb_col, r.get("spans", {}))
-	# Fill the mouths as one patch above every incident ribbon, below the paint.
-	for patch in data.get("junctions", []):
-		var hull := Geometry2D.convex_hull(_pts(patch[1]))
-		var st := main if patch[0] else car
-		for i in range(1, hull.size() - 2):
-			for p: Vector2 in [hull[0], hull[i], hull[i + 1]]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(Vector3(p.x, 0.071 if patch[0] else 0.056, p.y))
-	_commit(main, _mat(Color(0.34, 0.36, 0.39), 0.75), "RoadsMain", false, false)
-	_commit(car, _mat(Color(0.44, 0.46, 0.49), 0.8), "RoadsLocal", false, false)
-	_commit(walk, _mat(Color(0.74, 0.75, 0.78), 0.9), "Footpaths", false, false)
-	_add_mesh(kerb.commit(), "Kerbs", false)
-
-
-func _kerb(b: AkademKit.Builder, pts: PackedVector2Array, off: float, width: float, h: float, col: Color, spans: Dictionary) -> void:
-	var a := _offsets(pts, off - width * 0.5)
-	var c := _offsets(pts, off + width * 0.5)
-	for i in pts.size() - 1:
-		var pa := Vector3(a[i].x, h, a[i].y)
-		var pb := Vector3(a[i + 1].x, h, a[i + 1].y)
-		var qa := Vector3(c[i].x, h, c[i].y)
-		var qb := Vector3(c[i + 1].x, h, c[i + 1].y)
-		var d := (pts[i + 1] - pts[i]).normalized()
-		var n := Vector3(-d.y, 0, d.x)
-		for span in spans.get("%d:%d" % [signf(off), i], [[0, 1]]):
-			var p0 := pa.lerp(pb, span[0])
-			var p1 := pa.lerp(pb, span[1])
-			var q0 := qa.lerp(qb, span[0])
-			var q1 := qa.lerp(qb, span[1])
-			b.quad(p0, p1, q1, q0, Vector3.UP, col)
-			b.quad(p0, p1, p1 - Vector3(0, h, 0), p0 - Vector3(0, h, 0), -n, col.darkened(0.1))
-			b.quad(q0, q1, q1 - Vector3(0, h, 0), q0 - Vector3(0, h, 0), n, col.darkened(0.1))
-
-
-func _build_markings() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for r in data.get("roads", []):
-		if not r.get("mark", false):
-			continue
-		var pts := _pts(r.get("pts", []))
-		var y := float(ROAD_Y.get(String(r.get("cls")), 0.06)) + 0.012
-		var acc := 0.0
-		for i in pts.size() - 1:
-			var a := pts[i]
-			var b := pts[i + 1]
-			var seg := a.distance_to(b)
-			if seg < 0.01:
-				continue
-			var d := (b - a) / seg
-			var n := Vector2(-d.y, d.x) * 0.08
-			for span in r.get("spans", {}).get("0:%d" % i, [[0, 1]]):
-				var start := seg * float(span[0])
-				var end := seg * float(span[1])
-				var t := start - fmod(acc + start, 9.0)
-				while t < end:
-					var lo := maxf(start, t)
-					var hi := minf(t + 3.0, end)
-					if hi - lo > 0.55:
-						var p0 := a + d * lo
-						var p1 := a + d * hi
-						_quad_up(st, [p0 + n, p0 - n, p1 - n, p1 + n], y)
-					t += 9.0
-			acc += seg
-	for c in data.get("crossings", []):
-		var p := Vector2(c["p"][0], c["p"][1])
-		var d := Vector2(c["d"][0], c["d"][1]).normalized()
-		var across := Vector2(-d.y, d.x)
-		var half := float(c.get("w", 8.0)) * 0.5 - 0.4
-		var k := -half
-		while k <= half:
-			var q := p + across * k
-			var a := d * 1.6
-			var b := across * 0.25
-			_quad_up(st, [q - a - b, q + a - b, q + a + b, q - a + b], 0.085)
-			k += 1.0
-	_commit(st, _mat(Color(0.96, 0.96, 0.92), 0.6), "Markings", false, false)
+	preload("res://scripts/akadem/akadem_roads.gd").build(self)
 
 
 # ------------------------------------------------------------ buildings
@@ -768,7 +511,8 @@ func _build_buildings() -> void:
 			groups[k] = {"play": _new_facade_tool(), "far": _new_facade_tool(), "roof": roofs, "under": under,
 				"n_play": 0, "n_far": 0, "n_under": 0, "top": 0.0, "col": PackedVector3Array()}
 		var g: Dictionary = groups[k]
-		var o := Vector3((k.x + 0.5) * CHUNK, 0, (k.y + 0.5) * CHUNK)
+		var elevation := AkademTerrain.height(c.x, c.y)
+		var o := Vector3((k.x + 0.5) * CHUNK, -elevation, (k.y + 0.5) * CHUNK)
 		var near := bool(b.get("play", false)) or String(b.get("key", "")) != ""
 		if not near and boundary.size() > 2:
 			# "play" is decided by the centre alone: a border house sharing any area with the play zone is near too
@@ -781,9 +525,10 @@ func _build_buildings() -> void:
 			# (in the game: any area inside the outer wall, so the houses of the forest strip are solid too)
 			near = not Geometry2D.intersect_polygons(outer, wall_ring()).is_empty()
 		_facade(g["play"] if near else g["far"], b, pts, o)
+		_gables(g["play"] if near else g["far"], b, o)
 		g["n_play" if near else "n_far"] += 1
 		if near and game_mode:
-			_add_footprint(b, pts)
+			_add_footprint(b, pts, elevation)
 		if _roof(g["roof"], g["under"], b, o, g["col"], near):
 			g["n_under"] += 1
 		g["top"] = maxf(float(g["top"]), float(b.get("top", 6.0)))
@@ -826,13 +571,14 @@ func _build_buildings() -> void:
 func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3) -> void:
 	var base := float(b.get("base", 0.0))
 	var top := float(b.get("top", 6.0))
+	var plinth := maxf(float(b.get("plinth", 0.0)), 0.0) if base <= 0.0 else 0.0
 	var f: Array = b.get("f", [3.0, 3.2, 1.4, 1.5, 0.8])
 	var main := _lin(String(b.get("c", "#CCCCCC")))
 	var acc := _lin(String(b.get("c2", "#BBBBBB")))
 	var plc := _lin(String(b.get("c3", "#888888")))
 	var seed := float(b.get("seed", 0.5))
 	var pitched := 1.0 if String(b.get("roof", "flat")) == "hip" else 0.0
-	var bands := float(ARCH_BANDS.get(String(b.get("a", "")), 0.0))
+	var bands := float(b.get("bands", ARCH_BANDS.get(String(b.get("a", "")), 0.0)))   # > 1.5: street floor in the accent colour
 	var ws: Array = b.get("ws", [])
 	var c0 := Color(float(f[0]), float(f[1]), float(f[2]), float(f[3]))
 	var c2 := Color(acc.r, acc.g, acc.b, pitched)
@@ -866,13 +612,14 @@ func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3
 				var c3p := Color(c3.r, c3.g, c3.b, float(pc[4])) if style == S_MODERN else c3
 				var p0 := _at(a, e, L, u0)
 				var p1 := _at(a, e, L, u1)
-				var corners := [[Vector3(p0.x, base, p0.y) - o, u0], [Vector3(p1.x, base, p1.y) - o, u1],
+				var bottom := base - plinth
+				var corners := [[Vector3(p0.x, bottom, p0.y) - o, u0], [Vector3(p1.x, bottom, p1.y) - o, u1],
 					[Vector3(p1.x, top, p1.y) - o, u1], [Vector3(p0.x, top, p0.y) - o, u0]]
 				for k in [0, 1, 2, 0, 2, 3]:
 					var cp: Array = corners[k]
 					var pos: Vector3 = cp[0]
 					st.set_color(col)
-					st.set_uv(Vector2(cp[1], pos.y))
+					st.set_uv(Vector2(cp[1], pos.y + o.y))
 					st.set_uv2(Vector2(L, top))
 					st.set_custom(0, c0p)
 					st.set_custom(1, c1)
@@ -880,6 +627,49 @@ func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3
 					st.set_custom(3, c3p)
 					st.set_normal(nrm)
 					st.add_vertex(pos)
+
+
+## Vertical gable ends of a pitched or hipped roof (rv/rt, |n.y| <= 0.1) go into the facade tool in the wall colour:
+## S_BLANK, no bands, no plinth, and top above the ridge so no parapet or snow is drawn across them.
+## Same winding and outward normal as _roof's front faces. Collision comes from the wall mesh (WallCollision).
+func _gables(st: SurfaceTool, b: Dictionary, o: Vector3) -> void:
+	if not b.has("rv"):
+		return
+	var rv: Array = b["rv"]
+	var rt: Array = b["rt"]
+	var f: Array = b.get("f", [3.0, 3.2, 1.4, 1.5, 0.8])
+	var main := _lin(String(b.get("c", "#CCCCCC")))
+	var acc := _lin(String(b.get("c2", "#BBBBBB")))
+	var plc := _lin(String(b.get("c3", "#888888")))
+	var seed := float(b.get("seed", 0.5))
+	var c0 := Color(float(f[0]), float(f[1]), float(f[2]), float(f[3]))
+	var c1 := Color(float(S_BLANK), 0.0, 0.0, maxf(float(b.get("base", 0.0)), 0.3))   # base > 0.2: not a street wall
+	var c2 := Color(acc.r, acc.g, acc.b, 0.0)   # not pitched: no eave paint, no snow
+	var c3 := Color(plc.r, plc.g, plc.b, 0.0)   # no bands
+	var cw := Color(main.r, main.g, main.b, seed)
+	for i in range(0, rt.size() - 2, 3):
+		var q: Array[Vector3] = [
+			Vector3(rv[rt[i]][0], rv[rt[i]][1], rv[rt[i]][2]),
+			Vector3(rv[rt[i + 1]][0], rv[rt[i + 1]][1], rv[rt[i + 1]][2]),
+			Vector3(rv[rt[i + 2]][0], rv[rt[i + 2]][1], rv[rt[i + 2]][2])]
+		var n := (q[2] - q[0]).cross(q[1] - q[0]).normalized()
+		if n == Vector3.ZERO or absf(n.y) > 0.1:
+			continue
+		var dir := Vector3(n.z, 0.0, -n.x).normalized()   # along the gable
+		var us := [q[0].dot(dir), q[1].dot(dir), q[2].dot(dir)]
+		var umin: float = minf(minf(us[0], us[1]), us[2])
+		var lw: float = maxf(maxf(us[0], us[1]), us[2]) - umin
+		var lt: float = maxf(maxf(q[0].y, q[1].y), q[2].y) + 1.0
+		for k in 3:
+			st.set_color(cw)
+			st.set_uv(Vector2(us[k] - umin, q[k].y))   # absolute height, as the walls
+			st.set_uv2(Vector2(lw, lt))
+			st.set_custom(0, c0)
+			st.set_custom(1, c1)
+			st.set_custom(2, c2)
+			st.set_custom(3, c3)
+			st.set_normal(n)
+			st.add_vertex(q[k] - o)
 
 
 ## The wall point u metres from its start corner a. Exact at both corners, so neighbouring pieces meet.
@@ -976,7 +766,7 @@ func _blank_ranges(style: int, L: float, f: Array, spans: Array) -> Array:
 	var nb := floori(L / bay)
 	var margin := (L - nb * bay) * 0.5
 	match style:
-		0, 1, 7, 9, 13:   # PLAIN, PANEL, STRIPS, STAINED, BRICK: one window per bay (BRICK's sits anywhere in it)
+		0, 1, 7, 9, 13, 14, 15:   # PLAIN, PANEL, STRIPS, STAINED, BRICK, MASONRY, TILED: one window per bay (BRICK's sits anywhere in it)
 			var hw := (bay * 0.5) if style == 13 else (ww * 0.5 + 0.1)
 			for i in nb:
 				var c := margin + (i + 0.5) * bay
@@ -1018,8 +808,10 @@ func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o: Vector3, faces
 			var p1 := Vector3(rv[rt[i + 1]][0], rv[rt[i + 1]][1], rv[rt[i + 1]][2]) - o
 			var p2 := Vector3(rv[rt[i + 2]][0], rv[rt[i + 2]][1], rv[rt[i + 2]][2]) - o
 			var n := (p2 - p0).cross(p1 - p0).normalized()
-			if n.y < 0:
-				n = -n
+			if n.y < -0.1:
+				n = -n   # only clearly sloped faces: a near-vertical gable end keeps its outward normal
+			if absf(n.y) <= 0.1:
+				continue   # gable end: _gables draws it in the wall colour, and the wall collider holds it
 			for p in [p0, p1, p2]:
 				st.set_normal(n)
 				st.add_vertex(p)
@@ -1055,7 +847,7 @@ func _roof(st: SurfaceTool, under: SurfaceTool, b: Dictionary, o: Vector3, faces
 
 
 ## Remembers a near building's footprint (rings in world XZ, bounds, heights) for in_building, indexed by CHUNK.
-func _add_footprint(b: Dictionary, pts: PackedVector2Array) -> void:
+func _add_footprint(b: Dictionary, pts: PackedVector2Array, elevation: float) -> void:
 	if pts.is_empty():
 		return
 	var rings := []
@@ -1069,13 +861,17 @@ func _add_footprint(b: Dictionary, pts: PackedVector2Array) -> void:
 	var rect := Rect2(pts[0], Vector2.ZERO)
 	for q in pts:
 		rect = rect.expand(q)
-	var fp := {"rect": rect, "rings": rings, "base": float(b.get("base", 0.0)), "top": float(b.get("top", 6.0))}
+	var fp := {"rect": rect, "rings": rings, "base": float(b.get("base", 0.0)) + elevation, "top": float(b.get("top", 6.0)) + elevation}
 	for kx in range(floori(rect.position.x / CHUNK), floori(rect.end.x / CHUNK) + 1):
 		for kz in range(floori(rect.position.y / CHUNK), floori(rect.end.y / CHUNK) + 1):
 			var k := Vector2i(kx, kz)
 			if not _foot.has(k):
 				_foot[k] = []
 			_foot[k].append(fp)
+
+
+func _detail_ground(p: Vector3, anchor: Array) -> float:
+	return AkademTerrain.height(float(anchor[0]), float(anchor[1])) if anchor.size() == 2 else AkademTerrain.at(p)
 
 
 func _build_domes() -> void:
@@ -1112,7 +908,9 @@ func _build_domes() -> void:
 		gold.roughness = 0.32
 		m.surface_set_material(0, gold)
 		var mi := _add_mesh(m, "Dome")
-		mi.position = Vector3(d["p"][0], 0, d["p"][1])
+		var pos := Vector3(d["p"][0], 0, d["p"][1])
+		pos.y = _detail_ground(pos, d.get("terrain_anchor", []))
+		mi.position = pos
 		mi.set_meta("sink", float(d["y"]) + h + 6.0)
 		_add_collider(mi, m.get_faces(), Game.LAYER_WORLD, "DomeCollision")
 		domes.append(mi)
@@ -1159,7 +957,12 @@ func _build_details() -> void:
 	preload("res://scripts/akadem/lecture_hall.gd").build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
-			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
+			var door := MapBuilder.v3(wp.door)
+			var square := MapBuilder.v3(wp.pos)
+			var elevation := AkademTerrain.at(door)
+			door.y = elevation
+			square.y = elevation
+			preload("res://scripts/akadem/house_front.gd").build(self, door, square)
 	var groups := {}
 	var high := PackedVector3Array()
 	var low := PackedVector3Array()
@@ -1171,7 +974,7 @@ func _build_details() -> void:
 		var name := "entrance_%d" % kind
 		if kind == 0 and (int(absf(float(e[0]) * 7.0 + float(e[1]) * 3.0)) % 3 == 0):
 			name = "entrance_0b"
-		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(e[2]))), Vector3(e[0], float(e[3]), e[1]))
+		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(e[2]))), AkademTerrain.ground(Vector3(e[0], 0, e[1]), float(e[3])))
 		if not groups.has(name):
 			groups[name] = []
 		groups[name].append(xf)
@@ -1193,12 +996,16 @@ func _build_details() -> void:
 			high.append_array(xf * canopy)
 	groups.clear()
 	var bal: Array = data.get("balconies", [])
+	var bal_anchors: Array = data.get("balcony_anchors", [])
 	for i in range(0, bal.size() - 4, 5):
 		var name := "balcony_%d" % int(bal[i + 4])
 		if not groups.has(name):
 			groups[name] = []
-		groups[name].append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(bal[i + 3]))),
-			Vector3(bal[i], bal[i + 1], bal[i + 2])))
+		var p := Vector3(bal[i], 0, bal[i + 2])
+		var bi := int(i / 5)
+		var anchor: Array = bal_anchors[bi] if bi < bal_anchors.size() else []
+		p.y = _detail_ground(p, anchor) + float(bal[i + 1])
+		groups[name].append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(bal[i + 3]))), p))
 	for name in groups:
 		_instances(AkademKit.mesh(name), groups[name], 120.0, 0.0, 300.0, true, name)
 		var kind := int(String(name).trim_prefix("balcony_"))
@@ -1212,7 +1019,9 @@ func _build_details() -> void:
 		var name := "roof_%d" % int(r[4])
 		if not groups.has(name):
 			groups[name] = []
-		groups[name].append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(r[3]))), Vector3(r[0], r[1], r[2])))
+		var p := Vector3(r[0], 0, r[2])
+		p.y = _detail_ground(p, r[5] if r.size() > 5 else []) + float(r[1])
+		groups[name].append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(r[3]))), p))
 	for name in groups:
 		var mesh := AkademKit.mesh(name)
 		_instances(mesh, groups[name], 150.0, 0.0, 600.0, true, name)
@@ -1231,7 +1040,7 @@ func _build_stops() -> void:
 	var sign_mesh := AkademKit.mesh("sign_bus")
 	var poles: Array = []
 	for s in data.get("stops", []):
-		var p := Vector3(s["p"][0], 0, s["p"][1])
+		var p := AkademTerrain.ground(Vector3(s["p"][0], 0, s["p"][1]))
 		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(s.get("yaw", 0.0)))), p)
 		var key := bool(s.get("key", false))
 		var play := bool(s.get("play", false))
@@ -1283,7 +1092,20 @@ func _build_props() -> void:
 				basis = basis * Basis.from_scale(Vector3(s, 1, 1))
 			else:
 				basis = basis.scaled(Vector3.ONE * s)
-			var xf := Transform3D(basis, Vector3(arr[i], 0, arr[i + 1]))
+			var xf := Transform3D(basis, AkademTerrain.ground(Vector3(arr[i], 0, arr[i + 1])))
+			if model in ["fence_section", "kit:road_fence", "kit:container_fence"]:
+				var left := xf * Vector3(aabb.position.x, 0, 0)
+				var right := xf * Vector3(aabb.end.x, 0, 0)
+				var span := left.distance_to(right)
+				if span > 0.01:
+					var h0 := AkademTerrain.at(left)
+					var h1 := AkademTerrain.at(right)
+					var angle := atan2(h1 - h0, span)
+					var rise_at_origin := lerpf(h0, h1, -aabb.position.x / aabb.size.x)
+					xf.origin.y = maxf(xf.origin.y, rise_at_origin)
+					var yaw := Basis(Vector3.UP, deg_to_rad(float(arr[i + 2])))
+					var scale := Vector3(s / cos(angle), 1.0, 1.0) if model == "fence_section" else Vector3(s / cos(angle), s, s)
+					xf.basis = yaw * Basis(Vector3.BACK, angle) * Basis.from_scale(scale)
 			if breakable:
 				(xfs if int(arr[i + 4]) == 1 else loose).append(xf)
 				continue
@@ -1308,7 +1130,7 @@ func _build_rinks() -> void:
 	var red := Color.html("#C8362F")
 	var green := Color.html("#3E5E4A")
 	for rk in data.get("rinks", []):
-		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(rk[2]))), Vector3(rk[0], 0, rk[1]))
+		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(rk[2]))), AkademTerrain.ground(Vector3(rk[0], 0, rk[1])))
 		var w := float(rk[3])
 		var d := float(rk[4])
 		var kind := int(rk[5])
@@ -1395,7 +1217,7 @@ func _build_stadium() -> void:
 	if s.is_empty():
 		return
 	var b := AkademKit.Builder.new()
-	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(s.yaw)), Vector3(s.p[0], 0, s.p[1]))
+	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(s.yaw)), AkademTerrain.ground(Vector3(s.p[0], 0, s.p[1])))
 	var inner := float(s.inner)
 	var outer := float(s.outer)
 	var hx := float(s.field[0])
@@ -1459,7 +1281,7 @@ func _build_stadium() -> void:
 			lid.quad(p, q, xf * Vector3(s.stand[0] + half, y1, z1), xf * Vector3(s.stand[0] - half, y1, z1), n, Color.WHITE)
 	_add_collider(self, lid.commit().get_faces(), Game.LAYER_NAV, "GrandstandNavLid")
 	# Sand multi-sport area w45782787 east of the track, inside the four mapped paths.
-	var courts := Transform3D(Basis(Vector3.UP, deg_to_rad(25)), Vector3(11.7, 0, -623.5))
+	var courts := Transform3D(Basis(Vector3.UP, deg_to_rad(25)), AkademTerrain.ground(Vector3(11.7, 0, -623.5)))
 	for z: float in [-10.5, 10.5]:
 		var court := courts * Transform3D(Basis.IDENTITY, Vector3(0, 0, z))
 		for sign_x: float in [-1.0, 1.0]:
@@ -1508,7 +1330,9 @@ func _build_signs() -> void:
 		var w := float(s.get("w", 2.0))
 		var h := float(s.get("h", 0.8))
 		var out := 3.32 if kind == "canopy" else 0.0
-		var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(s["p"][0], y, s["p"][1])) \
+		var sign_pos := Vector3(s["p"][0], 0, s["p"][1])
+		sign_pos.y = _detail_ground(sign_pos, s.get("terrain_anchor", [])) + y
+		var xf := Transform3D(Basis(Vector3.UP, yaw), sign_pos) \
 			* Transform3D(Basis.IDENTITY, Vector3(0, 0, out))
 		var text := String(s.get("text", ""))
 		var fg := Color.html(String(s.get("fg", "#FFFFFF")))
@@ -1598,7 +1422,7 @@ func _build_trees() -> void:
 			continue
 		var collide := int(trees[i + 4]) == 1 and kind != 4
 		var rot := Basis(Vector3.UP, rng.randf() * TAU)
-		var pos := Vector3(x, 0, z)
+		var pos := AkademTerrain.ground(Vector3(x, 0, z))
 		(near_xf[kind] as Array).append(Transform3D(rot.scaled(Vector3.ONE * s), pos))
 		if far_meshes[kind] != null:
 			(far_xf[kind] as Array).append(Transform3D(rot.scaled(Vector3.ONE * s * float(far_scale[kind])), pos))
@@ -1606,8 +1430,8 @@ func _build_trees() -> void:
 			for k in 6:
 				var a := ring[k] + Vector2(x, z)
 				var b := ring[(k + 1) % 6] + Vector2(x, z)
-				_trunk_faces.append_array([Vector3(a.x, 0, a.y), Vector3(b.x, 0, b.y), Vector3(b.x, 6, b.y),
-					Vector3(a.x, 0, a.y), Vector3(b.x, 6, b.y), Vector3(a.x, 6, a.y)])
+				_trunk_faces.append_array([Vector3(a.x, pos.y, a.y), Vector3(b.x, pos.y, b.y), Vector3(b.x, pos.y + 6, b.y),
+					Vector3(a.x, pos.y, a.y), Vector3(b.x, pos.y + 6, b.y), Vector3(a.x, pos.y + 6, a.y)])
 	for k in TREE_MODELS.size():
 		var near_end := TREE_NEAR if k != 4 else 140.0
 		var before := details_root.get_child_count()
@@ -1661,9 +1485,11 @@ func _build_treeline() -> void:
 			var h := rng.randf_range(17.0, 27.0)
 			var inward := (centre - pm).normalized()
 			var n := Vector3(inward.x, 0.15, inward.y).normalized()
-			var apex := Vector3(pm.x, h, pm.y)
-			b.tri(Vector3(p0.x, 0, p0.y), Vector3(p1.x, 0, p1.y), apex, n, col)
-			b.tri(Vector3(p0.x, 0, p0.y), Vector3(p1.x, 0, p1.y), apex, -n, col.darkened(0.2))
+			var apex := AkademTerrain.ground(Vector3(pm.x, 0, pm.y), h)
+			var base0 := AkademTerrain.ground(Vector3(p0.x, 0, p0.y))
+			var base1 := AkademTerrain.ground(Vector3(p1.x, 0, p1.y))
+			b.tri(base0, base1, apex, n, col)
+			b.tri(base0, base1, apex, -n, col.darkened(0.2))
 			b.tri(apex + Vector3(-d.x, -2.6, -d.y) * 1.0, apex + Vector3(d.x, -2.6, d.y) * 1.0, apex, n, snowcol)
 			t += w * 0.6
 	var mi := _add_mesh(b.commit(), "Treeline", false)
@@ -1684,11 +1510,15 @@ func _build_boundary() -> void:
 	for i in n:
 		var a := ring[i]
 		var b := ring[(i + 1) % n]
-		var a0 := Vector3(a.x, -1, a.y)
-		var b0 := Vector3(b.x, -1, b.y)
-		var b1 := Vector3(b.x, WALL_HEIGHT, b.y)
-		var a1 := Vector3(a.x, WALL_HEIGHT, a.y)
-		faces.append_array([a0, b0, b1, a0, b1, a1])
+		var segments := maxi(1, ceili(a.distance_to(b) / 20.0))
+		for j in segments:
+			var p := a.lerp(b, float(j) / segments)
+			var q := a.lerp(b, float(j + 1) / segments)
+			var a0 := AkademTerrain.ground(Vector3(p.x, 0, p.y), -1.0)
+			var b0 := AkademTerrain.ground(Vector3(q.x, 0, q.y), -1.0)
+			var b1 := b0 + Vector3.UP * (WALL_HEIGHT + 1.0)
+			var a1 := a0 + Vector3.UP * (WALL_HEIGHT + 1.0)
+			faces.append_array([a0, b0, b1, a0, b1, a1])
 	boundary_body = StaticBody3D.new()
 	boundary_body.name = "Boundary"
 	boundary_body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
@@ -1721,7 +1551,7 @@ func _label(text: String, pos: Vector3, size: int, color: Color, far: float, thr
 
 func _build_labels() -> void:
 	for lb in data.get("labels", []):
-		var p := Vector3(lb["p"][0], float(lb.get("y", 3.0)), lb["p"][1])
+		var p := AkademTerrain.ground(Vector3(lb["p"][0], 0, lb["p"][1]), float(lb.get("y", 3.0)))
 		match String(lb.get("kind", "")):
 			"key":
 				_label(String(lb["text"]), p, 260, KEY_COLOR.get(String(lb.get("key", "")), Color.WHITE).lightened(0.3), 0.0, true)
@@ -1733,7 +1563,7 @@ func _build_labels() -> void:
 				_label(String(lb["text"]), p, 70, Color(1, 1, 1), 170.0)
 	for s in data.get("stops", []):
 		var key := bool(s.get("key", false))
-		var p := Vector3(s["p"][0], 4.2, s["p"][1])
+		var p := AkademTerrain.ground(Vector3(s["p"][0], 0, s["p"][1]), 4.2)
 		_label("🚌 " + String(s.get("name", "")), p, 110 if key else 70,
 			KEY_COLOR["tsvetnoy_stop"].lightened(0.3) if key else Color(0.75, 0.85, 1.0), 0.0 if key else 200.0, key)
 
@@ -1752,7 +1582,7 @@ func _build_beacons() -> void:
 		cyl.material = _glow_mat(col, 0.35)
 		mi.mesh = cyl
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.position = Vector3(look[0], 80.0, look[1])
+		mi.position = AkademTerrain.ground(Vector3(look[0], 0, look[1]), 80.0)
 		beacons_root.add_child(mi)
-		_label(String(k.get("name", "")), Vector3(look[0], 22.0, look[1]), 220, col.lightened(0.35), 0.0, true) \
+		_label(String(k.get("name", "")), AkademTerrain.ground(Vector3(look[0], 0, look[1]), 22.0), 220, col.lightened(0.35), 0.0, true) \
 			.reparent(beacons_root)

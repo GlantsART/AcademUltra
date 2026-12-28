@@ -40,6 +40,7 @@ class Batch:
 		skin.st.set_uv2(Vector2.ZERO)
 
 var world: AkademWorld
+var ground_y := 0.0
 var batches := {}
 var batch: Batch
 var b: AkademKit.Builder
@@ -74,6 +75,7 @@ const VEST_GAP := 1.8 # from the back of the tower's vestibule to the tower
 
 func build(map: AkademWorld) -> void:
 	world = map
+	ground_y = AkademTerrain.height(-421.0, -239.0)
 	var parts: Array[Dictionary] = []
 	var segs := [] # every ring edge as [a, end, base]
 	for part: Dictionary in world.data.buildings:
@@ -126,6 +128,7 @@ func build(map: AkademWorld) -> void:
 				continue
 			var mesh := builder.commit()
 			var mi := world._add_mesh(mesh, "NSU", builder != group.trim and builder != group.far, group.root)
+			mi.position.y += ground_y
 			if builder == group.skin:
 				mi.material_override = mat
 				_collision(mi, mesh.get_faces(), group.root)
@@ -161,7 +164,7 @@ func _collision(mi: MeshInstance3D, faces: PackedVector3Array, chunk: Node3D) ->
 func _reserve_sink(faces: PackedVector3Array, chunk: Node3D) -> void:
 	var depth := float(chunk.get_meta("sink"))
 	for v in faces:
-		depth = maxf(depth, v.y + 0.12 * (absf(v.x) + absf(v.z)) + 0.5)
+		depth = maxf(depth, v.y + ground_y + 0.12 * (absf(v.x) + absf(v.z)) + 0.5)
 	chunk.set_meta("sink", depth)
 
 
@@ -713,6 +716,7 @@ func _stairwell_glass() -> void:
 func _label(text: String, y: float, z: float, w: float, h: float) -> void:
 	var label := world._sign_label(text, h, w, Color("f4e3b6"), text.count("\n") + 1, 0.002)
 	label.transform = wall * Transform3D(Basis.IDENTITY, Vector3(0, y, z))
+	label.position.y += ground_y
 	label.visibility_range_end = 140.0
 	batch.root.add_child(label)
 

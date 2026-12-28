@@ -1,13 +1,15 @@
 extends Node
 ## godot --headless --fixed-fps 60 --path game res://tests/piss_smoke.tscn
 ## Снимки: без --headless, добавить -- --captures=C:/tmp/piss_v3_
-## Реальная карта, ввод и хитбоксы. Ось стрельбы +X, ровный снег у спавна.
+## Реальная карта, ввод и хитбоксы. Ось стрельбы +X. Место замеров — ровная земля с высотой 0 на реальной карте
+## (круг 12 м без перепада, без зданий и предметов на линии струи): старт на склоне.
 
 const TestExit := preload("res://tests/test_exit.gd")
 const YAW := -PI * 0.5
 const STANDING_NOZZLE := 0.972
 const G := 9.8
 const NOZZLE := 0.6  # nozzle height as a share of the eye height
+const FLAT_SPOT := Vector3(-288.0, 0.0, -216.0)  # flat ground at height 0 on the real map
 
 var _p: Player
 var _d: Director
@@ -441,7 +443,8 @@ func _check_puddle_pool() -> void:
 	var old = stream._puddles[0]
 	var decal: Decal = old.decal
 	for i in Effects.MAX_DECALS:
-		Effects.ground_splat(Vector3(400, 0, 400 + i))
+		# A stain needs floor under it: fill the flat patch by the test spot (a row of 20 every 0.5 m).
+		Effects.ground_splat(FLAT_SPOT + Vector3(-5.0 + 0.5 * (i % 20), 0.0, -5.0 + 0.5 * floorf(i / 20.0)))
 	_check(not old.alive() and decal.get_meta(Effects.PISS_META, 0) == 0
 			and not Effects.grow_piss(decal, old.serial, 5.0) and is_equal_approx(decal.size.x, 1.2),
 		"a decal reused by the pool is no longer the puddle", "size %.2f" % decal.size.x)
@@ -558,6 +561,14 @@ func _run() -> void:
 	_check(not stream.visible and w.visible, "F ignored during phone call")
 	_key(KEY_F, false)
 	_d.skip_intro()
+	# Measurements below expect ground at y=0 under the player: move to the flat spot and let it settle.
+	_p.global_position = AkademTerrain.ground(FLAT_SPOT, 0.3)
+	_p.velocity = Vector3.ZERO
+	for i in 240:
+		if _p.is_on_floor():
+			break
+		await _step(1)
+	await _step(3)
 	_p.set_look(YAW)
 	_key(KEY_2, true)
 	await _step(2)

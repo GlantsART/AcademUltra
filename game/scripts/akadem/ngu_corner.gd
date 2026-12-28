@@ -158,6 +158,7 @@ func _entrance() -> void:
 	sign.transform = f.wall * Transform3D(Basis.IDENTITY, Vector3(0, (CANOPY_LOW + CANOPY_Y) * 0.5, 2.3))
 	sign.visibility_range_end = 220.0
 	f.batch.root.add_child(sign)
+	sign.position.y += f.ground_y
 
 
 ## Open lattice roof on the platform: meridian ribs, three rings, a small drum with a flagpole and the flag.

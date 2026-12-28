@@ -333,9 +333,23 @@ func panel() -> void:
 	var target: Array = StoryStart.SPOTS[String(Game.map.waypoints[2]["id"])]
 	rows[3].get_child(1).pressed.emit()
 	await frames(2)
-	check(p.global_position.distance_to(Vector3(target[0], StoryStart.SPOT_Y, target[1])) < 0.6, "teleport moves him to the point")
+	var expected := AkademTerrain.ground(Vector3(target[0], 0, target[1]), StoryStart.SPOT_Y)
+	check(p.global_position.distance_to(expected) < 0.6, "teleport moves him to the point")
 	check(Game.director.wp_index == 0, "teleport keeps the route")
 	await frames(2)   # the pause closes itself after a teleport
+	var dom := (Game.map as MapBuilder).waypoints.find_custom(func(w): return w.id == "dom_uchenyh")
+	check(dom >= 0, "House of Scientists route point exists")
+	if dom >= 0:
+		var spot: Array = StoryStart.SPOTS["dom_uchenyh"]
+		var elevated := AkademTerrain.ground(Vector3(spot[0], 0, spot[1]), StoryStart.SPOT_Y)
+		check(absf(elevated.y - StoryStart.SPOT_Y) > 0.1, "House of Scientists checkpoint has nonzero terrain height")
+		var next_pause := panel_open()
+		var next_dev := dev_of(next_pause)
+		next_dev._list.get_child(dom + 1).get_child(1).pressed.emit()
+		await frames(2)
+		check(p.global_position.distance_to(elevated) < 0.6, "teleport reaches the elevated House of Scientists checkpoint")
+		check(Game.director.wp_index == 0, "elevated teleport keeps the route")
+		await frames(2)
 
 
 ## A fresh pause with the developer panel. Synchronous: the panel reads the state when it is built.

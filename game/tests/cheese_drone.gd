@@ -29,6 +29,7 @@ var _done := false
 var _t0 := 0
 var _ticks := 0
 var _spawn := Vector3.ZERO
+var _floor_y := 0.0   # terrain height at the spawn: the platform and the heights are counted from it
 var _causes: Array[String] = []
 var _platform: StaticBody3D
 # узел-зонд: убивает бабку в тик приземления, после Player и до CheeseWatch
@@ -67,7 +68,7 @@ func _physics_process(_delta: float) -> void:
 		_probe_before = _cw.cheese_kills
 		g.take_hit("Head", 999.0, Vector3.FORWARD, g.global_position + Vector3.UP * 1.4)
 		_probe_after = _cw.cheese_kills
-		_probe_y = _p.global_position.y
+		_probe_y = _p.global_position.y - AkademTerrain.at(_p.global_position)   # height above the ground here
 		_probe_fired = true
 	_probe_was_floor = on
 
@@ -125,7 +126,7 @@ func _on_floor() -> bool:
 
 ## Игрок на платформе (y=8) и стоит на ней.
 func _go_up() -> void:
-	_p.global_position = _spawn + Vector3(0, PLATFORM_Y + 0.3, 0)
+	_p.global_position = Vector3(_spawn.x, _floor_y + PLATFORM_Y + 0.3, _spawn.z)
 	_p.velocity = Vector3.ZERO
 	await _wait_until(_on_floor, 120)
 	await _step(3)
@@ -133,7 +134,7 @@ func _go_up() -> void:
 
 ## Игрок на земле рядом (платформа по x ±4, земля за её краем).
 func _go_down() -> void:
-	_p.global_position = _spawn + Vector3(7.0, 0.3, 0)
+	_p.global_position = AkademTerrain.ground(Vector3(_spawn.x + 7.0, 0, _spawn.z), 0.3)
 	_p.velocity = Vector3.ZERO
 	await _wait_until(_on_floor, 120)
 	await _step(3)
@@ -149,7 +150,7 @@ func _kill_grannies(n: int) -> void:
 
 
 func _ambusher(i := 0) -> Granny:
-	return _d.spawn_granny(_spawn + Vector3(30.0 + i * 2.0, 0.05, 20.0), (i % 3) + 1, Granny.S.AMBUSH)
+	return _d.spawn_granny(AkademTerrain.ground(Vector3(_spawn.x + 30.0 + i * 2.0, 0, _spawn.z + 20.0), 0.05), (i % 3) + 1, Granny.S.AMBUSH)
 
 
 ## sec секунд прыжков по земле (до ~1.2 м); _hop_max — наибольшая высота ног.
@@ -158,7 +159,7 @@ func _hop(sec: float) -> void:
 	for i in ceili(sec * Engine.physics_ticks_per_second):
 		if _p.is_on_floor():
 			_p.velocity.y = Player.JUMP_V
-		_hop_max = maxf(_hop_max, _p.global_position.y)
+		_hop_max = maxf(_hop_max, _p.global_position.y - AkademTerrain.at(_p.global_position))   # above the ground
 		await _step(1)
 
 
@@ -166,7 +167,7 @@ func _hop(sec: float) -> void:
 func _hover(sec: float) -> void:
 	_hover_touched = false
 	for i in ceili(sec * Engine.physics_ticks_per_second):
-		_p.global_position = Vector3(_spawn.x + 7.0, 12.0, _spawn.z)
+		_p.global_position = AkademTerrain.ground(Vector3(_spawn.x + 7.0, 0, _spawn.z), 12.0)
 		_p.velocity = Vector3.ZERO
 		await _step(1)
 		_hover_touched = _hover_touched or _p.is_on_floor()
@@ -216,6 +217,7 @@ func _run() -> void:
 	_check(Game.state == Game.State.PLAY and _p.is_on_floor() and _p.controls_enabled, "intro skipped, player on the floor in PLAY",
 		"state=%d floor=%s controls=%s" % [Game.state, _p.is_on_floor(), _p.controls_enabled])
 	_spawn = _p.global_position
+	_floor_y = AkademTerrain.at(_spawn)
 	_check(not _cw.elevated and _cw.cheese_kills == 0, "on the ground at the start: not elevated, counter 0")
 
 	# платформа y=8 (верх) 8x8 м над спавном, как крыша
@@ -228,7 +230,7 @@ func _run() -> void:
 	cs.shape = box
 	_platform.add_child(cs)
 	Game.main.add_child(_platform)
-	_platform.global_position = Vector3(_spawn.x, PLATFORM_Y - 0.5, _spawn.z)
+	_platform.global_position = Vector3(_spawn.x, _floor_y + PLATFORM_Y - 0.5, _spawn.z)
 	await _step(3)
 
 	var case_name := "drone"
@@ -253,7 +255,8 @@ func _run() -> void:
 
 func _case_drone() -> void:
 	await _go_up()
-	_check(_cw.elevated and _p.global_position.y > CheeseWatch.HEIGHT, "on the platform: elevated", "y=%.2f elevated=%s" % [_p.global_position.y, _cw.elevated])
+	var above := _p.global_position.y - AkademTerrain.at(_p.global_position)
+	_check(_cw.elevated and above > CheeseWatch.HEIGHT, "on the platform: elevated", "above ground %.2f elevated=%s" % [above, _cw.elevated])
 	_p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 60.0   # дрон — наказание: неуязвимость не защищает
 	var k0 := Game.kills
 	await _kill_grannies(4)
@@ -307,7 +310,7 @@ func _case_ground() -> void:
 	_check(_cw.cheese_kills == 4, "4 kills from the roof counted again", "counter %d" % _cw.cheese_kills)
 	await _go_down()
 	await _hop(6.3)
-	_check(_hop_max - _spawn.y > 0.5 and _hop_max < CheeseWatch.HEIGHT, "the ground hops really left the floor (and stayed low)", "max y %.2f" % _hop_max)
+	_check(_hop_max > 0.5 and _hop_max < CheeseWatch.HEIGHT, "the ground hops really left the floor (and stayed low)", "max above ground %.2f" % _hop_max)
 	_check(_cw.cheese_kills == 0, "6 s of ground hops: the counter is still reset", "counter %d" % _cw.cheese_kills)
 
 	# полёт выше 2.5 м без высокого пола часы останавливает: 6 с в воздухе, потом 3 с на земле — счёт ещё держится
@@ -345,7 +348,7 @@ func _case_ground() -> void:
 func _case_landing() -> void:
 	# с земли прыгаем на крышу: убийство в тик приземления на платформу считается (раньше берялся пол до касания)
 	_check(not _cw.elevated and _cw.cheese_kills == 0, "start: on the ground, counter 0")
-	_p.global_position = _spawn + Vector3(0, PLATFORM_Y + 3.0, 0)
+	_p.global_position = Vector3(_spawn.x, _floor_y + PLATFORM_Y + 3.0, _spawn.z)
 	_p.velocity = Vector3.ZERO
 	await _wait_until(func() -> bool: return not _p.is_on_floor(), 30)
 	_probe_fired = false
@@ -360,7 +363,7 @@ func _case_landing() -> void:
 	_check(_cw.elevated and _cw.cheese_kills == 1, "and the counter stays 1 afterwards", "counter %d elevated=%s" % [_cw.cheese_kills, _cw.elevated])
 
 	# спрыгиваем с крыши: убийство в тик приземления на землю не считается (раньше пол был ещё «высоким»)
-	_p.global_position = _spawn + Vector3(7.0, 3.0, 0)
+	_p.global_position = AkademTerrain.ground(Vector3(_spawn.x + 7.0, 0, _spawn.z), 3.0)
 	_p.velocity = Vector3.ZERO
 	await _wait_until(func() -> bool: return not _p.is_on_floor(), 30)
 	_probe_fired = false

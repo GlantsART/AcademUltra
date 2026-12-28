@@ -15,6 +15,9 @@ import geom
 # ---------------------------------------------------------------- shader codes (facade.gdshader)
 S_PLAIN, S_PANEL, S_BLANK_PANEL, S_RIBBON, S_CURTAIN, S_GARAGE, S_TILES, S_STRIPS, S_PYLON, \
     S_STAINED, S_BLANK, S_SHOP, S_MODERN, S_BRICK = range(14)
+S_MASONRY = 14  # plain brick masonry with mortar seams (drawn by the shader, see facade.gdshader)
+S_TILED = 15    # plain windows on a 0.3 m tile grid (drawn by the shader)
+ROW_STYLES = (S_PLAIN, S_PANEL, S_BLANK_PANEL, S_RIBBON, S_STRIPS, S_STAINED, S_MASONRY, S_TILED)  # floor rows
 GF_NORMAL, GF_SHOP, GF_DARK, GF_BLANK = range(4)
 
 # archetype -> floor height, bay width, window width, window height, plinth height
@@ -199,8 +202,11 @@ def key_look(key, part, look):
         look.update(main='#E8DCBC', acc='#F4F1E8', style=S_PLAIN, end=S_STAINED, roof='flat',
                     f=(3.6, 3.1, 1.9, 2.15, 1.0), plinth='#9C9284')
     elif key in ('dorm4', 'dorm5'):
-        if part['top'] < 5:
-            look.update(main='#D47C67', acc='#B8604C', style=S_SHOP, end=S_SHOP, gf=GF_SHOP, roof='flat')
+        if part['top'] < 5 and key == 'dorm4':
+            # glazed shop front kept on purpose: the barricade at DORM4_DOOR; differs from the 08.2025 photo
+            look.update(main='#D8D4CA', acc='#2E2C2D', style=S_SHOP, end=S_SHOP, gf=GF_SHOP, roof='flat')
+        elif part['top'] < 5:
+            look.update(main='#1A87A3', acc='#146A80', style=S_BLANK, end=S_BLANK, gf=GF_BLANK, roof='flat')
         else:
             look.update(main='#E4E3DE', acc='#C8705A', style=S_PANEL, end=S_BLANK_PANEL, roof='flat',
                         f=(2.9, 2.7, 1.35, 1.45, 0.9), plinth='#7C746C')
@@ -245,6 +251,9 @@ def building_look(tags, ptags, key, part):
                     plinth='#8A867E')
     elif arch == 'school':
         look.update(style=S_PLAIN, end=S_PLAIN, acc='#F4F0E6', plinth='#8E7A6A')
+    elif arch == 'shop' and levels >= 2 and not key:
+        # several storeys: plain walls over a shop ground floor, not one showcase over the height
+        look.update(style=S_PLAIN, end=S_PLAIN, gf=GF_SHOP, acc=shade(col, 0.85), plinth='#7E7A74')
     elif arch == 'shop':
         look.update(style=S_SHOP, end=S_BLANK, gf=GF_SHOP, acc=shade(col, 0.85), plinth='#7E7A74')
     elif arch == 'kiosk':
@@ -266,6 +275,66 @@ def building_look(tags, ptags, key, part):
     ov = override(ptags)
     if ov:
         override_look(ov, part, look)
+    return look
+
+
+# ---------------------------------------------------------------- per-address spec
+
+def shader_band(look, base):
+    """(y0, para) as facade.gdshader: floors start at y0, the roof band takes para under the top."""
+    return (look['f'][4] if base < 0.2 else base), (0.3 if look['roof'] == 'hip' else 0.55)
+
+
+def floors_fit(look, part, n, lo=2.4, hi=4.8):
+    """Is the raw floor height for n storeys, from the real top, within lo..hi metres?"""
+    y0, para = shader_band(look, part['base'])
+    return lo <= (part['top'] - y0 - para) / n <= hi
+
+
+def apply_front(look, spec, part):
+    """Apply a per-address spec after building_look, before wall_styles and facade_details.
+
+    spec: any subset of main, acc, plinth (colours), style, end, gf (shader codes), roof, arch,
+    f (bay, ww, wh, plinth as in ARCH; its floor height is replaced when levels is set), levels
+    (above-ground floors), balcony_step (bay step, 0 = no balconies). Other keys keep building_look's
+    values. No spec: unchanged. With levels the floor height comes from the real top, base and parapet,
+    as facade.gdshader counts them; part['top'] is never changed here.
+    """
+    if not spec:
+        return look
+    for k in ('main', 'acc', 'plinth', 'roof', 'arch'):
+        if k in spec:
+            look[k] = spec[k]
+    if 'arch' in spec and 'f' not in spec:
+        look['f'] = ARCH[spec['arch']]
+    if 'f' in spec:
+        look['f'] = tuple(spec['f'])
+    for k, hi in (('style', S_TILED), ('end', S_TILED), ('gf', GF_BLANK)):
+        if k in spec:
+            look[k] = int(spec[k])
+            if not 0 <= look[k] <= hi:
+                raise ValueError('%s code %s out of range' % (k, look[k]))
+    if 'balcony_step' in spec:
+        look['balcony_step'] = int(spec['balcony_step'])
+        if look['balcony_step'] < 0:
+            raise ValueError('balcony_step must be >= 0')
+    if 'bands' in spec:  # 0 none, 1 pale bands as stalin, 2 first floor in acc; the shader reads it
+        look['bands'] = int(spec['bands'])
+        if look['bands'] not in (0, 1, 2):
+            raise ValueError('bands must be 0, 1 or 2')
+    if 'levels' in spec:
+        n = int(spec['levels'])
+        _, bay, ww, wh, plinth_h = look['f']
+        y0, para = shader_band(look, part['base'])
+        fh = max(2.0, round((part['top'] - y0 - para) / n, 2))  # the shader never draws floors under 2 m
+        nf = max(1, math.floor((part['top'] - para - y0) / fh + 0.2))  # facade.gdshader: nf
+        if nf != n:
+            raise ValueError('levels %d do not fit top %s (shader shows %d)' % (n, part['top'], nf))
+        wh = min(wh, fh - 0.6)  # windows keep their sill and head inside the floor
+        if wh < 0.8:
+            raise ValueError('no room for windows: floor %.2f m' % fh)
+        look['f'] = (fh, bay, ww, round(wh, 2), plinth_h)
+        look['nf'] = nf  # facade_details takes the balcony floors from this
     return look
 
 
@@ -381,7 +450,7 @@ def facade_details(b, look, ring, dist_main, rng):
     if not lens:
         return ents, balcs, roofp
     longest = max(lens)
-    nfl = max(1, int((top - plinth - 0.6) // fh))
+    nfl = look.get('nf') or max(1, int((top - plinth - 0.6) // fh))  # 'nf' only from apply_front
 
     def normal(a, c):
         dx, dz = c[0] - a[0], c[1] - a[1]
@@ -435,9 +504,12 @@ def facade_details(b, look, ring, dist_main, rng):
                 p = (a[0] + (c[0] - a[0]) * t - n[0] * rng.uniform(2, 5), a[1] + (c[1] - a[1]) * t - n[1] * rng.uniform(2, 5))
                 if geom.inside(p, ring):
                     roofp.append([round(p[0], 2), round(top, 2), round(p[1], 2), round(rng.uniform(0, 360), 0), 1])
-        # balconies: columns follow the window bays used by the shader
-        if arch in ('khrush', 'panel9', 'modern', 'stalin') and nfl >= 2:
-            pattern = rng.choice([2, 2, 3, 1])
+        # balconies: columns follow the window bays used by the shader. Dorms only when a profile sets a step.
+        dorm = arch == 'dorm' and bool(look.get('balcony_step'))
+        if (arch in ('khrush', 'panel9', 'modern', 'stalin') or dorm) and nfl >= 2 and look.get('balcony_step') != 0:
+            pattern = rng.choice([2, 2, 3, 1])  # drawn even when overridden, so the other draws stay put
+            if look.get('balcony_step'):
+                pattern = look['balcony_step']
             for i, (a, c) in enumerate(edges):
                 L = lens[i]
                 if L < 12 or (5.5 <= L <= 15.5 and longest > 24):
@@ -464,6 +536,8 @@ def facade_details(b, look, ring, dist_main, rng):
                     yaw = round(math.degrees(math.atan2(n[0], n[1])), 1)
                     for fl in range(1, nfl):
                         v = variant if rng.random() > 0.2 else rng.choice([0, 1, 2, 3])
+                        if dorm:
+                            v = 3  # balcony_3: open, with railings (akadem_kit.gd); floors from the 2nd storey up
                         balcs += [round(p[0], 2), round(base + plinth + fl * fh, 2), round(p[1], 2), yaw, v]
     elif arch in ('institute', 'school', 'shop') or b.get('key') in ('ngu_new', 'ngu_main', 'dom_uchenyh', 'yarche'):
         # one main entrance on the street side of the longest street-facing wall

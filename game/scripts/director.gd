@@ -158,7 +158,7 @@ func _ready() -> void:
 	if saved.is_empty() or saved.wp > map.waypoints.size():
 		_start_intro()
 	else:
-		player.global_position = Vector3(saved.x,saved.y,saved.z)
+		player.global_position = AkademTerrain.ground(Vector3(saved.x, saved.y, saved.z), StoryStart.SPOT_Y)
 		player.set_look(saved.yaw)
 		player.controls_enabled = true
 		Game.deaths = int(saved.get("deaths", 0))
@@ -412,7 +412,7 @@ func _route_logic() -> void:
 		return
 	if bool(wp.get("ride", false)):
 		_ride_prompt()
-	var pos := MapBuilder.v3(wp["pos"])
+	var pos := AkademTerrain.ground(MapBuilder.v3(wp["pos"]))
 	var radius := float(wp.get("radius", 12.0))
 	var d := Vector2(player.global_position.x - pos.x, player.global_position.z - pos.z).length()
 	Game.hud.set_objective_sub("%d м" % int(d))
@@ -450,10 +450,10 @@ func start_duel(skip_intro_lines := false) -> void:
 			g.queue_free()
 	player.dismount()
 	var wp: Dictionary = map.waypoints[wp_index]
-	var center := MapBuilder.v3(wp.pos)
-	var toward := center.direction_to(MapBuilder.v3(wp.door))
+	var center := AkademTerrain.ground(MapBuilder.v3(wp.pos))
+	var toward := (MapBuilder.v3(wp.door) - MapBuilder.v3(wp.pos)).normalized()
 	if scooter:
-		scooter.global_position = center - toward * 8.0
+		scooter.global_position = AkademTerrain.ground(center - toward * 8.0)
 	scooter = null
 	mission = preload("res://scripts/mission_duel.gd").new()
 	add_child(mission)
@@ -522,7 +522,7 @@ func on_player_fired() -> void:
 		return
 	if _meeting.is_empty() or _meeting_wp != wp_index:
 		return
-	var c := MapBuilder.v3(map.waypoints[wp_index]["pos"])
+	var c := AkademTerrain.ground(MapBuilder.v3(map.waypoints[wp_index]["pos"]))
 	if player.global_position.distance_to(c) > MEETING_SHOT_DIST:
 		return
 	for g in _meeting:
@@ -562,7 +562,7 @@ func store_capture_point() -> Vector3:
 
 ## Where the current route point is: the square in front of the store for the last one.
 func _mission_point() -> Vector3:
-	return store_capture_point() if _is_store_wp() else MapBuilder.v3(map.waypoints[wp_index]["pos"])
+	return store_capture_point() if _is_store_wp() else AkademTerrain.ground(MapBuilder.v3(map.waypoints[wp_index]["pos"]))
 
 
 ## Square in front of the store entrance, where the last fight happens.
@@ -570,7 +570,7 @@ func _front_point(distance := 9.0) -> Vector3:
 	var out := map.yarche_door - map.yarche.global_position if map.yarche else Vector3.FORWARD
 	out.y = 0.0
 	var p := map.yarche_door + out.normalized() * distance
-	return Vector3(p.x, 0.0, p.z)
+	return AkademTerrain.ground(p)
 
 
 ## An arena has a fixed number of grannies: those already chasing nearby join it, the rest
@@ -723,7 +723,7 @@ func _show_waypoint() -> void:
 		Game.hud.set_objective("Отбейте «Ярче!»")
 		Game.hud.set_objective_sub("")
 	else:
-		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
+		_marker.global_position = AkademTerrain.ground(MapBuilder.v3(wp["pos"]), 40.0)
 		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
 	Audio.play("hint", -4.0, 0.0)
 
@@ -761,7 +761,7 @@ func objective_position() -> Vector3:
 					return Vector3.INF
 				return map.yarche_door if raid.guards_alerted else store_capture_point()
 			if wp_index < map.waypoints.size():
-				return MapBuilder.v3(map.waypoints[wp_index]["pos"])
+				return AkademTerrain.ground(MapBuilder.v3(map.waypoints[wp_index]["pos"]))
 		Phase.BUTTON:
 			return map.red_button.global_position
 		Phase.ESCAPE_FOOT:
@@ -771,7 +771,7 @@ func objective_position() -> Vector3:
 				return _drive_marks[0].point
 			if map.highway.size() > 0:
 				var e := map.highway[map.highway.size() - 1]
-				return Vector3(e.x, 0, e.y)
+				return AkademTerrain.ground(Vector3(e.x, 0, e.y))
 	return Vector3.INF
 
 
@@ -980,7 +980,7 @@ func _spawn_avenue_group(at: Vector3, ahead: Vector3, side: Vector3, size: int) 
 	# other solid cover. Never fill the missing places in the middle of the road.
 	for attempt in 54:
 		var pos := at + ahead * randf_range(AVENUE_DEPTH.x, AVENUE_DEPTH.y) + side * randf_range(8, 24)
-		pos.y = 0
+		pos = AkademTerrain.ground(pos)
 		if _spawn_avenue_entry(at, ahead, side, pos, false):
 			spawned += 1
 			if spawned == size:
@@ -1017,7 +1017,7 @@ func _avenue_entry_exit(spot: Vector3, at: Vector3, ahead: Vector3, side: Vector
 	var way := depth * AVENUE_WAY   # any longer and he would be gone before she is there
 	for shift: float in [0, -6, 6, -12]:
 		var exit := at + ahead * maxf(16.0, depth + shift) + jitter
-		exit.y = spot.y
+		exit = AkademTerrain.ground(exit)
 		if _flat_dist(exit, front) < 24.0:
 			continue   # the square by the store belongs to its guards
 		if map.is_nav_ready:
@@ -1336,7 +1336,9 @@ func _spawn_surface(p: Vector3) -> Vector3:
 ## Nearest walkable point to `p` (the point itself until the navmesh is ready); INF if none or inside a house.
 ## Only on p's level: a street point does not snap down into the bar's cellar.
 func _snap_nav(p: Vector3) -> Vector3:
-	var s := Vector3(p.x, 0.1, p.z)
+	if not map.in_cellar(p):
+		p = AkademTerrain.ground(p)
+	var s := p + Vector3.UP * 0.1
 	if map.is_nav_ready:
 		var c := _spawn_surface(p)
 		if c == Vector3.INF or c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
@@ -1349,6 +1351,8 @@ func _snap_nav(p: Vector3) -> Vector3:
 	# In a tree: trunks are not in the navmesh, and a granny put into one never gets out. A step aside, then.
 	for k in 8:
 		var aside := s + Vector3.RIGHT.rotated(Vector3.UP, TAU * k / 8.0) * 1.2
+		if not map.in_cellar(aside):
+			aside = AkademTerrain.ground(aside, 0.1)
 		if map.is_nav_ready:
 			var c := _spawn_surface(aside)
 			if c == Vector3.INF or Vector2(c.x - aside.x, c.z - aside.z).length() > 0.3 or absf(c.y - p.y) > 1.5:
@@ -1424,7 +1428,7 @@ func _scooter_interact() -> bool:
 	if player.vehicle:
 		player.dismount()
 		return true
-	if scooter and _flat_dist(player.global_position, scooter.global_position) < SCOOTER_R and player.global_position.y > -0.5:
+	if scooter and _flat_dist(player.global_position, scooter.global_position) < SCOOTER_R and not map.in_cellar(player.global_position):
 		player.ride(scooter)
 		Game.hud.set_prompt("")
 		return true
@@ -1725,10 +1729,10 @@ func _highway_point(along: float) -> Vector3:
 		var length := hw[i].distance_to(hw[i + 1])
 		if left <= length:
 			var p := hw[i].lerp(hw[i + 1], left / maxf(length, 0.01))
-			return Vector3(p.x, 0.0, p.y)
+			return AkademTerrain.ground(Vector3(p.x, 0.0, p.y))
 		left -= length
 	var end := hw[hw.size() - 1]
-	return Vector3(end.x, 0.0, end.y)
+	return AkademTerrain.ground(Vector3(end.x, 0.0, end.y))
 
 
 ## The marks at the turns of the way out, one at a time.
@@ -1739,7 +1743,7 @@ func _start_drive() -> void:
 		var corner: Vector2 = m.corner
 		var along := _highway_progress(Vector3(corner.x, 0.0, corner.y)).x
 		var at := along - float(m.get("back", 0.0))
-		var heading := (_highway_point(at) - _highway_point(at - 6.0)).normalized()
+		var heading := (_highway_point(at) - _highway_point(at - 6.0)).slide(Vector3.UP).normalized()
 		_drive_marks.append({"point": _highway_point(at), "dir": heading.cross(Vector3.UP) * float(m.side),
 			"until": along + MARK_PASSED})
 	_show_mark()
@@ -1805,7 +1809,7 @@ func _drive_spawn(along: float, total: float) -> void:
 	if _drive_next > along + DRIVE_AHEAD or _drive_next > total - 50.0:
 		return
 	var at := _highway_point(_drive_next)
-	var road := (_highway_point(_drive_next + 3.0) - at).normalized()
+	var road := (_highway_point(_drive_next + 3.0) - at).slide(Vector3.UP).normalized()
 	var side := road.cross(Vector3.UP)
 	for i in Game.crowd(randi_range(DRIVE_GROUP.x, DRIVE_GROUP.y)):
 		var s := _snap_nav(at + side * randf_range(-DRIVE_HALF_WIDTH, DRIVE_HALF_WIDTH) + road * randf_range(-4.0, 4.0))

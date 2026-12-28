@@ -193,12 +193,12 @@ func _teleport(k: Dictionary) -> void:
 	var p: Array = k["p"]
 	var look: Array = k.get("look", p)
 	walker.velocity = Vector3.ZERO
-	var at := Vector3(p[0], 0.3, p[1])
+	var at := AkademTerrain.ground(Vector3(p[0], 0, p[1]), 0.3)
 	if walker.flying:  # hover above and behind the stand point
 		var back := Vector3(p[0] - look[0], 0, p[1] - look[1]).normalized()
 		at += back * 50.0 + Vector3.UP * 45.0
 	walker.global_position = at
-	walker.look_at_point(Vector3(look[0], 8.0, look[1]))
+	walker.look_at_point(AkademTerrain.ground(Vector3(look[0], 0, look[1]), 8.0))
 
 
 func _set_map(on: bool) -> void:
@@ -212,7 +212,7 @@ func _set_map(on: bool) -> void:
 func _process(_delta: float) -> void:
 	var pos := walker.global_position
 	if map_mode:
-		map_cam.global_position = Vector3(pos.x, 400.0, pos.z)
+		map_cam.global_position = Vector3(pos.x, pos.y + 400.0, pos.z)
 	var hs := Vector2(walker.velocity.x, walker.velocity.z).length()
 	var lines := PackedStringArray([
 		"АКАДЕМГОРОДОК — прототип карты (этап 2: ассеты)",

@@ -54,7 +54,7 @@ func _step(n: int) -> void:
 
 
 func _put(pos: Vector3) -> void:
-	_p.global_position = Vector3(pos.x, 0.1, pos.z)
+	_p.global_position = AkademTerrain.ground(pos, 0.1)
 	_p.velocity = Vector3.ZERO
 
 
@@ -344,7 +344,7 @@ func _run() -> void:
 		"%.1f s, far alive=%s" % [pistol_t / 60.0, far.is_alive()])
 	# A survivor below the world and one trapped behind the bus must re-enter the firing lane.
 	_kill_all()
-	var fallen := _d.spawn_granny(gun.global_position + Vector3.DOWN * 5.0)
+	var fallen := _d.spawn_granny(AkademTerrain.ground(gun.global_position, -5.0))
 	var trapped := _d.spawn_granny(bus.global_position + (bus.global_position - gun.global_position).normalized() * 5.0)
 	for survivor in [fallen, trapped]:
 		survivor.arena = true
@@ -352,9 +352,47 @@ func _run() -> void:
 	var kills_before_recovery := Game.kills
 	await _step(60 * 10)
 	for survivor in [fallen, trapped]:
-		_check(survivor.is_alive() and survivor.global_position.y >= 0.0 and md._in_fire_lane(md._aim_point(survivor)),
+		_check(survivor.is_alive() and absf(survivor.global_position.y - AkademTerrain.at(survivor.global_position)) < 0.5 and md._in_fire_lane(md._aim_point(survivor)),
 			"stranded survivor returns to the firing lane")
 	_check(Game.kills == kills_before_recovery and _d.arena_active, "recovering survivors does not grant kills or end the raid")
+	_kill_all()
+	var low := Vector3.INF
+	var space := _map.get_world_3d().direct_space_state
+	for x in range(-700, 701, 16):
+		if low != Vector3.INF:
+			break
+		for z in range(-700, 701, 16):
+			var point := AkademTerrain.ground(Vector3(x + 3.0, 0, z + 3.0))
+			if point.y >= -2.2 or not _map.in_town(point) or _map.in_building(point, 1.0):
+				continue
+			var ray := space.intersect_ray(PhysicsRayQueryParameters3D.create(point + Vector3.UP * 0.2, point + Vector3.DOWN * 0.2, Game.LAYER_WORLD))
+			if not ray.is_empty() and ray.collider == _map.world._body and absf(ray.position.y - point.y) < 0.05:
+				low = ray.position
+				break
+	_check(low != Vector3.INF, "found real ground below y=-2 for the survivor regression")
+	if low != Vector3.INF:
+		var standing := _d.spawn_granny(low + Vector3.UP * 0.05, 1, Granny.S.AMBUSH)
+		await _step(15)
+		_check(standing.is_on_floor() and standing.global_position.y < -2.0
+			and absf(standing.global_position.y - AkademTerrain.at(standing.global_position)) < 0.1,
+			"survivor is actually standing on the low ground", str(standing.global_position))
+		standing.set_physics_process(false)
+		var others := []
+		for g: Granny in _d._living:
+			if g != standing and g.arena:
+				others.append(g)
+				g.arena = false
+		standing.arena = true
+		var stood_at := standing.global_position
+		md._best_distance[standing.spawn_order] = Vector2(stood_at.x - md._spawn_from.x, stood_at.z - md._spawn_from.z).length()
+		md._last_progress[standing.spawn_order] = _d.elapsed
+		for i in 6:
+			md._return_strays()
+		_check(standing.is_alive() and standing.global_position.distance_to(stood_at) < 0.01,
+			"survivor standing on ground below y=-2 is not teleported", "before=%s after=%s" % [stood_at, standing.global_position])
+		for g: Granny in others:
+			g.arena = true
+		standing.take_hit("Head", 100.0, Vector3.FORWARD, standing.global_position + Vector3.UP)
 	_d.arena_cap = MissionDorm.RAID_CAP
 	_d.arena_budget = mini(_d.arena_budget, 10)
 	await _clear_arena(60 * 60)

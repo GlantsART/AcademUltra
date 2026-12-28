@@ -12,13 +12,6 @@ const PASSAGES := [
 	[Vector2(-446.1, -301.5), Vector2(-436.3, -271.6), 5.0],  # north wing, footway
 ]
 const WING_OSM := "w474129844"  # the courtyard block (also the back of the north and west wings)
-# Road pieces through the arches: the road stops at each arch wall, so the piece joins the two ends across the
-# opening. Same class and height as the neighbours. Each end runs 0.5 m into the neighbour road, along that road's
-# own next point (the entries after the ends), so the joint shows no step at the edge.
-const LINKS := [
-	["service", 3.5, Vector2(-478.29, -227.2), Vector2(-463.78, -231.71), Vector2(-488.08, -223.03), Vector2(-456.8, -233.84)],  # west arch
-	["footway", 2.2, Vector2(-443.76, -294.26), Vector2(-438.99, -279.83), Vector2(-444.87, -297.59), Vector2(-436.28, -271.64)],  # north arch
-]
 
 
 ## Splits the wing parts on each passage line and keeps props and trees off the opening (AkademWorld._clear).
@@ -51,12 +44,6 @@ static func cut(world: AkademWorld) -> void:
 		for t: float in [-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0]:
 			var p: Vector2 = c + u * t
 			world._clear.append(Vector3(p.x, p.y, 3.4))
-	for link: Array in LINKS:
-		var a: Vector2 = link[2]
-		var e: Vector2 = link[3]
-		var s: Vector2 = a + (Vector2(link[4]) - a).normalized() * 0.5
-		var t: Vector2 = e + (Vector2(link[5]) - e).normalized() * 0.5
-		data.roads.append({"cls": link[0], "w": link[1], "pts": [[s.x, s.y], [t.x, t.y]], "mark": false, "oneway": false})
 
 
 static func _is_wing(part: Dictionary) -> bool:

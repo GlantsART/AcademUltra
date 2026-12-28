@@ -47,6 +47,8 @@ static func play(world: Node3D, m: MapBuilder, c: GetawayCar, did_win: bool) -> 
 func _begin() -> void:
 	var r := MapBuilder._rect_of(map.town_poly)
 	center = Vector3(r.get_center().x, 0, r.get_center().y)
+	if map is AkademMap:
+		center = AkademTerrain.ground(center)
 	radius = maxf(r.size.x, r.size.y) * 0.55
 	if not won and Game.player and not Game.player.is_dead and car == null:
 		# caught on foot: show the blast from where the player stands, then die

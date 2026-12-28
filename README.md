@@ -240,6 +240,21 @@ Enter пропускает текущую реплику. Выйти из кру
 Реальный район у НГУ (зона обведена на `tools/akadem/reference/yandex_outline.png`), собранный из данных
 OpenStreetMap. Расстояния сжаты ×0.8, дома — ×0.9 вокруг своего центра (где мешают дороги или соседи — ×0.85/0.8).
 
+Высоты взяты из Copernicus DEM GLO-30. Перепады сжаты в той же пропорции, что и расстояния.
+За ноль принята улица у входа в Co.Mein. Исходная спутниковая модель с шагом около 30 м включает кроны
+и крыши. При сборке значения сглаживаются, под зданиями и на площадках миссий земля выравнивается.
+Поэтому высоты в игре приблизительные. [Источник, обработка и лицензия](tools/akadem/TERRAIN.md).
+
+Сетка с шагом 8 м хранится в `akadem_proto.json`. В игре `AkademTerrain.height(x, z)` возвращает отметку
+земли внутри треугольника, `AkademTerrain.ground(point, offset)` ставит точку на указанную высоту над землёй.
+Для крыш, крылец и пола подвала нужна высота соответствующей поверхности. Дороги, разметка и бордюры
+нарезаются по сетке заранее в `tools/akadem/terrain_roads.py` и загружаются из `terrain_roads.bin`.
+
+Вид домов вдоль маршрута задают профили `tools/akadem/front_*.py`: ключ — номер контура OSM, значения — цвета,
+материал, крыша, число этажей. Их применяет `style.apply_front`. Источники и даты снимков — в
+[REFERENCES.md](tools/akadem/REFERENCES.md). «Ярче!» перекрашивает при загрузке `yarche_front.gd`.
+После пересборки карты нужно пересчитать углы взгляда в `StoryStart.SPOTS`, если падает `checkpoints.gd`.
+
 В игре (этап 3) — маршрут из `IDEAS.md`:
 старт на Жемчужной × Университетском → остановка «Цветной проезд» → дворы Цветного проезда → новый корпус НГУ →
 общага №4 → бар Co.Mein → на самокате к улице Ильича → по Ильича к Дому учёных → площадка у «Ярче!» → красная кнопка → «Нива» у входа → по улицам за границу зоны.
@@ -328,16 +343,24 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64.exe --path game res://scenes/akadem_
 
 ```
 python tools/akadem/fetch_osm.py      # свежий OSM в tools/akadem/cache
-python tools/akadem/build_akadem.py   # -> game/data/akadem/*.json, ground.png, tools/akadem/preview.png
+python tools/akadem/build_akadem.py   # -> game/data/akadem/akadem_proto.json, ground.png, terrain_roads.bin, tools/akadem/preview.png
 D:\programs\Godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game --import
 ```
 
 После `build_akadem.py` импорт обязателен: без него Godot покажет старую текстуру земли.
+JSON и `terrain_roads.bin` должны быть из одной сборки. Для повторной сборки с сохранёнными данными
+доступ к сети не нужен. Проверка высот, коллизий, маршрута и входа в подвал:
+
+```
+godot --headless --max-fps 120 --path game res://tests/terrain.tscn -- --terrain-test
+```
 
 Отладка: `... akadem_proto.tscn -- --tp=yarche --fly --map --nohud --labels --shot=D:/x.png --frames=240`,
 свободная камера `--at=x,y,z --look=x,y,z`, замер без vsync `--novsync` (в консоль идёт `avg60` — средний FPS
 за последние 60 кадров), `--noshadow`.
 Данные карты © участники OpenStreetMap, ODbL.
+
+Рельеф: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
 
 ### Пересборка моделей
 

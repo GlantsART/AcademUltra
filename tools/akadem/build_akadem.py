@@ -28,8 +28,24 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import dress  # noqa: E402
+import front_campus  # noqa: E402
+import front_escape  # noqa: E402
+import front_ilyich  # noqa: E402
+import front_morskoy  # noqa: E402
+import front_tsvetnoy  # noqa: E402
 import geom  # noqa: E402
+import pitched  # noqa: E402
 import style  # noqa: E402
+import terrain  # noqa: E402
+import terrain_roads  # noqa: E402
+
+# address profiles by parent OSM id (b['osm']); one id may come from one module only
+FRONTS = {}
+for _mod in (front_tsvetnoy, front_campus, front_ilyich, front_morskoy, front_escape):
+    for _osm, _spec in _mod.FRONTS.items():
+        if _osm in FRONTS:
+            raise ValueError(f'FRONT_DUP {_osm} in {_mod.__name__}')
+        FRONTS[_osm] = _spec
 
 K_POS = 0.80                    # distance squeeze
 K_SHAPE_STEPS = (0.90, 0.85, 0.80)  # building scale, relaxed on conflicts
@@ -109,6 +125,53 @@ def sq(p):  # squeeze a free point (roads, areas, trees)
 
 def r2(p):
     return [round(p[0], 2), round(p[1], 2)]
+
+
+def building_plinths(data):
+    """Measure the terrain along each wall, without changing relative building heights."""
+    t = data['terrain']
+    risk = []
+    along = COMEIN_ALONG
+    length = math.hypot(*along)
+    along = (along[0] / length, along[1] / length)
+    out = (-along[1], along[0])
+    cut = (-7.6, -29.8, 7.2, 2.5)  # BarSet.CUT in its local frame
+
+    def bar_local(p):
+        dx, dz = p[0] - COMEIN_CORNER[0], p[1] - COMEIN_CORNER[1]
+        return (dx * along[0] + dz * along[1], dx * out[0] + dz * out[1])
+
+    for b in data['buildings']:
+        b['plinth'] = 0.0
+        if float(b.get('base', 0.0)) > 0.0 or not b.get('v') or not b.get('rings'):
+            continue
+        centre = dress.detail_anchor(b)
+        level = terrain.height(t, *centre)
+        lowest, highest = level, level
+        touches_bar = False
+        for indices in b['rings']:
+            ring = [b['v'][i] for i in indices]
+            local_ring = [bar_local(p) for p in ring]
+            if geom.inside((cut[0], cut[1]), local_ring):
+                touches_bar = True
+            for a, c in zip(ring, ring[1:] + ring[:1]):
+                if geom.clip_segment_rect(bar_local(a), bar_local(c), cut) is not None:
+                    touches_bar = True
+                count = max(1, math.ceil(math.dist(a, c)))
+                for i in range(count + 1):
+                    f = i / count
+                    h = terrain.height(t, a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f)
+                    lowest, highest = min(lowest, h), max(highest, h)
+        drop = level - lowest
+        rise = highest - level
+        if not touches_bar and drop > 0.01:
+            b['plinth'] = math.ceil((drop + 0.05) * 100) / 100
+        if drop > 0.5 or rise > 0.5:
+            risk.append((max(drop, rise), b.get('addr') or b.get('name') or 'без адреса',
+                         b.get('osm', '?'), centre, drop, rise, touches_bar))
+    for _, addr, osm, centre, drop, rise, bar in sorted(risk, reverse=True):
+        print(f"PLINTH_RISK {addr} {osm} x={centre[0]:.2f} z={centre[1]:.2f} "
+              f"drop={drop:.2f} rise={rise:.2f} bar={bar}")
 
 
 # ---------------------------------------------------------------- classification
@@ -478,6 +541,37 @@ def open_stadium(data, stadium):
 
 # ---------------------------------------------------------------- main build
 
+def assign_fronts(solids):
+    """Give each solid its address spec (s['spec']) and apply a spec's levels to heights.
+
+    A single outline takes its spec; a composite gives it to its tall ground part, without levels.
+    """
+    groups = defaultdict(list)
+    for s in solids:
+        s['spec'] = None
+        groups[id(s['parent'])].append(s)
+    used, composite = set(), []
+    for group in groups.values():
+        osm = group[0]['parent']['osm']
+        spec = FRONTS.get(osm)
+        if spec is None:
+            continue
+        used.add(osm)
+        if len(group) == 1:
+            s = group[0]
+            s['spec'] = spec
+            if 'levels' in spec and num(s['tags'].get('height')) is None:
+                s['hb'] = heights({**s['tags'], 'building:levels': str(spec['levels'])}, s['area'])
+        else:
+            ground = [p for p in group if p['hb'][0] < 0.2]
+            if ground:
+                max(ground, key=lambda p: p['hb'][1])['spec'] = {k: v for k, v in spec.items() if k != 'levels'}
+                composite.append(osm)
+    print(f'FRONTS used {len(used)} of {len(FRONTS)}; composite, levels dropped: {composite}')
+    for osm in sorted(set(FRONTS) - used):
+        print(f'FRONT_UNUSED {osm}')
+
+
 def main():
     t0 = time.time()
     cache = HERE / 'cache'
@@ -573,6 +667,8 @@ def main():
         ov = style.override(s['parent']['tags'])
         if ov and not s['part']:
             s['hb'] = (0.0, round(ov['levels'] * style.OVERRIDE_FLOOR[ov['look']] + 0.8, 2))
+
+    assign_fronts(solids)
     grounded = ground_floating(solids)
     print(f'grounded {len(grounded)} elevated pieces with nothing under them: {grounded[:12]}')
 
@@ -774,7 +870,10 @@ def main():
     # ---------------------------------------------------------- export buildings with their looks
     out_b, bwalls, residential = [], [], []
     entrances, balconies, roofprops, domes = [], [], [], []
+    balcony_anchors = []
     rng_b = random.Random(1961)
+    stat = dict.fromkeys(('auto', 'auto_skip', 'hip', 'pitched', 'gabled', 'lost'), 0)
+    lost_play = []
     for s in solids:
         k = gk[s['gi']]
         o, hs = place(s, k)
@@ -790,28 +889,52 @@ def main():
         ring_out = [verts[i] for i in rings[0]]
         holes_out = [[verts[i] for i in r] for r in rings[1:]]
         area_sq = abs(geom.signed_area(ring_out)) - sum(abs(geom.signed_area(h)) for h in holes_out)
-        lv = num(s['tags'].get('building:levels')) or (num(pt.get('building:levels')) if not s['part'] else None)
+        spec = s['spec']
+        lv = spec['levels'] if spec and 'levels' in spec else num(s['tags'].get('building:levels'))
         lv = int(lv) if lv else max(1, int(round((top - base - 0.8) / 3.0)))
         part = {'base': base, 'top': top, 'area': area_sq, 'n': len(ring_out), 'levels': lv,
                 'round': style.round_part(ring_out, area_sq), 'osm': s['parent']['osm'] + s['osm']}
         look = style.building_look(s['tags'], pt, s['key'], part)
+        look = style.apply_front(look, spec, part)  # no spec: unchanged
+        n_tag = num(s['tags'].get('building:levels'))
+        no_levels = not (spec and 'levels' in spec)  # a spec with levels has set its own count
+        # hand-made landmarks keep their own look; dorm annexes too unless they have a spec
+        manual = s['key'] in ('ngu_new', 'ngu_main', 'dom_uchenyh', 'yarche') or (s['key'] in ('dorm4', 'dorm5') and not spec)
+        if (no_levels and n_tag and not manual and base < 0.2 and style.override(pt) is None
+                and look['style'] in style.ROW_STYLES):
+            # the OSM storey count sets the window rows and balconies; out-of-band floors stay as they were
+            if style.floors_fit(look, part, int(n_tag)):
+                style.apply_front(look, {'levels': int(n_tag)}, part)
+                stat['auto'] += 1
+            else:
+                stat['auto_skip'] += 1
         if s['key'] == 'yarche':
             top = max(top, 5.0)
         ws = style.wall_styles(ring_out, holes_out, look)
-        roof, rv, rt = look['roof'], None, None
+        roof, rv, rt, dome = look['roof'], None, None, None
         if roof == 'hip':
-            hr = style.hip_roof(ring_out, top)
+            gabled = (s['tags'].get('roof:shape') or pt.get('roof:shape')) == 'gabled'
+            if gabled:
+                hr, kind = pitched.roof(ring_out, top, True, holes_out), 'gabled'
+            else:
+                hr, kind = style.hip_roof(ring_out, top), 'hip'
+                if hr is None:
+                    hr, kind = pitched.roof(ring_out, top, False, holes_out), 'pitched'
             if hr:
                 rv, rt, _ = hr
+                stat[kind] += 1
             else:
                 roof = 'flat'
+                stat['lost'] += 1
+                if s['play']:
+                    lost_play.append(f"{s['parent']['osm']} {pt.get('addr:street', '')} {pt.get('addr:housenumber', '')}".strip())
         if roof == 'dome':
             c = geom.centroid(ring_out)
             r = math.sqrt(max(area_sq, 1) / math.pi)
             dh = r * 0.9
             wall_top = max(base + 1.5, top - dh)
-            domes.append({'p': r2(c), 'y': round(wall_top, 2), 'r': round(r, 2), 'h': round(top - wall_top, 2),
-                          'col': look['dome'], 'flag': top > 35})
+            dome = {'p': r2(c), 'y': round(wall_top, 2), 'r': round(r, 2), 'h': round(top - wall_top, 2),
+                    'col': look['dome'], 'flag': top > 35}
             top = wall_top
             roof = 'flat'
         addr = ''
@@ -824,7 +947,14 @@ def main():
              'f': [round(x, 2) for x in look['f']], 'roof': roof, 'seed': round(rng_b.random(), 3)}
         if rv:
             b['rv'], b['rt'] = rv, rt
+        if 'bands' in look:  # written only when a profile sets it; otherwise the game keeps the arch default
+            b['bands'] = look['bands']
         out_b.append(b)
+        anchor = dress.detail_anchor(b)
+        b['_detail_anchor'] = anchor
+        if dome is not None:
+            dome['terrain_anchor'] = anchor
+            domes.append(dome)
         bw = {'ring': ring_out, 'edges': style.edge_list(ring_out),
               'lens': [math.dist(a, c) for a, c in style.edge_list(ring_out)], 'look': look, 'b': b, 'solid': s}
         bwalls.append(bw)
@@ -833,10 +963,14 @@ def main():
                                                     style.stable_rng(part['osm'] + 'details'))
             entrances += ents
             balconies += balcs
-            roofprops += rps
+            balcony_anchors.extend([anchor] * (len(balcs) // 5))
+            roofprops += [rp + [anchor] for rp in rps]
             bw['ents'] = ents
             if look['arch'] in dress.RESIDENTIAL_ARCH and base < 0.5:
                 residential.append({'ring': ring_out, 'ents': ents, 'arch': look['arch']})
+    print(f"FRONT_AUTO levels={stat['auto']} skipped_band={stat['auto_skip']}")
+    print(f"ROOFS hip={stat['hip']} pitched={stat['pitched']} gabled={stat['gabled']} lost={stat['lost']} "
+          f"lost_play={lost_play}")
 
     # ---------------------------------------------------------- bus stops, crossings
     def nearest_road(p, classes=CAR_ROADS):
@@ -1300,6 +1434,7 @@ def main():
         'domes': domes,
         'entrances': entrances,
         'balconies': balconies,
+        'balcony_anchors': balcony_anchors,
         'roofprops': roofprops,
         'roads': road_data,
         'junctions': layout.patches,
@@ -1317,7 +1452,18 @@ def main():
     if stadium:
         open_stadium(data, stadium)
         out_b, trees, labels = data['buildings'], data['trees'], data['labels']
+    # Hand-aligned landmarks can change their vertices after details were placed.
+    for b in out_b:
+        b['_detail_anchor'][:] = dress.detail_anchor(b)
+        del b['_detail_anchor']
+    data['terrain'] = terrain.build(data)
+    building_plinths(data)
+    data['terrain_attribution'] = (
+        'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and '
+        '© Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS '
+        'by the European Union and ESA; all rights reserved.')
     check_crossings(data)
+    (OUT_DIR / 'terrain_roads.bin').write_bytes(terrain_roads.build(data))
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
                                                encoding='utf-8')
     render_preview(data, ground, srect, HERE / 'preview.png')

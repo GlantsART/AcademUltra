@@ -59,7 +59,7 @@ func _physics_process(delta: float) -> void:
 	if not _checked_spawn and Game.map is AkademMap:
 		_checked_spawn = true
 		var spawn: Vector3 = Game.map.spawn_xf.origin
-		spawn.y = 0.0
+		spawn = AkademTerrain.ground(spawn)
 		if is_safe_spot(spawn, true):
 			verified_spawn = spawn
 	var p := Game.player as Player
@@ -67,16 +67,16 @@ func _physics_process(delta: float) -> void:
 		_reset()
 		return
 	var pos := p.global_position
-	# The entire district has a solid, flat ground slab from -2 to 0, but for the bar's cellar under it.
+	var ground_y := AkademTerrain.at(pos)
 	var cellar := (Game.map as AkademMap).in_cellar(pos)
-	if pos.y < -2.0 and not cellar:
+	if pos.y < ground_y - 2.0 and not cellar:
 		rescue_now("under")
 		return
 	var map := Game.map as AkademMap
 	# Past the wall nothing else can bring him back. Immortal in the forest, the ambush never comes: Arkady does.
 	_beyond = _beyond + delta if not Geometry2D.is_point_in_polygon(Vector2(pos.x, pos.z), map.world.wall_ring()) else 0.0
 	_away = _away + delta if Game.cheat(&"god") and not map.in_town(pos) else 0.0
-	_sunk = _sunk + delta if pos.y < -0.5 and not cellar else 0.0
+	_sunk = _sunk + delta if pos.y < ground_y - 0.5 and not cellar else 0.0
 	_inside = _inside + delta if _in_house(Game.map, pos) else 0.0
 	var enclosed: bool = Game.map.world.in_solid_prop(p._cs.global_position) and not Game.map.in_yarche(pos)
 	_enclosed = _enclosed + delta if enclosed else 0.0
@@ -107,10 +107,10 @@ func _physics_process(delta: float) -> void:
 ## A hollow trimesh misses a player wholly inside it. Check the footprint at street
 ## level and above the feet, with a cross inside the walls even on a corner.
 func _in_house(map: AkademMap, pos: Vector3) -> bool:
-	if pos.y > 1.5 or not map.in_building(pos + Vector3.UP * 0.4, 0.0) or map.in_yarche(pos):
+	if pos.y > AkademTerrain.at(pos) + 1.5 or not map.in_building(pos + Vector3.UP * 0.4, 0.0) or map.in_yarche(pos):
 		return false
 	for dir: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
-		if not map.in_building(Vector3(pos.x, 0, pos.z) + dir * 0.32, 0.0):
+		if not map.in_building(pos + dir * 0.32, 0.0):
 			return false
 	return true
 
@@ -121,18 +121,19 @@ func _penetrating(p: Player, map: AkademMap) -> bool:
 	if not is_equal_approx(height, _capsule.height):
 		_capsule.height = height
 	_probe.transform = p._cs.global_transform
-	for hit in p.get_world_3d().direct_space_state.intersect_shape(_probe, 2):
+	for hit in p.get_world_3d().direct_space_state.intersect_shape(_probe, 32):
 		if not _ground(map, hit):
 			return true
 	return false
 
 
-## SmallThings and the ground box share one RID. Only the box is the ground.
+## SmallThings and terrain share one RID; identify the individual shape.
 func _ground(map: AkademMap, hit: Dictionary) -> bool:
 	var body := map.world._body
 	if hit.is_empty() or hit.collider != body:
 		return false
-	return body.shape_owner_get_shape(body.shape_find_owner(hit.shape), 0) is BoxShape3D
+	var owner: Object = body.shape_owner_get_owner(body.shape_find_owner(hit.shape))
+	return owner != null and owner.get_meta(&"terrain", false) == true
 
 
 func rescue_now(reason := "debug") -> void:
@@ -253,14 +254,14 @@ func _ring(map: AkademMap, town: Rect2, origin: Vector2, enemies: PackedVector2A
 			continue
 		if _nearest_squared(q, enemies, ENEMY_DISTANCE * ENEMY_DISTANCE) < ENEMY_DISTANCE * ENEMY_DISTANCE:
 			continue
-		var pos := Vector3(q.x, 0, q.y)
+		var pos := AkademTerrain.ground(Vector3(q.x, 0, q.y))
 		if not _open(map, space, pos):
 			continue
 		if not prefer_nav or not map.is_nav_ready:
 			return pos
 		var nav := NavigationServer3D.map_get_closest_point(world.navigation_map, pos)
 		nav_checks += 1
-		if absf(nav.y) < 0.6 and Vector2(nav.x, nav.z).distance_to(q) < 0.05:
+		if absf(nav.y - pos.y) < 0.6 and Vector2(nav.x, nav.z).distance_to(q) < 0.05:
 			return pos
 		off_mesh = pos
 		if nav_checks == 3:
@@ -284,7 +285,7 @@ func _fallback(map: AkademMap, enemies: PackedVector2Array, town: Rect2) -> Vect
 	var best := -1.0
 	var fallback := Vector3.INF
 	var spawn := map.spawn_xf.origin
-	spawn.y = 0.0
+	spawn = AkademTerrain.ground(spawn)
 	if _open(map, space, spawn):
 		fallback = spawn
 		best = _nearest_squared(Vector2(spawn.x, spawn.z), enemies, 0.0)
@@ -294,7 +295,7 @@ func _fallback(map: AkademMap, enemies: PackedVector2Array, town: Rect2) -> Vect
 	for x in range(ceili(town.position.x), ceili(town.end.x), step):
 		for z in range(ceili(town.position.y), ceili(town.end.y), step):
 			var nearest := _nearest_squared(Vector2(x, z), enemies, best)
-			var pos := Vector3(x, 0, z)
+			var pos := AkademTerrain.ground(Vector3(x, 0, z))
 			if nearest <= best or not _open(map, space, pos):
 				continue
 			if nearest >= ENEMY_DISTANCE * ENEMY_DISTANCE:
@@ -307,7 +308,7 @@ func _fallback(map: AkademMap, enemies: PackedVector2Array, town: Rect2) -> Vect
 		var center := fallback
 		for i in range(-2, 3):
 			for j in range(-2, 3):
-				var pos := center + Vector3(i, 0, j) * stride
+				var pos := AkademTerrain.ground(center + Vector3(i, 0, j) * stride)
 				var nearest := _nearest_squared(Vector2(pos.x, pos.z), enemies, best)
 				if nearest > best and _open(map, space, pos):
 					best = nearest
@@ -317,13 +318,14 @@ func _fallback(map: AkademMap, enemies: PackedVector2Array, town: Rect2) -> Vect
 
 
 func _open(map: AkademMap, space: PhysicsDirectSpaceState3D, pos: Vector3) -> bool:
-	if not pos.is_finite() or pos.y != 0.0:
+	if not pos.is_finite() or absf(pos.y - AkademTerrain.at(pos)) > 0.05:
 		return false
 	if not map.in_town(pos) or map.world.in_store(pos.x, pos.z, CLEARANCE) or map.in_building(pos, CLEARANCE):
 		return false
 	_clearance.transform = Transform3D(Basis.IDENTITY, pos + Vector3.UP * 1.175)
-	if not space.intersect_shape(_clearance, 1).is_empty():
-		return false
+	for overlap in space.intersect_shape(_clearance, 64):
+		if not _ground(map, overlap):
+			return false
 	var ray := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 80, pos + Vector3.DOWN, OBSTACLES)
 	var hit := space.intersect_ray(ray)
-	return _ground(map, hit) and absf(hit.position.y) < 0.05
+	return _ground(map, hit) and absf(hit.position.y - pos.y) < 0.05

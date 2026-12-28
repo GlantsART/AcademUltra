@@ -595,7 +595,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if target == null or not is_instance_valid(target):
 		return
-	if global_position.y < ABYSS and entry != Vector3.INF:
+	if global_position.y < AkademTerrain.at(global_position) + ABYSS and entry != Vector3.INF:
 		resume_at(entry)   # an arena would wait for her death for ever
 		reset_physics_interpolation()
 	if avenue_entry_time > 0.0:
@@ -1104,7 +1104,7 @@ func _choose(goal: Vector3, dist: float, fresh := false) -> bool:
 		return true
 	var solid := Game.LAYER_WORLD | Game.LAYER_VEHICLE
 	if not _may_jump(goal) or _line_clear(goal, global_position.y + 0.35, solid | Game.LAYER_BREAKABLE) \
-			or not _line_clear(goal, maxf(global_position.y, goal.y) + JUMP_MAX + 0.2, solid):
+			or not _line_clear(goal, maxf(global_position.y, goal.y - (AkademTerrain.at(goal) - AkademTerrain.at(global_position))) + JUMP_MAX + 0.2, solid):
 		return false
 	if not fresh and (_choose_t > 0.0 or _asked == Engine.get_physics_frames()):
 		return _straight
@@ -1143,7 +1143,8 @@ func _choose(goal: Vector3, dist: float, fresh := false) -> bool:
 
 ## Nothing solid between her and the goal at the height y.
 func _line_clear(goal: Vector3, y: float, mask: int) -> bool:
-	var q := PhysicsRayQueryParameters3D.create(Vector3(global_position.x, y, global_position.z), Vector3(goal.x, y, goal.z), mask)
+	var ground_delta := AkademTerrain.at(goal) - AkademTerrain.at(global_position)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(global_position.x, y, global_position.z), Vector3(goal.x, y + ground_delta, goal.z), mask)
 	q.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
@@ -1189,13 +1190,14 @@ func _look_for_jump(delta: float, goal: Vector3, dist: float) -> void:
 			_judge(goal, dist)
 		if _judge_t <= 0.0 or not _over:
 			return   # round it: her path, no jump
-	if float(_prof["h"]) >= NECK * model.scale.y:
+	var obstacle_height := float(_prof["h"]) + float(_prof["base_y"]) - global_position.y
+	if obstacle_height >= NECK * model.scale.y:
 		if interceptor or f > 2.6:
 			return
 		_start_prep(dn)
 		return
 	var v := speed * pace * slow
-	if f - BODY_RADIUS - 0.03 > v * (_rise_time(float(_prof["h"]), 0.3) + delta):
+	if f - BODY_RADIUS - 0.03 > v * (_rise_time(maxf(obstacle_height, 0.0), 0.3) + delta):
 		return   # not yet: the run carries her to the take-off at full speed
 	_prof["done"] = true
 	var plan := _plan_now(dn, v, 0.3)
@@ -1222,6 +1224,7 @@ func _profile(dn: Vector3) -> Dictionary:
 		return {}
 	var o := global_position
 	s["dn"] = dn
+	s["base_y"] = o.y
 	s["face"] = o + dn * float(s["f"])
 	s["pe"] = o + dn * float(s["edge"])
 	s["pd"] = (o + dn * float(s["d"])) if float(s["d"]) >= 0.0 else o
@@ -1239,7 +1242,8 @@ func _plan_now(dn: Vector3, v: float, clear: float) -> Dictionary:
 	var f := _along(_prof["face"], dn)
 	var edge := _along(_prof["pe"], dn)
 	var d := _along(_prof["pd"], dn) if float(_prof["d"]) >= 0.0 else -1.0
-	return _plan_flight(dn, f, edge, float(_prof["h"]), d, float(_prof["hl"]), v, clear)
+	var dy := float(_prof["base_y"]) - global_position.y
+	return _plan_flight(dn, f, edge, float(_prof["h"]) + dy, d, float(_prof["hl"]) + dy, v, clear)
 
 
 ## The first obstacle on her line within 4 m, as distances along dn from her feet: f (near face), h (top),
@@ -1276,7 +1280,9 @@ func _survey(dn: Vector3) -> Dictionary:
 	var s := f + 0.02
 	while s <= f + 6.0:
 		var yr := _surface(dn, s, mask)
-		if yr != INF and yr > 0.5:
+		var sample := o + dn * s
+		var above_terrain := o.y + yr - AkademTerrain.at(sample)
+		if yr != INF and yr > 0.5 and above_terrain > 0.25:
 			h = maxf(h, yr)
 			edge = s
 		elif yr == INF:
@@ -1454,7 +1460,8 @@ func _start_prep(dn: Vector3) -> void:
 	_state_t = 0.0
 	_prep_t = 0.0
 	_jump_dir = dn
-	_prep_dur = lerpf(0.28, 0.6, clampf((float(_prof["h"]) - NECK) / (JUMP_MAX - NECK), 0.0, 1.0))
+	var h := float(_prof["h"]) + float(_prof["base_y"]) - global_position.y
+	_prep_dur = lerpf(0.28, 0.6, clampf((h - NECK) / (JUMP_MAX - NECK), 0.0, 1.0))
 	Audio.play_at("granny_jump", global_position, -4.0, 0.1)
 
 

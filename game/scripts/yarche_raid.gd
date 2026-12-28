@@ -184,7 +184,7 @@ func _scatter(center: Vector3, along: Vector3, count: int, entry: Vector3) -> Ar
 	for i: int in slots:
 		var x := (i % 5 - 2) * 2.35 + randf_range(-0.45, 0.45)
 		var z := (floori(i / 5.0) - 1) * 2.35 + randf_range(-0.45, 0.45)
-		var pos := center + across * x + along * z
+		var pos := AkademTerrain.ground(center + across * x + along * z)
 		var s := d._snap_nav(pos)
 		if s == Vector3.INF or s.distance_squared_to(pos) > 1.0 or not d.map.in_town(s) or d.map.in_yarche(s, 3.0):
 			continue
@@ -205,7 +205,7 @@ func _scatter(center: Vector3, along: Vector3, count: int, entry: Vector3) -> Ar
 
 func _entry_clear(spot: Vector3, entry: Vector3) -> bool:
 	var space := shop.get_world_3d().direct_space_state
-	var center := Vector3(spot.x, shop.global_position.y + 1.22, spot.z)
+	var center := spot + Vector3.UP * 1.22
 	_entry_query.transform = Transform3D(Basis.IDENTITY, center)
 	_entry_query.motion = Vector3.ZERO
 	if not space.intersect_shape(_entry_query, 1).is_empty():
@@ -234,7 +234,7 @@ func hidden(spot: Vector3) -> bool:
 func _guide(g: Granny, target: Vector3) -> void:
 	var p := shop.to_local(g.global_position)
 	# A raider below the map would otherwise keep the arena alive indefinitely.
-	if p.y < -8.0:
+	if g.global_position.y < AkademTerrain.at(g.global_position) - 8.0:
 		g.global_position = g.home
 		g.reset_physics_interpolation()
 		g.velocity = Vector3.ZERO
