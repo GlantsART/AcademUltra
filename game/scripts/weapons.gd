@@ -635,6 +635,7 @@ static func blast_impulse(aim: Vector3) -> Vector3:
 func _knife_start() -> void:
 	_fire_queued = false
 	_cancel_inspect(false)
+	_since_show = INF
 	if _knife_idle > 0.9:
 		_knife_n = 0   # a pause starts the chain over: the next swing is a slash again
 	_swing_kind = _knife_n % 3
@@ -768,7 +769,7 @@ func _inspect_step(delta: float) -> void:
 
 ## Ends the inspection. blend: the gun's pose on screen is kept and caught up with over BLEND (a reload).
 func _cancel_inspect(blend: bool) -> void:
-	if _inspect_t < 0.0:
+	if _inspect_t < 0.0 and (blend or _inspect_out <= 0.0):
 		return
 	_inspect_t = -1.0
 	_spinning = false
@@ -779,7 +780,7 @@ func _cancel_inspect(blend: bool) -> void:
 		var rig: Rig = _rigs[current] if current < _rigs.size() else null
 		if rig and rig.hand:
 			_hand_prev = rig.hand.transform
-	_reset_parts()
+	_reset_parts(blend)
 
 
 ## The guns during an inspection: the gun's delta on its pose, the left hand and the parts through the rig.
@@ -864,7 +865,7 @@ func _animate_knife(m: Node3D, info: Dictionary, delta: float) -> void:
 
 # ------------------------------------------------------------------ the pose
 
-func _reset_parts() -> void:
+func _reset_parts(keep_elbows := false) -> void:
 	var info: Dictionary = _parts[current]
 	if info.has("pump"):
 		info["pump"].position = info["pump_rest"]
@@ -872,8 +873,9 @@ func _reset_parts() -> void:
 		info["mag"].position = info["mag_rest"]
 		info["mag"].visible = true
 	if current < _rigs.size():
-		_elbows_in = 0.0
-		_rigs[current]._elbow = info["elbow_l"]
+		if not keep_elbows:
+			_elbows_in = 0.0
+			_rigs[current]._elbow = info["elbow_l"]
 		_rigs[current].reset()
 
 
@@ -890,6 +892,7 @@ func _animate(delta: float) -> void:
 	var info: Dictionary = _parts[current]
 	_kick = lerpf(_kick, 0.0, delta * 14.0)
 	_idle_t += delta
+	var blend_left := _inspect_out
 	_inspect_out = maxf(_inspect_out - delta, 0.0)
 	if current == KNIFE_SLOT:
 		_draw_t += delta
@@ -899,6 +902,9 @@ func _animate(delta: float) -> void:
 	m.position = (d["offset"] as Vector3) + _drift + Vector3(0, 0, _kick)
 	var rot := Vector3(_kick * 2.2, 0, 0)
 	var rig: Rig = _rigs[current] if current < _rigs.size() else null
+	if rig and _inspect_t < 0.0 and blend_left > 0.0:
+		_elbows_in *= _inspect_out / blend_left
+		rig._elbow = (info["elbow_l"] as Vector3).lerp(Poses.ELBOW_L, _elbows_in)
 
 	# switching: weapon comes up from below
 	if _switch_t > 0.0:

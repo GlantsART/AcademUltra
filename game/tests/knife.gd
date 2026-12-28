@@ -366,11 +366,12 @@ func _run() -> void:
 			before = now
 	_check(worst < 0.5, "the hand turns smoothly in both shows", "%.2f rad in 25 ms at most" % worst)
 	await _wait_until(func() -> bool: return _w._inspect_t < 0.0, 200)
-	await _step(75)
 
-	# 11. A swing interrupts an inspection at once; T during a swing does nothing.
+	# 11. A swing clears the spin window and interrupts an inspection; T during a swing does nothing.
+	await _swing()
 	await _wait_until(_can_swing, 200)
 	await _tap(KEY_T)
+	_check(_last_started and _w._inspect_t >= 0.0 and not _w._spinning, "a swing after the show makes the next T inspect")
 	await _step(30)
 	_mouse(true)
 	await _step(1)
@@ -438,9 +439,16 @@ func _run() -> void:
 	await _tap(KEY_T)
 	_check(_w._inspect_t >= 0.0 and _w.current == 1, "T starts the AK inspection")
 	await _step(60)
+	var ak_rig = _w._rigs[1]
+	var elbow_rest: Vector3 = _w._parts[1]["elbow_l"]
+	var elbow_before: float = ak_rig._elbow.distance_to(elbow_rest)
 	await _tap(KEY_R)
 	_check(_w._inspect_t < 0.0 and _w._reload_t >= 0.0 and _w._inspect_out > 0.0, "R with a not full AK interrupts the inspection and blends the pose",
 		"inspect %.2f reload %.2f blend %.3f" % [_w._inspect_t, _w._reload_t, _w._inspect_out])
+	var elbow_blend: float = ak_rig._elbow.distance_to(elbow_rest)
+	_check(elbow_blend > 0.0 and elbow_blend < elbow_before, "the left elbow is still returning during the blend")
+	await _step(15)
+	_check(ak_rig._elbow.is_equal_approx(elbow_rest), "the left elbow is back to normal after the blend")
 	await _wait_until(func() -> bool: return _w._reload_t < 0.0, 600)
 	await _tap(KEY_3)
 	await _wait_until(func() -> bool: return _w._switch_t <= 0.0, 60)

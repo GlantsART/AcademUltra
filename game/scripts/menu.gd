@@ -222,6 +222,9 @@ static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
 	resize.call()
 	var melt := func() -> void:
 		var goal := 1.0 if b.has_focus(true) or b.is_hovered() else 0.0
+		if goal == body.get_meta("frost_goal", 0.0):
+			return
+		body.set_meta("frost_goal",goal)
 		var now: float = mat.get_shader_parameter("frost")
 		if body.has_meta("melt"):
 			(body.get_meta("melt") as Tween).kill()
@@ -234,6 +237,7 @@ static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
 	b.focus_exited.connect(melt)
 	b.mouse_entered.connect(melt)
 	b.mouse_exited.connect(melt)
+	b.draw.connect(melt)
 	return mat
 
 func _action(parent:Control,title:String,fn:Callable) -> Button:
