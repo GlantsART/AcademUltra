@@ -16,7 +16,6 @@ const DRIVE_MARKS := [
 	{"corner": Vector2(686.4, -437.0), "side": 1.0, "back": 12.0},  # направо на улицу Ржанова, там финиш
 ]
 const Panorama := preload("res://scripts/ending_panorama.gd")
-const YarcheFront := preload("res://scripts/akadem/yarche_front.gd")
 
 var world: AkademWorld
 
@@ -128,7 +127,6 @@ func _place_store(y: Dictionary) -> void:
 	var basis := Basis(Vector3.UP, atan2(-out.x, -out.z))   # local -Z (the front) looks out
 	yarche.transform = Transform3D(basis, door - basis * Vector3(box.get_center().x, 0.0, box.position.z))
 	_finish_yarche()
-	YarcheFront.apply(yarche)   # materials and one visual child; bounds and door are already set
 	for c in yarche.find_children("*", "CollisionObject3D", true, false):
 		(c as CollisionObject3D).collision_layer |= Game.LAYER_NAV
 

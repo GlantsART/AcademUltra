@@ -42,6 +42,29 @@ def check_passage(objects):
         assert left-right >= 2.5-1.e-5, 'Insufficient clearance between shelves'
 
 
+EXPECTED_COLONLY = {'Floor', 'Wall_W', 'Wall_E', 'Wall_Rear', 'Lintel', 'Window_W', 'Window_E', 'Porch', 'Roof',
+                    'Shelving_00', 'Shelving_01', 'Shelving_02', 'Shelving_03', 'Till_00', 'Till_01',
+                    'Fridge', 'Pedestal'}
+
+
+def check_facade(objects):
+    """Exact collision names; both sides of the doorway are solid from the floor to 2.6 m."""
+    boxes = {}
+    for obj in objects:
+        if obj.name.endswith('-colonly'):
+            pts = [obj.matrix_world @ Vector(p) for p in obj.bound_box]
+            boxes[obj.name[:-len('-colonly')]] = ([min(p[i] for p in pts) for i in range(3)],
+                                                  [max(p[i] for p in pts) for i in range(3)])
+    assert set(boxes) == EXPECTED_COLONLY, f'Collision names differ: {sorted(set(boxes) ^ EXPECTED_COLONLY)}'
+    for side in 'WE':
+        lo, hi = boxes['Window_' + side]
+        assert lo[0] * hi[0] > 0, f'Window_{side} crosses the doorway'
+        near, far = min(abs(lo[0]), abs(hi[0])), max(abs(lo[0]), abs(hi[0]))
+        assert near <= 1.5 + 1e-3 and far >= 10.7 - 1e-3, f'Window_{side} does not span x 1.5…10.7'
+        assert lo[2] <= .13 and hi[2] >= 2.6, f'Window_{side} does not reach 2.6 m'
+        assert lo[1] <= 7.75 and hi[1] >= 7.95, f'Window_{side} is off the facade plane'
+
+
 def preview(name, objects, path):
     scene = bpy.context.scene
     visible = [obj for obj in objects if not obj.name.endswith('-colonly')]
@@ -93,6 +116,7 @@ def export(name):
     bpy.context.view_layer.update()
     if name == 'yarche':
         check_passage(objects)
+        check_facade(objects)
     for obj in objects:
         obj.select_set(True)
     glb = ROOT / 'game/assets/models' / (name+'.glb')

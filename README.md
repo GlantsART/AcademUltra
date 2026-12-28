@@ -252,7 +252,7 @@ OpenStreetMap. Расстояния сжаты ×0.8, дома — ×0.9 вок�
 
 Вид домов вдоль маршрута задают профили `tools/akadem/front_*.py`: ключ — номер контура OSM, значения — цвета,
 материал, крыша, число этажей. Их применяет `style.apply_front`. Источники и даты снимков — в
-[REFERENCES.md](tools/akadem/REFERENCES.md). «Ярче!» перекрашивает при загрузке `yarche_front.gd`.
+[REFERENCES.md](tools/akadem/REFERENCES.md). Магазин «Ярче!» — модель `yarche.glb` из `blender/scripts/bld_yarche.py`.
 После пересборки карты нужно пересчитать углы взгляда в `StoryStart.SPOTS`, если падает `checkpoints.gd`.
 
 В игре (этап 3) — маршрут из `IDEAS.md`:
