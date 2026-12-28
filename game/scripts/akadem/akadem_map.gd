@@ -11,6 +11,7 @@ const NAV_RETRY := 3000   # ms; the map is ready in about 1.7 s
 ## The turns of the way out that get a mark: the corner and the side he turns to there (-1 left, 1 right),
 ## "back": the mark stands this far before the corner.
 const DRIVE_MARKS := [
+	{"corner": Vector2(576.3, -147.3), "side": -1.0},               # по Терешковой налево у детской площадки
 	{"corner": Vector2(683.2, -36.2), "side": -1.0},                # с Терешковой налево на Морском проспекте
 	{"corner": Vector2(686.4, -437.0), "side": 1.0, "back": 12.0},  # направо на улицу Ржанова, там финиш
 ]
