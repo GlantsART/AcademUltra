@@ -65,6 +65,8 @@ var _store := {}                        # game mode: door, out, half width, dept
 var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
 var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
 var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free of trees and props (story sets)
+var _mall_clear_bounds := Rect2()
+var _mall_clear_zones: Array[Array] = [] # [bounds, polygon] in world XZ
 var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
 var _ground_cs: CollisionShape3D        # the one box the whole ground stands on (until a cellar cuts it)
 var _ground_mats: Array[ShaderMaterial] = []
@@ -192,11 +194,16 @@ static func _area(poly: PackedVector2Array) -> float:
 	return s * 0.5
 
 
-## Game mode: is (x, z) in a circle kept free for a story set (the altar, the dormitory barricade)?
+## Is (x, z) kept free for a story set or the mall's stairs and plazas?
 func cleared(x: float, z: float) -> bool:
 	for c in _clear:
 		if Vector2(x - c.x, z - c.y).length() < c.z:
 			return true
+	var p := Vector2(x, z)
+	if _mall_clear_bounds.has_point(p):
+		for zone in _mall_clear_zones:
+			if (zone[0] as Rect2).has_point(p) and Geometry2D.is_point_in_polygon(p, zone[1]):
+				return true
 	return false
 
 
@@ -246,6 +253,8 @@ func in_building(p: Vector3, radius: float) -> bool:
 					continue
 				if not (fp["rect"] as Rect2).grow(radius).has_point(q):
 					continue
+				if fp.has("walk_plane") and (fp["walk_plane"] as Plane).distance_to(p) >= -0.025:
+					continue  # A foot on a deck or ramp is above its solid volume.
 				var inside := false
 				for ring: PackedVector2Array in fp["rings"]:
 					if Geometry2D.is_point_in_polygon(q, ring):
@@ -736,6 +745,7 @@ func _new_facade_tool() -> SurfaceTool:
 ## source) and roofs with the undersides of raised parts.
 func _build_buildings() -> void:
 	preload("res://scripts/akadem/lecture_hall.gd").prepare(self)   # splits the NSU lecture block before its walls are built
+	preload("res://scripts/akadem/mall.gd").prepare(self)
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
@@ -756,6 +766,10 @@ func _build_buildings() -> void:
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
 			continue   # the store model stands here instead
 		var pts := _pts(b.get("v", []))
+		if b.get("mall", false):
+			if game_mode and b.get("osm") != "w72016475":
+				_add_footprint(b, pts)
+			continue  # The mall draws and collides with its own shell.
 		var c := Vector2.ZERO
 		for p in pts:
 			c += p
@@ -1117,6 +1131,8 @@ func _add_footprint(b: Dictionary, pts: PackedVector2Array) -> void:
 	for q in pts:
 		rect = rect.expand(q)
 	var fp := {"rect": rect, "rings": rings, "base": float(b.get("base", 0.0)), "top": float(b.get("top", 6.0))}
+	if b.has("walk_plane"):
+		fp["walk_plane"] = b["walk_plane"]
 	for kx in range(floori(rect.position.x / CHUNK), floori(rect.end.x / CHUNK) + 1):
 		for kz in range(floori(rect.position.y / CHUNK), floori(rect.end.y / CHUNK) + 1):
 			var k := Vector2i(kx, kz)
@@ -1204,6 +1220,7 @@ func _build_details() -> void:
 	preload("res://scripts/akadem/ngu_fronts.gd").new().build(self)
 	preload("res://scripts/akadem/ngu_square.gd").build(self)
 	preload("res://scripts/akadem/lecture_hall.gd").build(self)
+	preload("res://scripts/akadem/mall.gd").new().build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
 			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
