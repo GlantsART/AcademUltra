@@ -189,7 +189,7 @@ func _spawn_target() -> bool:
 		toward = player.forward()
 	for attempt in 36:
 		var angle := randf_range(-1.25, 1.25) if attempt > 0 or not candidates.is_empty() else 0.0
-		var pos := AkademTerrain.ground(at + toward.rotated(Vector3.UP, angle)*randf_range(8, 14))
+		var pos := at*FLAT + toward.rotated(Vector3.UP, angle)*randf_range(8, 14)
 		var spot := director._snap_nav(pos)
 		if spot == Vector3.INF or not director.map.in_town(spot) or spot.distance_to(wreck.global_position) < 2.8:
 			continue

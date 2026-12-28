@@ -321,7 +321,7 @@ func _house(spawn: Vector3) -> Vector3:
 	for chunk in _map.world._foot.values():
 		for fp: Dictionary in chunk:
 			var c := (fp.rect as Rect2).get_center()
-			var pos := AkademTerrain.ground(Vector3(c.x, 0, c.y), 0.1)
+			var pos := Vector3(c.x, 0.1, c.y)
 			if spawn.distance_to(pos) >= spawn.distance_to(best) or not _map.in_town(pos) or not _map.in_building(pos, 0):
 				continue
 			var roof := _ray(pos + Vector3.UP * 80, pos)
@@ -346,7 +346,7 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		return
 	var flight := _watch.get_node("Rescue") as Rescue
 	var pickup := flight._from
-	pickup = AkademTerrain.ground(pickup)
+	pickup.y = 0
 	var goal := flight._to
 	var car := Game.car as GetawayCar
 	var parked := car.global_transform
@@ -361,7 +361,7 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		protected = protected and _p.is_invulnerable() and not _p.controls_enabled
 		if _p.collision_mask == 0 and _p.collision_layer == 0:
 			carry = true
-			peak = maxf(peak, _p.global_position.y - pickup.y)   # height above the ground at pickup
+			peak = maxf(peak, _p.global_position.y)
 		if reason == "building" and not is_instance_valid(_wall) and flight._elapsed >= flight._duration - 0.1:
 			# Wall's near face is 3.05 m ahead: legal for the player, but
 			# through the cape of the previous 3.04 m standing pose.
@@ -385,7 +385,7 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 		await get_tree().physics_frame
 		max_step = maxf(max_step, before.distance_to(_p.global_position))
 		duration += 1
-	_check(carry and peak > 28.0 and protected, "protected flight with collisions off", "peak=%.2f m above pickup" % peak)
+	_check(carry and peak > 28.0 and protected, "protected flight with collisions off", "peak=%.2f" % peak)
 	_check(max_step < 1.1, "continuous carry, max displacement per tick", str(max_step))
 	_check(duration >= 150 and duration <= limit and Game.intervention == "", "flight completed within budget", str(duration))
 	if not obstruction.is_empty():
@@ -398,7 +398,7 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 	_check_spot(_p.global_position)
 	# An obstruction moves the landing from the old one, so the nearest spot is measured from there.
 	var origin := pickup if obstruction.is_empty() else goal
-	var distance := Vector2(origin.x, origin.z).distance_to(Vector2(_p.global_position.x, _p.global_position.z))
+	var distance := origin.distance_to(_p.global_position)
 	var reference := _reference(origin, 65.0)
 	_check(is_finite(reference) and distance <= reference + 0.75, "nearest to the search origin within 0.75 m", "actual=%.3f dense=%.3f" % [distance, reference])
 	if obstruction == "car":
@@ -426,19 +426,6 @@ func _rescue(reason: String, earliest: int, latest: int, obstruction := "") -> v
 
 
 ## Independent dense Cartesian grid: no use of StuckWatch search or validity helpers.
-## Overlaps that are only the street itself (a terrain shape on the world body). Anything else is an obstacle.
-## Same test as StuckWatch._ground.
-func _only_terrain(overlaps: Array) -> bool:
-	var body := _map.world._body
-	for overlap in overlaps:
-		if overlap.collider != body:
-			return false
-		var holder: Object = body.shape_owner_get_owner(body.shape_find_owner(overlap.shape))
-		if holder == null or holder.get_meta(&"terrain", false) != true:
-			return false
-	return true
-
-
 func _reference(pickup: Vector3, radius: float, farthest := false) -> float:
 	var best := -1.0 if farthest else INF
 	var spacing := 0.5 if farthest else 0.75
@@ -456,8 +443,8 @@ func _reference(pickup: Vector3, radius: float, farthest := false) -> float:
 			enemies.append(Vector2(g.global_position.x, g.global_position.z))
 	for x in range(-count, count + 1):
 		for z in range(-count, count + 1):
-			var pos := AkademTerrain.ground(pickup + Vector3(x, 0, z) * spacing)
-			var dist := Vector2(pos.x, pos.z).distance_to(Vector2(pickup.x, pickup.z))
+			var pos := pickup + Vector3(x, 0, z) * spacing
+			var dist := pos.distance_to(pickup)
 			if dist > radius or (not farthest and dist >= best):
 				continue
 			var nearest := INF
@@ -470,10 +457,10 @@ func _reference(pickup: Vector3, radius: float, farthest := false) -> float:
 			if not _map.in_town(pos) or _map.in_building(pos, 3) or _map.world.in_store(pos.x, pos.z, 3):
 				continue
 			query.transform.origin = pos + Vector3.UP * 1.175
-			if not _only_terrain(space.intersect_shape(query, 64)):
+			if not space.intersect_shape(query, 1).is_empty():
 				continue
 			var ray := _ray(pos + Vector3.UP * 80, pos + Vector3.DOWN)
-			if not ray.is_empty() and absf(ray.position.y - AkademTerrain.at(pos)) < 0.05 and ray.collider == _map.world._body:
+			if not ray.is_empty() and absf(ray.position.y) < 0.05 and ray.collider == _map.world._body:
 				best = nearest if farthest else dist
 	return best
 
@@ -492,10 +479,10 @@ func _check_spot(pos: Vector3, relaxed := false) -> void:
 	else:
 		# Touchdown needs 25 m: a granny closer than that moves the landing once, and the pick needs 50 m (see _reference).
 		_check(nearest >= Rescue.CROWD_DISTANCE and nearest < INF, "at least 25 m from all live grannies at touchdown", str(nearest))
-	_check(absf(pos.y - AkademTerrain.at(pos)) < 0.05 and _map.in_town(pos), "street level in town", str(pos))
+	_check(absf(pos.y) < 0.05 and _map.in_town(pos), "street level in town", str(pos))
 	_check(not _map.in_building(pos, 3.0) and not _map.world.in_store(pos.x, pos.z, 3.0), "away from houses and store")
 	var down := _ray(pos + Vector3.UP * 80, pos + Vector3.DOWN)
-	_check(not down.is_empty() and absf(down.position.y - AkademTerrain.at(pos)) < 0.05 and down.collider == _map.world._body,
+	_check(not down.is_empty() and absf(down.position.y) < 0.05 and down.collider == _map.world._body,
 		"open sky down to the ground box")
 	var cylinder := CylinderShape3D.new()
 	cylinder.radius = 3.0
@@ -503,8 +490,8 @@ func _check_spot(pos: Vector3, relaxed := false) -> void:
 	var q := PhysicsShapeQueryParameters3D.new()
 	q.shape = cylinder
 	q.collision_mask = MASK
-	q.transform.origin = pos + Vector3.UP * ((2.2 + 0.15) / 2)
-	_check(_only_terrain(_map.get_world_3d().direct_space_state.intersect_shape(q, 64)), "empty 3 m cylinder")
+	q.transform.origin = Vector3(pos.x, (2.2 + 0.15) / 2, pos.z)
+	_check(_map.get_world_3d().direct_space_state.intersect_shape(q).is_empty(), "empty 3 m cylinder")
 	if _map.is_nav_ready:
 		var nav := NavigationServer3D.map_get_closest_point(_map.get_world_3d().navigation_map, pos)
 		_check(nav.distance_to(pos) < 0.6, "on the baked navigation mesh", str(nav))
@@ -538,7 +525,7 @@ func _fallback_release(spawn: Vector3) -> void:
 	await _step(210)
 	_check(not _watch.is_safe_spot(spawn, true), "canopy disqualifies spawn even with relaxed enemy clearance")
 	_check(is_instance_valid(flight) and flight._to == Vector3.INF and Game.intervention == "rescue" and not _p.controls_enabled
-		and _p.collision_mask == 0 and _p.global_position.y - AkademTerrain.at(_p.global_position) > 5, "no clear ground: still hovering after the extension limit")
+		and _p.collision_mask == 0 and _p.global_position.y > 5, "no clear ground: still hovering after the extension limit")
 	var car := Game.car as GetawayCar
 	var parked := car.global_transform
 	car.freeze = true
@@ -658,26 +645,26 @@ func _escape(at: Vector3, reason: String, label: String, earliest := 0, latest :
 func _outside() -> void:
 	var spawn := _map.spawn_xf.origin
 	var wall := _edge(0.5, true)
-	await _escape(AkademTerrain.ground(Vector3(wall.x, 0, wall.y), 0.1), "outside", "half a metre past the wall", 60, 120)
+	await _escape(Vector3(wall.x, 0.1, wall.y), "outside", "half a metre past the wall", 60, 120)
 	var near := _edge(200.0, true)
-	await _escape(AkademTerrain.ground(Vector3(near.x, 0, near.y), 20.0), "outside", "200 m past the wall, high", 60, 120)
+	await _escape(Vector3(near.x, 20.0, near.y), "outside", "200 m past the wall, high", 60, 120)
 	var far := _edge(2000.0, true)
-	await _escape(AkademTerrain.ground(Vector3(far.x, 0, far.y), 20.0), "outside", "2 km past the wall, high", 60, 120)
-	await _escape(AkademTerrain.ground(Vector3(far.x, 0, far.y), -30.0), "under", "2 km past the wall, below the slab", 0, 60)
+	await _escape(Vector3(far.x, 20.0, far.y), "outside", "2 km past the wall, high", 60, 120)
+	await _escape(Vector3(far.x, -30.0, far.y), "under", "2 km past the wall, below the slab", 0, 60)
 	var band := _edge(30.0, false)
 	_check(not _map.in_town(Vector3(band.x, 0, band.y)) and Geometry2D.is_point_in_polygon(band, _map.world.wall_ring()),
 		"forest band point is outside the town and inside the wall")
-	_place(AkademTerrain.ground(Vector3(band.x, 0, band.y), 0.1))
+	_place(Vector3(band.x, 0.1, band.y))
 	_d._outside_t = 0.0
 	await _quiet(330, "mortal in the forest band")
 	var dev := DevMode.new()
 	dev.god = true
 	Game.dev = dev
-	await _escape(AkademTerrain.ground(Vector3(band.x, 0, band.y), 0.1), "outside", "immortal in the forest band", 60 * 6, 60 * 8)
+	await _escape(Vector3(band.x, 0.1, band.y), "outside", "immortal in the forest band", 60 * 6, 60 * 8)
 	# while Arkady carries him the forest count stays at zero: the ambush would kill him mid-flight
 	Game.dev = null
 	Game.intervention = "rescue"
-	_place(AkademTerrain.ground(Vector3(band.x, 0, band.y), 0.1))
+	_place(Vector3(band.x, 0.1, band.y))
 	_d._outside_t = 0.0
 	await _step(420)
 	_check(not _d._ambush_done and not _p.is_dead and _d._outside_t == 0.0, "rescue in progress: no forest ambush after 7 s")
@@ -795,7 +782,7 @@ func _vestibule_spot() -> Vector3:
 	for radius in range(20, 400, 4):
 		for i in 64:
 			var pos := spawn + Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 64) * radius
-			pos = AkademTerrain.ground(pos)
+			pos.y = 0.0
 			if not _map.in_town(pos) or _map.in_building(pos, 12) or _map.world.in_store(pos.x, pos.z, 12):
 				continue
 			if _d.grannies.any(func(g: Variant) -> bool:
@@ -805,7 +792,7 @@ func _vestibule_spot() -> Vector3:
 			if not space.intersect_shape(query, 1).is_empty():
 				continue
 			var ground := _ray(pos + Vector3(0, 80, 2.5), pos + Vector3(0, -1, 2.5))
-			if not ground.is_empty() and ground.collider == _map.world._body and absf(ground.position.y - AkademTerrain.at(ground.position)) < 0.05:
+			if not ground.is_empty() and ground.collider == _map.world._body and absf(ground.position.y) < 0.05:
 				return pos
 	return Vector3.INF
 
@@ -825,9 +812,9 @@ func _normal_play(house: Vector3, spawn: Vector3) -> void:
 		await _quiet(200, "standing underneath a canopy")
 		_check(_p.is_on_floor() and _p.global_position.distance_to(passage) < 0.2, "still inside the passage")
 	var benches: Array = _map.world.data.props.bench
-	var bench := AkademTerrain.ground(Vector3(benches[0], 0, benches[1]))
+	var bench := Vector3(benches[0], 0, benches[1])
 	var seat := _ray(bench + Vector3.UP * 3, bench)
-	_check(not seat.is_empty() and seat.collider == _map.world._body and seat.position.y - bench.y > 0.3, "found bench collider")
+	_check(not seat.is_empty() and seat.collider == _map.world._body and seat.position.y > 0.3, "found bench collider")
 	if not seat.is_empty():
 		_place(seat.position + Vector3.UP * 0.1)
 		await _quiet(210, "standing on a bench")
@@ -843,7 +830,7 @@ func _passage() -> Vector3:
 			if fp.base < 3 or fp.base > 6:
 				continue
 			var center := (fp.rect as Rect2).get_center()
-			var pos := AkademTerrain.ground(Vector3(center.x, 0, center.y), 0.1)
+			var pos := Vector3(center.x, 0.1, center.y)
 			if _map.in_building(pos, 0.5) or not _map.in_town(pos):
 				continue
 			var up := _ray(pos, pos + Vector3.UP * 7)
@@ -897,7 +884,7 @@ func _after_restart() -> void:
 		return
 	_d.phase = Director.Phase.ESCAPE_FOOT
 	_d._enter_car()
-	_p.global_position.y = AkademTerrain.at(_p.global_position) - 5.0
+	_p.global_position.y = -5.0
 	_watch.rescue_now()
 	await _step(120)
 	_check(Game.state == Game.State.DRIVE and Game.intervention == "" and not _p.controls_enabled and _watch.stuck_reason == ""

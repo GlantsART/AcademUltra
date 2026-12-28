@@ -8,7 +8,7 @@ static func at_mission(d: Director, idx: int) -> bool:
 	var m := d.map
 	var front := idx == m.waypoints.size() - 1
 	var wp: Dictionary = m.waypoints[idx]
-	var target := d.store_capture_point() if front else AkademTerrain.ground(MapBuilder.v3(wp["pos"]))
+	var target := d.store_capture_point() if front else MapBuilder.v3(wp["pos"])
 	var radius := Director.STORE_CAPTURE_RADIUS if front else float(wp.get("radius", 12.0))
 	var prev := m.spawn_xf.origin if idx == 0 else MapBuilder.v3(m.waypoints[idx - 1]["pos"])
 	var out := _out(m)
@@ -20,19 +20,17 @@ static func at_mission(d: Director, idx: int) -> bool:
 
 ## Fixed checkpoints: route point id -> [x, z, own, next]. The spot is 45-55 m before the point, on the way in
 ## from the previous one. `own` is the yaw along the nav path to this point, `next` the yaw along it to the
-## following point (used when he is on his way to that one; the last point has next = own). The yaws are the nav
-## path direction on the real terrain, computed as tests/checkpoints.gd path_dir does (~10 m ahead, atan2(-x, -z)).
-## Recompute them after any change of the map or the route. The spots stand on the carriageway of the nearest
-## street, except tsvetnoy, ngu_new and ilyich.
+## following point (used when he is on his way to that one). Computed once from the navigation path. The spots stand
+## on the carriageway of the nearest street, except tsvetnoy, ngu_new and ilyich.
 const SPOTS := {
-	"tsvetnoy_stop": [-570.17, 83.55, -1.9412, -1.9412],
-	"tsvetnoy": [-230.42, 215.94, -1.2341, 0.5010],
-	"ngu_new": [-416.1, -192.3, 0.1986, -1.1898],
-	"dorm4": [-337.7, -479.0, -0.6702, -2.0955],   # past the stop of the raid's bus (hidden there from the start)
-	"comein": [-219.54, -193.84, -1.4667, 1.9606],
-	"ilyich": [-241.99, -171.41, 1.8389, -2.8027],
-	"dom_uchenyh": [115.91, 372.85, -2.3668, -1.5814],
-	"yarche": [569.13, -171.56, -1.1728, -1.1728],   # the last point has no next one
+	"tsvetnoy_stop": [-570.17, 83.55, -2.497, -2.684],
+	"tsvetnoy": [-230.42, 215.94, -1.2357, 2.1423],
+	"ngu_new": [-416.1, -192.3, 0.2069, -1.1898],
+	"dorm4": [-337.7, -479.0, -0.6702, -2.1483],   # past the stop of the raid's bus (hidden there from the start)
+	"comein": [-219.54, -193.84, -1.6097, 1.9606],
+	"ilyich": [-241.99, -171.41, 1.8389, -2.1332],
+	"dom_uchenyh": [115.91, 372.85, -2.3669, -1.5815],
+	"yarche": [569.13, -171.56, -0.504, -0.504],   # the last point has no next one
 }
 const SPOT_Y := 0.2
 
@@ -44,11 +42,11 @@ static func checkpoint(d: Director) -> Dictionary:
 	var idx := d.wp_index if d._mission_reached else d.wp_index - 1
 	if idx < 0:
 		var o := m.spawn_xf.origin
-		return {"pos": AkademTerrain.ground(o, SPOT_Y), "yaw": m.spawn_xf.basis.get_euler().y}
+		return {"pos": Vector3(o.x, SPOT_Y, o.z), "yaw": m.spawn_xf.basis.get_euler().y}
 	idx = mini(idx, m.waypoints.size() - 1)
 	var spot: Array = SPOTS[String(m.waypoints[idx]["id"])]
 	var yaw: float = spot[2] if d._mission_reached else spot[3]   # on the way to the next point: its yaw
-	return {"pos": AkademTerrain.ground(Vector3(spot[0], 0.0, spot[1]), SPOT_Y), "yaw": yaw}
+	return {"pos": Vector3(spot[0], SPOT_Y, spot[1]), "yaw": yaw}
 
 
 ## Inside the store by the entrance, facing the button.
@@ -82,10 +80,9 @@ static func rage(d: Director) -> void:
 	var plaza := Transform3D(Basis(Vector3.UP.cross(front), Vector3.UP, front), d.mission.center)
 	var coupe := Rescue.Coupe.new()
 	d.get_parent().add_child(coupe)
-	var wreck := AkademTerrain.ground(plaza * Rescue.WRECK)
-	coupe.global_transform = Transform3D(plaza.basis * Basis(Vector3.UP, -PI/2), wreck)
+	coupe.global_transform = plaza * Transform3D(Basis(Vector3.UP, -PI/2), Rescue.WRECK)
 	Rescue.ignite_wreck(coupe)
-	d.player.global_position = AkademTerrain.ground(plaza * Rescue.GROUND, 0.1)
+	d.player.global_position = plaza * Rescue.GROUND + Vector3.UP*0.1
 	d.player.velocity = Vector3.ZERO
 	var dir := coupe.global_position - d.player.global_position
 	d.player.set_look(atan2(-dir.x, -dir.z), -0.12)
@@ -123,7 +120,7 @@ static func _first_free(p: Player, pos: Vector3, along: Vector3, inside: bool) -
 		for push in [0.0, 3.0, 6.0]:
 			for shift in [0.0, 2.0, -2.0, 4.0, -4.0]:
 				var c: Vector3 = pos + along * push + side * shift
-				c.y = m.yarche.global_position.y + y if inside else AkademTerrain.at(c) + y
+				c.y = y
 				if m.in_town(c) and m.in_yarche(c, 0.0 if inside else 1.0) == inside and not m.in_building(c, 0.4) \
 						and not p.test_move(Transform3D(Basis.IDENTITY, c), Vector3.DOWN * 0.05, null, 0.001, true):
 					return c

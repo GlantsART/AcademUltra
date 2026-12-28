@@ -87,7 +87,7 @@ func start(player: Player, watch: StuckWatch) -> void:
 	_seg_t0 = ARRIVAL
 	_seg_end = _duration
 	_seg_lift = _lift
-	_seg_arc = 30.0 + absf(_from.y - AkademTerrain.at(_from)) * 0.5
+	_seg_arc = 30.0 + absf(_from.y) * 0.5
 	_approach(0.0)
 
 
@@ -95,7 +95,7 @@ func start(player: Player, watch: StuckWatch) -> void:
 ## point for planning and blend this early part of the lift into the same arc.
 func _pickup_lift() -> float:
 	var space := _player.get_world_3d().direct_space_state
-	var lift := maxf(0.0, AkademTerrain.at(_from) - _from.y + 0.2) if _from.y < AkademTerrain.at(_from) else 0.0
+	var lift := maxf(0.0, -_from.y + 0.2) if _from.y < 0.0 else 0.0
 	for offset: Vector2 in [Vector2.ZERO, Vector2(1.3, 0.325), Vector2(2.6, 0.65),
 			Vector2(PICKUP_DISTANCE, 0.49) * _framing, Vector2(4.0, 0.65)]:
 		var p := _from + _player.forward() * offset.x - _player.global_basis.x * offset.y
@@ -205,7 +205,7 @@ func _physics_process(delta: float) -> void:
 		_review()
 		_recheck = 0.2
 	if _to == Vector3.INF:
-		_player.global_position.y = move_toward(_player.global_position.y, AkademTerrain.at(_player.global_position) + 30.0, 24.0 * delta)
+		_player.global_position.y = move_toward(_player.global_position.y, 30.0, 24.0 * delta)
 	else:
 		_carry(delta)
 	_in_flight(u, delta)
@@ -259,7 +259,7 @@ func _land(point: Vector3) -> void:
 	_seg_end = maxf(_duration, _elapsed + clampf(way / 30.0, 0.8, 4.0))
 	_seg_lift = 0.0
 	# Over the roofs again, unless it is a step aside; less of it when he is high already.
-	_seg_arc = maxf(0.0, minf(30.0, way * 0.5) - (_seg_from.y - AkademTerrain.at(_seg_from)) * 0.5) if way > 8.0 else 0.0
+	_seg_arc = maxf(0.0, minf(30.0, way * 0.5) - _seg_from.y * 0.5) if way > 8.0 else 0.0
 	_seg_wait = 0.0
 
 
@@ -269,7 +269,7 @@ func _carry(delta: float) -> void:
 	var remaining := maxf(_duration + MAX_EXTENSION - _elapsed, 0.0)
 	if _elapsed >= _seg_end and _player.global_position.distance_to(_to) > speed * remaining:
 		var below := _player.global_position
-		below = AkademTerrain.ground(below)
+		below.y = 0.0
 		if _watch.is_safe_spot(below):
 			_land(below)
 			_relaxed = false
@@ -280,7 +280,7 @@ func _carry(delta: float) -> void:
 	pos.y += _seg_arc * sin(PI * c) ** 2
 	if c > 0.65:
 		var offset := _to - _player.global_position
-		pos.y = maxf(pos.y, _to.y + minf(8.0, Vector2(offset.x, offset.z).length() * 0.4))
+		pos.y = maxf(pos.y, minf(8.0, Vector2(offset.x, offset.z).length() * 0.4))
 	if c >= 1.0 and _player.global_position.distance_to(_to) <= speed * delta:
 		pos = _to
 	_player.global_position = _player.global_position.move_toward(pos, speed * delta)

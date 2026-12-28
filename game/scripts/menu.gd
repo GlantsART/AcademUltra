@@ -296,7 +296,6 @@ func _credits() -> void:
 	toggle.toggled.connect(func(open:bool):
 		list.visible = open
 		toggle.text = "Секретные разработчики " + ("▼" if open else "►"))
-	_label(box,"Карта: © OpenStreetMap contributors, ODbL — www.openstreetmap.org/copyright\nРельеф: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and\n© Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS\nby the European Union and ESA; all rights reserved.",18)
 	_footer(box)
 
 func _name_click(event:InputEvent, person:String) -> void:

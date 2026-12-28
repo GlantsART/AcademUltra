@@ -53,12 +53,12 @@ func build() -> void:
 	for i in range(0, s.size() - 3, 4):
 		if world.cleared(float(s[i]), float(s[i + 1])):
 			continue   # the bench (or the yard) is gone under a story set
-		spots.append([AkademTerrain.ground(Vector3(float(s[i]), 0.0, float(s[i + 1]))), deg_to_rad(float(s[i + 2])), int(s[i + 3])])
+		spots.append([Vector3(float(s[i]), 0.0, float(s[i + 1])), deg_to_rad(float(s[i + 2])), int(s[i + 3])])
 	_place_store(g.get("yarche", {}))
 	if not waypoints.is_empty():
 		waypoints[waypoints.size() - 1]["pos"] = [yarche_door.x, yarche_door.z]
 	var car: Dictionary = g.get("car", {})
-	getaway_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(car.get("yaw_deg", 0.0)))), AkademTerrain.ground(v3(car.get("p", [0, 0]))))
+	getaway_xf = Transform3D(Basis(Vector3.UP, deg_to_rad(float(car.get("yaw_deg", 0.0)))), v3(car.get("p", [0, 0])))
 	buildings = world.destructibles()
 	buildings.append(yarche)
 	_place_missions()   # before the bake: the barricades are walls for the grannies' paths
@@ -119,7 +119,7 @@ func in_cellar(p: Vector3) -> bool:
 
 ## The store model's front goes on the front wall of the OSM building, its door in the middle.
 func _place_store(y: Dictionary) -> void:
-	var door := AkademTerrain.ground(v3(y.get("door", [0, 0])))
+	var door := v3(y.get("door", [0, 0]))
 	var out := v3(y.get("out", [0, 1])).normalized()
 	yarche = Models.instance("yarche")
 	world.add_child(yarche)
@@ -161,9 +161,7 @@ func _bake_nav() -> void:
 	var src := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(_nav_settings(), src, nav_region)
 	var area := _rect_of(town_poly).grow(40)
-	var area_end := area.end
 	area.position = (area.position / 2.0).floor() * 2.0   # tile lines on whole cells
-	area.size = area_end - area.position
 	var map_rid := get_world_3d().navigation_map
 	NavigationServer3D.map_set_cell_size(map_rid, 0.5)
 	NavigationServer3D.map_set_cell_height(map_rid, 0.25)
@@ -173,17 +171,15 @@ func _bake_nav() -> void:
 	# tiles meet exactly on the tile lines and connect.
 	var nx := ceili(area.size.x / NAV_TILE)
 	var nz := ceili(area.size.y / NAV_TILE)
-	# Include the cellar and ground at every elevation, with headroom for obstacles.
-	var low := floorf((AkademTerrain.min_height - 5.0) * 4.0) / 4.0
-	var high := ceilf((AkademTerrain.max_height + 12.0) * 4.0) / 4.0
 	_tiles_left = nx * nz
 	print("NAV_PARSED ms=", Time.get_ticks_msec() - _nav_t0, " tiles=", _tiles_left)
 	for i in nx:
 		for j in nz:
 			var nm := _nav_settings()
 			nm.border_size = NAV_BORDER
-			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, low, area.position.y + j * NAV_TILE - NAV_BORDER),
-				Vector3(NAV_TILE + 2 * NAV_BORDER, high - low, NAV_TILE + 2 * NAV_BORDER))
+			# from below the bar's cellar floor (BarSet.F) to above the roofs' reach
+			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, -4.5, area.position.y + j * NAV_TILE - NAV_BORDER),
+				Vector3(NAV_TILE + 2 * NAV_BORDER, 16.5, NAV_TILE + 2 * NAV_BORDER))
 			NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _tile_baked.bind("NavTile_%d_%d" % [i, j], nm))
 
 

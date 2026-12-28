@@ -7,7 +7,6 @@ uniform vec4 snow_color : source_color = vec4(0.925, 0.941, 0.965, 1.0);  // #ec
 uniform vec4 taiga_color : source_color = vec4(0.165, 0.265, 0.238, 1.0);
 uniform vec4 rock_color : source_color = vec4(0.30, 0.32, 0.36, 1.0);
 uniform vec4 hollow_tint : source_color = vec4(0.72, 0.80, 0.92, 1.0);
-uniform vec4 ground_rect;
 
 varying float v_forest;
 varying float v_canopy_lod;
@@ -37,10 +36,6 @@ void vertex() {
 
 void fragment() {
 	vec2 xz = v_pos.xz;
-	if (xz.x >= ground_rect.x && xz.y >= ground_rect.y &&
-			xz.x <= ground_rect.z && xz.y <= ground_rect.w) {
-		discard;
-	}
 	// Keep the average shade as individual trees become smaller than a pixel.
 	// Rotate the smaller patterns so they don't follow the terrain grid.
 	float footprint = length(fwidth(xz));

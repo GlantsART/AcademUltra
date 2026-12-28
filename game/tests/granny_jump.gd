@@ -6,7 +6,7 @@ extends Node3D
 
 const TestExit := preload("res://tests/test_exit.gd")
 ## Flat open ground 60 x 30 m in the town, no colliders (found with shape and ray queries over the district).
-var FIELD := Vector3(-65.0, 0.0, -626.0)
+const FIELD := Vector3(-65.0, 0.0, -626.0)
 const BLOCK_LAYER := 513      # Game.LAYER_WORLD | Game.LAYER_NAV: blocks the grannies must not walk through
 const BREAK_LAYER := 2048     # Game.LAYER_BREAKABLE
 const WEST := Vector3(-1.0, 0.0, 0.0)
@@ -51,7 +51,6 @@ func run() -> void:
 	Game.dev.random_spawns = false
 	d = Game.director
 	d.skip_intro()
-	FIELD = AkademTerrain.ground(FIELD)
 	var waited := 0
 	while not M().is_nav_ready and waited < 120000:
 		await get_tree().process_frame
@@ -63,7 +62,6 @@ func run() -> void:
 	await phys(3)
 
 	await low_walls()
-	await sloped_approach()
 	await car()
 	await grid()
 	await house_field()
@@ -181,14 +179,13 @@ func numbers(r: Dictionary) -> String:
 ## s is the distance past the line on her side: 0 at the line, negative on his side.
 func cross(center: Vector3, along: Vector3, size: Vector3, lp: float, lg: float, secs: float,
 		hook := Callable(), to_player := false, half := -1.0) -> Dictionary:
-	center = AkademTerrain.ground(center)
 	if size != Vector3.ZERO:
 		block(size, center + Vector3(0.0, size.y * 0.5, 0.0))
 		half = size.x * 0.5
 	var at_p := center + along * lp
-	p.global_position = AkademTerrain.ground(at_p, 0.05)
+	p.global_position = at_p + Vector3(0.0, 0.05, 0.0)
 	await phys(3)
-	var g := spawn(AkademTerrain.ground(center - along * lg))
+	var g := spawn(center - along * lg)
 	if hook.is_valid():
 		hook.call(g)
 	var samples: Array = []   # [s, feet y, horizontal speed, state] per physics frame
@@ -200,12 +197,12 @@ func cross(center: Vector3, along: Vector3, size: Vector3, lp: float, lg: float,
 		t += 1
 		var v: Vector3 = g.velocity
 		var s := -(g.global_position - center).dot(along)
-		samples.append([s, g.global_position.y - AkademTerrain.at(g.global_position), Vector2(v.x, v.z).length(), g.state])
+		samples.append([s, g.global_position.y, Vector2(v.x, v.z).length(), g.state])
 		saw_prep = saw_prep or g.state == state_prep
 		saw_onto = saw_onto or bool(g.last_jump.get("onto", false))
 		if not g.is_alive() or s < -half - 3.0:
 			break
-		if to_player and flat(g.global_position, p.global_position) < 1.5 and g.global_position.y - AkademTerrain.at(g.global_position) < 0.05:
+		if to_player and flat(g.global_position, p.global_position) < 1.5 and g.global_position.y < 0.05:
 			break
 	var win_min := INF   # slowest speed from 2 m before the line to 2 m after it
 	var win_s := 0.0     # where she was at that moment
@@ -224,7 +221,7 @@ func cross(center: Vector3, along: Vector3, size: Vector3, lp: float, lg: float,
 	var out := {
 		"jumps": g.jumps, "prep": float(g.last_jump.get("prep", -1.0)), "onto": saw_onto,
 		"saw_prep": saw_prep, "win_min": win_min, "win_s": win_s, "apex": apex, "top": top,
-		"crossed": s_end < -half - 0.3, "reached": flat(at_end, p.global_position) < 2.0 and at_end.y - AkademTerrain.at(at_end) < 0.05,
+		"crossed": s_end < -half - 0.3, "reached": flat(at_end, p.global_position) < 2.0 and at_end.y < 0.05,
 		"legs": g.legs_left(), "t": t / 60.0, "state": Granny.S.find_key(g.state),
 	}
 	await clear()
@@ -237,51 +234,6 @@ func low_walls() -> void:
 		var r: Dictionary = await cross(FIELD, WEST, w[1], 4.0, 4.0, 6.0)
 		check(r["jumps"] > 0 and float(r["prep"]) == 0.0 and not r["saw_prep"] and float(r["win_min"]) >= 0.65 * RUN and r["crossed"],
 			"%s: vaulted at the run, no crouch" % w[0], numbers(r))
-
-
-## Find a real, unobstructed slope; use the same fence from both directions.
-func sloped_approach() -> void:
-	var space := get_world_3d().direct_space_state
-	var nav := get_world_3d().navigation_map
-	var center := Vector3.INF
-	var rise := 0.0
-	for x in range(-600, 701, 16):
-		if center != Vector3.INF:
-			break
-		for z in range(-600, 501, 16):
-			var c := AkademTerrain.ground(Vector3(x + 3, 0, z + 3))
-			var a := AkademTerrain.ground(c + Vector3.LEFT * 4)
-			var b := AkademTerrain.ground(c + Vector3.RIGHT * 4)
-			var dy := b.y - a.y
-			if absf(dy) < 0.25 or absf(dy) > 1.5:
-				continue
-			var usable := true
-			for pt in [a, c, b]:
-				if not M().in_town(pt) or M().in_building(pt, 5.5):
-					usable = false
-					break
-				var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pt + Vector3.UP * 0.2, pt + Vector3.DOWN * 0.2, Game.LAYER_WORLD))
-				var near := NavigationServer3D.map_get_closest_point(nav, pt)
-				if hit.is_empty() or hit.collider != M().world._body or absf(hit.position.y - pt.y) > 0.05 or near.distance_to(pt) > 1.0:
-					usable = false
-					break
-			if not usable:
-				continue
-			var line := PhysicsRayQueryParameters3D.create(a + Vector3.UP * 0.8, b + Vector3.UP * 0.8, Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_BREAKABLE)
-			if not space.intersect_ray(line).is_empty():
-				continue
-			center = c
-			rise = dy
-			break
-	check(center != Vector3.INF, "found a clear navigable slope for the jump")
-	if center == Vector3.INF:
-		return
-	for along in [Vector3.RIGHT, Vector3.LEFT]:
-		var uphill: bool = rise * along.x > 0.0
-		var r: Dictionary = await cross(center, along, Vector3(0.1, 0.86, 10.0), 4.0, 4.0, 8.0)
-		check(int(r["jumps"]) > 0 and float(r["prep"]) == 0.0 and not r["saw_prep"] and r["crossed"],
-			"fence approached %s on real slope" % ("uphill" if uphill else "downhill"),
-			"rise %.2f m at %s; %s" % [rise, center, numbers(r)])
 
 
 ## 2. A car roof (1.5 m): she crouches 0.25-0.45 s, then vaults.
@@ -333,7 +285,7 @@ func roof_player() -> void:
 	while t < 8 * 60 and not got:
 		await phys(1)
 		t += 1
-		got = g.global_position.y - FIELD.y > 2.5 or flat(g.global_position, p.global_position) < 1.8
+		got = g.global_position.y > 2.5 or flat(g.global_position, p.global_position) < 1.8
 	check(got and g.jumps > 0, "roof 3.3 m: she jumps up to the player",
 		"%.1f s, jumps %d, feet %.2f" % [t / 60.0, g.jumps, g.global_position.y])
 	await clear()
@@ -363,14 +315,14 @@ func interrupted() -> void:
 		var landed := false
 		for i in 180:
 			await phys(1)
-			if g.global_position.y - AkademTerrain.at(g.global_position) > 0.05:
+			if g.global_position.y > 0.05:
 				air_run += 1
 				longest = maxi(longest, air_run)
 			else:
 				air_run = 0
 				landed = true
 		var st: int = g.state
-		var on_ground: bool = g.global_position.y - AkademTerrain.at(g.global_position) <= 0.05
+		var on_ground: bool = g.global_position.y <= 0.05
 		if c[1] == "knockback":
 			check(reached and longest < 1.5 * 60 and landed, "knockback in %s: no hanging in the air" % c[2],
 				"state %s, feet %.2f, longest airborne %.2f s, landed %s, reached %s" % [Granny.S.find_key(st), g.global_position.y, longest / 60.0, landed, reached])
@@ -432,7 +384,7 @@ func hit_in_flight() -> void:
 	await phys(8)
 	g.take_hit("Torso", 30.0, Vector3.RIGHT, g.global_position + Vector3.UP)
 	await phys(90)
-	check(g.is_alive() and not (g._roof and g.global_position.y - AkademTerrain.at(g.global_position) < 1.0), "shot in flight: no roof state on the ground",
+	check(g.is_alive() and not (g._roof and g.global_position.y < 1.0), "shot in flight: no roof state on the ground",
 		"feet %.2f, roof %s, state %s" % [g.global_position.y, g._roof, Granny.S.find_key(g.state)])
 	await clear()
 
@@ -473,9 +425,9 @@ func tall_houses() -> void:
 
 ## Real map: she starts at a, the player stands at b; until she is by him or secs pass.
 func chase_real(a: Vector3, b: Vector3, secs: float, may_jump := true) -> Dictionary:
-	p.global_position = AkademTerrain.ground(b, 0.05)
+	p.global_position = b + Vector3(0.0, 0.05, 0.0)
 	await phys(3)
-	var g := spawn(AkademTerrain.ground(a))
+	var g := spawn(a)
 	g.can_jump = may_jump
 	var inside := false
 	var reached := false
@@ -505,15 +457,14 @@ func chase_real(a: Vector3, b: Vector3, secs: float, may_jump := true) -> Dictio
 		onto = onto or bool(last_jump.get("onto", false))
 		straight_flag = g._straight
 		detour_flag = g._detour
-		var above := at.y - AkademTerrain.at(at)
-		top = maxf(top, above)
-		if above > 3.0:
+		top = maxf(top, at.y)
+		if at.y > 3.0:
 			roof_s += 1.0 / 60.0
-		inside = inside or (above < 0.5 and M().in_building(at, 0.0))
+		inside = inside or (at.y < 0.5 and M().in_building(Vector3(at.x, 0.0, at.z), 0.0))
 		reached = flat(at, p.global_position) < 2.0 and absf(at.y - p.global_position.y) < 1.0
 	var out := {"jumps": jumps, "reached": reached, "inside": inside, "t": t / 60.0, "end": last_pos,
 		"state": last_state, "dist": flat(last_pos, p.global_position), "prep": float(last_jump.get("prep", -1.0)),
-		"top": top, "onto": onto, "landed": last_pos.y - AkademTerrain.at(last_pos) < 1.0, "roof_s": roof_s,
+		"top": top, "onto": onto, "landed": last_pos.y < 1.0, "roof_s": roof_s,
 		"straight_flag": straight_flag, "detour_flag": detour_flag, "pos": last_pos, "him": p.global_position, "freed": freed}
 	await clear()
 	return out
@@ -530,7 +481,7 @@ func fence_spots() -> Array:
 		if spots.size() >= 3:
 			break
 		var side := Basis(Vector3.UP, deg_to_rad(float(arr[i + 2]))) * Vector3.BACK
-		var c := AkademTerrain.ground(Vector3(float(arr[i]), 0.0, float(arr[i + 1])))
+		var c := Vector3(float(arr[i]), 0.0, float(arr[i + 1]))
 		var q := PhysicsRayQueryParameters3D.create(c - side * 3.5 + Vector3.UP * 0.6, c + side * 3.5 + Vector3.UP * 0.6, 1 | 32 | 1024)
 		if not space.intersect_ray(q).is_empty():
 			continue
@@ -684,7 +635,7 @@ func rink_door() -> void:
 		var hd := float(rk[4]) * 0.5
 		var a := xf * Vector3(0.0, 0.0, -hd - 3.0)
 		var b := xf * Vector3(0.0, 0.0, -hd + 1.5)
-		if M().in_building(AkademTerrain.ground(a), 0.5):
+		if M().in_building(a, 0.5):
 			print("SKIP rink door (%.0f, %.0f): a house stands before it" % [rk[0], rk[1]])
 			continue
 		var r: Dictionary = await chase_real(a, b, 20.0)
@@ -740,7 +691,7 @@ func long_house_pick() -> Array:
 		var steps := 40
 		for i in steps:
 			var pt := a.lerp(b, (i + 0.5) / steps)
-			if m.in_building(AkademTerrain.ground(pt), 0.0):
+			if m.in_building(Vector3(pt.x, 0.0, pt.z), 0.0):
 				inside_m += flat(a, b) / steps
 		if inside_m < 4.0:
 			rejected += " (%.0f,%.0f) only %.1f m of wall;" % [c.x, c.y, inside_m]
@@ -842,7 +793,7 @@ func real_rink(rk: Array) -> void:
 	var hd := float(rk[4]) * 0.5
 	var a := xf * Vector3(0.0, 0.0, hd + 3.0)
 	var b := xf * Vector3(0.0, 0.0, hd - 4.5)   # out of her arms' reach from outside
-	if M().in_building(AkademTerrain.ground(a), 0.5):
+	if M().in_building(a, 0.5):
 		a = xf * Vector3(0.0, 0.0, -hd - 3.0) + xf.basis * Vector3(6.0, 0.0, 0.0)
 		b = xf * Vector3(0.0, 0.0, -hd + 4.5) + xf.basis * Vector3(6.0, 0.0, 0.0)
 	var r: Dictionary = await chase_real(a, b, 20.0)
@@ -914,7 +865,7 @@ func store_roof() -> void:
 		if not is_instance_valid(g):
 			freed = true
 			break
-		max_y = maxf(max_y, g.global_position.y - AkademTerrain.at(g.global_position))
+		max_y = maxf(max_y, g.global_position.y)
 		jumps = g.jumps
 		state = Granny.S.find_key(g.state)
 		last_pos = g.global_position

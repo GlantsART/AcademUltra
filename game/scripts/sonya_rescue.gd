@@ -58,8 +58,8 @@ func begin(d: Director, center: Vector3, front: Vector3, ring: Array[Granny]) ->
 		tires.append(mist)
 	for g in crowd:
 		g.state = Granny.S.CHASE
-	gunner = d.spawn_granny(to_global(_ground(GUN)), 2, Granny.S.AMBUSH)
-	gunner.look_at(to_global(_ground(WRECK)))
+	gunner = d.spawn_granny(to_global(GUN), 2, Granny.S.AMBUSH)
+	gunner.look_at(to_global(WRECK))
 	gunner.set_physics_process(false)
 	for arm in ["Arm_L", "Arm_R"]:
 		var tr: Transform3D = gunner.rest[arm]
@@ -235,19 +235,15 @@ func _slide(dt: float) -> void:
 
 ## Plaza driveway, right turn opposite Ilyicha, then the near lane of Morskoy.
 ## About 190 m of the roughly 950 m street route. Brake before opening the door.
-func _ground(p: Vector3) -> Vector3:
-	return to_local(AkademTerrain.ground(to_global(p), p.y))
-
-
 func _route(age: float) -> Vector3:
 	var bend := Vector3(-6.7, 0, -20)
 	if age < 1.7:
 		var k := maxf(0, age/1.7)
-		return _ground(STOP.bezier_interpolate(STOP + Vector3.FORWARD*1.5, Vector3(-6.7, 0, -12), bend, k))
+		return STOP.bezier_interpolate(STOP + Vector3.FORWARD*1.5, Vector3(-6.7, 0, -12), bend, k)
 	if age < 2.45:
-		return _ground(bend.bezier_interpolate(Vector3(-6.7, 0, -23.6), Vector3(-3.8, 0, -26.5), Vector3(0, 0, -26.5), (age-1.7)/0.75))
+		return bend.bezier_interpolate(Vector3(-6.7, 0, -23.6), Vector3(-3.8, 0, -26.5), Vector3(0, 0, -26.5), (age-1.7)/0.75)
 	var u := (age-2.45)/(SHOVE-SEAT-2.45)
-	return _ground(Vector3(0, 0, -26.5).bezier_interpolate(Vector3(27, 0, -26.5), Vector3(136, 0, -26.5), EXIT, u))
+	return Vector3(0, 0, -26.5).bezier_interpolate(Vector3(27, 0, -26.5), Vector3(136, 0, -26.5), EXIT, u)
 
 
 func _cabin(dt: float) -> void:
@@ -284,31 +280,27 @@ func _cabin(dt: float) -> void:
 
 func _road(dt: float) -> void:
 	var age := t-SHOVE
-	var exit := _ground(EXIT)
-	var wreck := _ground(WRECK)
-	var ground := _ground(GROUND)
-	var gun := _ground(GUN)
 	if _cue(SHOVE):
 		Audio.play("hit_flesh_1", 0)
 		Audio.play("dash", -2)
-		player.global_position = to_global(ground)
+		player.global_position = to_global(GROUND)
 		player.head.position.y = Player.EYE_HEIGHT
 	if _cue(SHOVE+0.69):
 		Audio.play("land", 2)
 		Game.hud.blood_splash(0.25)
-	var floor_eye := ground+Vector3.UP*0.29
+	var floor_eye := GROUND+Vector3.UP*0.29
 	var fly := clampf(age/0.71, 0, 1)
-	cam.position = (exit + Vector3(-0.188, 1.05, 0.405)).lerp(floor_eye, 1.0-(1.0-fly)*(1.0-fly))
+	cam.position = (EXIT + Vector3(-0.188, 1.05, 0.405)).lerp(floor_eye, 1.0-(1.0-fly)*(1.0-fly))
 	cam.position.y += 1.44*fly*(1.0-fly) + 0.51*smoothstep(16.12, 16.68, t) + 0.82*smoothstep(18.48, END, t)
 	if t < BLAST:
 		var k := age/(BLAST-SHOVE)
-		car.position = _ground(EXIT.lerp(WRECK, k*(1.27 - 0.27*k)))
+		car.position = EXIT.lerp(WRECK, k*(1.27 - 0.27*k))
 		car.door.rotation.y = 1.14*(1.0-smoothstep(0.5, 0.93, age))
 		car.driver.pose(t, 1.0-smoothstep(0, 0.28, age), 1.0-smoothstep(0.0, 0.26, age), t < 15.66)
 		car.drive(dt, 11.48 - 4.88*k, 0.0)
 		motor.pitch_scale = 1.28 + 0.36*k
 		motor.volume_db = -7
-		tube.look_at(to_global(wreck+Vector3.UP*0.85))
+		tube.look_at(to_global(WRECK+Vector3.UP*0.85))
 		round_mesh.visible = t < FIRE
 		round_mesh.global_transform = tube.global_transform.translated_local(Vector3.FORWARD*1.01)
 		if _cue(FIRE):
@@ -320,7 +312,7 @@ func _road(dt: float) -> void:
 			exhaust.position = muzzle
 			exhaust.emitting = true
 		if t >= FIRE:
-			var impact_point := wreck + Vector3.UP*0.85
+			var impact_point := WRECK + Vector3.UP*0.85
 			missile.position = muzzle.lerp(impact_point, (t-FIRE)/(BLAST-FIRE))
 			missile.look_at(to_global(impact_point))
 			exhaust.position = missile.position
@@ -328,7 +320,7 @@ func _road(dt: float) -> void:
 		_blast()
 	var pan := smoothstep(15.86, 16.52, t) - smoothstep(16.65, BLAST+0.19, t)
 	var reveal := smoothstep(18.54, 19.84, t)
-	var aim := (car.position + Vector3.UP*0.93).lerp(gun+Vector3.UP*1.31, pan*0.51 + reveal)
+	var aim := (car.position + Vector3.UP*0.93).lerp(GUN+Vector3.UP*1.31, pan*0.51 + reveal)
 	cam.look_at(to_global(aim))
 	var shake := exp(-maxf(0, t-BLAST)*3.5) if t >= BLAST else 0.0
 	var roll := -0.67*sin(fly*PI*1.53)*(1.0-smoothstep(0.7, 1.3, age))
@@ -337,7 +329,7 @@ func _road(dt: float) -> void:
 	cam.fov = 77 - 23*smoothstep(0.57, 1.22, age) - 34*reveal + (player._fov_base-20)*smoothstep(19.88, END, t)
 	# Show the tube in profile before cutting back to the rocket crossing Anton's view.
 	if t > FIRE-0.55 and t < FIRE+0.08:
-		cam.position = gun + Vector3(1.42, 1.07, 2.6)
+		cam.position = GUN + Vector3(1.42, 1.07, 2.6)
 		cam.look_at(tube.global_position - tube.global_basis.z*0.18)
 		cam.fov = 37 - 9*smoothstep(FIRE-0.55, FIRE, t)
 		cam.rotate_object_local(Vector3.BACK, -0.095)
@@ -361,7 +353,7 @@ static func ignite_wreck(coupe: Coupe) -> void:
 
 func _blast() -> void:
 	if _cue(BLAST):
-		car.position = _ground(WRECK)
+		car.position = WRECK
 		ignite_wreck(car)
 		motor.stop()
 		exhaust.emitting = false
@@ -374,10 +366,10 @@ func _blast() -> void:
 	if _cue(BLAST+0.49):
 		Audio.play("explosion_far", 1.0, 0.0)
 	var hop := clampf((t-BLAST)/0.83, 0, 1)
-	car.position.y = _ground(WRECK).y + hop*(1.0-hop)*2.3
+	car.position.y = hop*(1.0-hop)*2.3
 	car.rotation.z = 0.4*sin(hop*PI)
 	var turn := smoothstep(18.88, 19.91, t)
-	var aim := to_global(_ground(WRECK)).lerp(player.global_position, turn)
+	var aim := to_global(WRECK).lerp(player.global_position, turn)
 	gunner.look_at(aim)
 	tube.look_at(aim + Vector3.UP*1.03)
 

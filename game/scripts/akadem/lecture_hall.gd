@@ -164,10 +164,8 @@ class Hall:
 	var fine := AkademKit.Builder.new()  # joints, frames, mullions: own mesh, drawn to FINE_RANGE
 	var solid := AkademKit.Builder.new() # collision only
 	var fronts = FRONTS.new()            # ngu_fronts helpers: _rib and the sink reserve
-	var ground_y := 0.0
 
 	func run(main: Dictionary, porch: Dictionary) -> void:
-		ground_y = AkademTerrain.height(-421.0, -239.0)
 		var pa := AkademWorld._pts(main.v)
 		var pb := AkademWorld._pts(porch.v)
 		root = world.get_node("Chunk_%d_%d" % [floori(centroid(pa).x / AkademWorld.CHUNK),
@@ -209,17 +207,17 @@ class Hall:
 		var mesh := b.commit()
 		var mi := world._add_mesh(mesh, "LectureHall", true, root)
 		if mi:
-			mi.position = -root.position + Vector3.UP * ground_y
+			mi.position = -root.position
 			world._add_collider(mi, solid.commit().get_faces(), Game.LAYER_WORLD | Game.LAYER_NAV, "LectureSolid")
 		var mf := world._add_mesh(fine.commit(), "LectureHallFine", false, root)
 		if mf:
-			mf.position = -root.position + Vector3.UP * ground_y
+			mf.position = -root.position
 			mf.visibility_range_end = FINE_RANGE
 		# EndingSequence sinks the chunk by up to 0.12 rad around its own origin: the sink reserve is measured
 		# in chunk-local coordinates, like ngu_fronts does for its meshes (the mesh itself stays in world space).
 		var local := PackedVector3Array()
 		for v in mesh.get_faces():
-			local.append(v - root.position + Vector3.UP * ground_y)
+			local.append(v - root.position)
 		fronts._reserve_sink(local, root)
 
 	func centroid(pts: PackedVector2Array) -> Vector2:
@@ -484,7 +482,7 @@ class Hall:
 			fr * Vector3(q.x - nrm.x, q.y - nrm.y, z), fr * Vector3(p.x - nrm.x, p.y - nrm.y, z), fr.basis.z, WHITE)
 
 	func place(node: Node3D, xf: Transform3D) -> void:
-		node.transform = Transform3D(xf.basis, xf.origin - root.position + Vector3.UP * ground_y)
+		node.transform = Transform3D(xf.basis, xf.origin - root.position)
 		root.add_child(node)
 
 	## Paved plaza from under the portico to the pavement, in the portico frame. Two modern lamps at its sides.

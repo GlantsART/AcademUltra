@@ -128,7 +128,6 @@ static func clear(world: AkademWorld) -> void:
 
 
 static func build(world: AkademWorld) -> void:
-	var ground_y := AkademTerrain.height(-421.0, -239.0)
 	var ground := AkademKit.Builder.new()  # plaza, pattern, lawns, hedges
 	var iron := AkademKit.Builder.new()  # rails, lamps
 	var sculpture := AkademKit.Builder.new()  # the N* sculpture, see ngu_letter.gd
@@ -148,28 +147,20 @@ static func build(world: AkademWorld) -> void:
 		_bench(benches, solid, _at(p.x, p.y), -signf(p.y) * _normal3())
 	var spruce_xfs: Array = []
 	for p in spruce:
-		spruce_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * SPRUCE_SCALE), p + Vector3.UP * ground_y))
-	for i in benches.size():
-		var xf: Transform3D = benches[i]
-		xf.origin.y += ground_y
-		benches[i] = xf
+		spruce_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * SPRUCE_SCALE), p))
 	var pine_xfs: Array = []
 	for p in PINES:
 		if not _free_of_trees(world.data.get("trees", []), p):
 			continue
-		var pine_y := AkademTerrain.height(p.x, p.y)
-		pine_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * PINE_SCALE), Vector3(p.x, pine_y, p.y)))
-		LETTER.block(solid, Transform3D.IDENTITY, Vector3(p.x, pine_y - ground_y + PINE_TRUNK_H * 0.5, p.y),
+		pine_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * PINE_SCALE), Vector3(p.x, 0.0, p.y)))
+		LETTER.block(solid, Transform3D.IDENTITY, Vector3(p.x, PINE_TRUNK_H * 0.5, p.y),
 			Vector3(PINE_TRUNK_W, PINE_TRUNK_H, PINE_TRUNK_W))
-	for item in [[ground, "NguSquareGround", false], [iron, "NguSquareIron", true], [sculpture, "NguSquareSculpture", true]]:
-		var mi := world._add_mesh(item[0].commit(), item[1], item[2], world.details_root)
-		if mi:
-			mi.position.y += ground_y
+	world._add_mesh(ground.commit(), "NguSquareGround", false, world.details_root)
+	world._add_mesh(iron.commit(), "NguSquareIron", true, world.details_root)
+	world._add_mesh(sculpture.commit(), "NguSquareSculpture", true, world.details_root)
 	world._instances(AkademKit.baked("spruce"), spruce_xfs, 120.0, 0.0, 260.0, true, "NguSquareSpruce")
 	world._instances(AkademKit.baked("bench"), benches, 120.0, 0.0, 150.0, true, "NguSquareBench")
 	world._instances(AkademKit.baked("pine_tall"), pine_xfs, 120.0, 0.0, 600.0, true, "NguSquarePine")
-	for i in solid.size():
-		solid[i] += Vector3.UP * ground_y
 	world._add_collider(world, PackedVector3Array(solid), Game.LAYER_WORLD | Game.LAYER_NAV, "NguSquareSolids")
 
 

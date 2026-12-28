@@ -77,13 +77,13 @@ func tick(delta: float) -> void:
 			# On a harder level the extra ones make a second row, in every other lane.
 			var column := i if i < depths.size() else (i - depths.size()) * 2
 			var lane := (column - 4.5) * 2.45
-			var pos := AkademTerrain.ground(center - front * (depths[column] + (4 if i >= depths.size() else 0)) + front.cross(Vector3.UP) * lane)
+			var pos := center - front * (depths[column] + (4 if i >= depths.size() else 0)) + front.cross(Vector3.UP) * lane
 			var g := director.spawn_granny(pos)
 			g._flank = lane / 12.0
 			g._flank_t = 6.0
 			g.leash = INF
 			g.speed = randf_range(3.1, 3.8)
-			g.look_at(Vector3(player.global_position.x, g.global_position.y, player.global_position.z))
+			g.look_at(player.global_position * Vector3(1, 0, 1))
 			wave.append(g)
 	if stage == Stage.SHOOT:
 		var kills := 0

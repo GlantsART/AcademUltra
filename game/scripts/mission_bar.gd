@@ -259,7 +259,7 @@ func _return_strays() -> void:
 			continue
 		var s := director._snap_nav(door + (_kit["out"] as Vector3) * randf_range(4.0, 7.0)
 			+ (_kit["along"] as Vector3) * randf_range(-3.0, 3.0))
-		if s != Vector3.INF and s.y > AkademTerrain.at(s) - 0.5:
+		if s != Vector3.INF and s.y > -0.5:
 			g.global_position = s
 			g.velocity = Vector3.ZERO
 			g.set_meta("raid_t", now)
@@ -273,12 +273,12 @@ func _spawn_one(base: float) -> bool:
 	var t := fposmod(base, TAU) / TAU
 	for attempt in 8:
 		var ang := deg_to_rad(lerpf(-SPAWN_ANG, SPAWN_ANG, t) + randf_range(-8.0, 8.0) * (attempt + 1))
-		var p := AkademTerrain.ground(from + out.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y))
+		var p := from + out.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y)
 		if not director.map.in_town(p):
 			t = randf()
 			continue
 		var s := director._snap_nav(p)
-		if s == Vector3.INF or s.y < AkademTerrain.at(s) - 0.5:
+		if s == Vector3.INF or s.y < -0.5:
 			t = randf()
 			continue
 		var g := director.spawn_granny(s)

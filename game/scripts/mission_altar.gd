@@ -46,7 +46,7 @@ var _look := 0.0                # where he looked when the pack was placed (angl
 
 ## Altar facing "face" (towards the courtyard's open side) with the ticket on the cloth, and a warm light.
 static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
-	var c := AkademTerrain.ground(MapBuilder.v3(wp["pos"]))
+	var c := MapBuilder.v3(wp["pos"])
 	var f := MapBuilder.v3(wp.get("face", [1, 0])).normalized()
 	var root := Node3D.new()
 	root.name = "AltarSet"
@@ -146,7 +146,7 @@ func _spawn_guards() -> void:
 		if made >= guards:
 			break
 		var a := base + randf_range(-0.7, 0.7)
-		var p := AkademTerrain.ground(center + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 48.0))
+		var p := center + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 48.0)
 		if p.distance_to(director.player.global_position) < 30.0:
 			continue
 		var s := director._snap_nav(p)
@@ -216,9 +216,9 @@ func _spawn_one(base: float) -> bool:
 		var dir := Vector3(cos(a), 0, sin(a))
 		var q := PhysicsRayQueryParameters3D.create(center + Vector3(0, 1.0, 0) + dir * 3.0, center + Vector3(0, 1.0, 0) + dir * YARD_MAX, Game.LAYER_WORLD)
 		var hit := space.intersect_ray(q)
-		var wall := YARD_MAX if hit.is_empty() else Vector2(center.x, center.z).distance_to(Vector2(hit.position.x, hit.position.z))
+		var wall := YARD_MAX if hit.is_empty() else center.distance_to(Vector3(hit.position.x, 0, hit.position.z))
 		var r := randf_range(maxf(16.0, wall - 6.0), maxf(16.5, wall - 1.5))
-		var p := AkademTerrain.ground(center + dir * r)
+		var p := center + dir * r
 		if p.distance_to(pp) < 14.0 or not director.map.in_town(p):
 			continue
 		var s := director._snap_nav(p)

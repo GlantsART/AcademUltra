@@ -31,7 +31,7 @@ func _physics_process(delta: float) -> void:
 	if p == null or Game.state != Game.State.PLAY:
 		return  # dead, in the car, intro, scene being reloaded: nothing is tracked
 	_refresh_floor(p)
-	var feet := p.global_position.y - AkademTerrain.at(p.global_position)
+	var feet := p.global_position.y
 	if p.is_on_floor():
 		if feet > HEIGHT:
 			_low_t = 0.0
@@ -48,7 +48,7 @@ func _physics_process(delta: float) -> void:
 ## The elevation follows the floor touched in the current tick; in the air the last touch stays.
 func _refresh_floor(p: Player) -> void:
 	if p.is_on_floor():
-		elevated = p.global_position.y - AkademTerrain.at(p.global_position) > HEIGHT
+		elevated = p.global_position.y > HEIGHT
 
 
 func _tick_reset(delta: float) -> void:

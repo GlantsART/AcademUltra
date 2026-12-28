@@ -101,7 +101,7 @@ func _begin() -> void:
 		"fight", "blood":
 			for i in 20:
 				var a := TAU * i / 20.0
-				Game.director.spawn_granny(AkademTerrain.ground(p.global_position + Vector3(cos(a), 0, sin(a)) * randf_range(9.0, 16.0), 0.05))
+				Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * randf_range(9.0, 16.0))
 		"drive":
 			Game.director.phase = Director.Phase.ESCAPE_FOOT
 			p.global_position = Game.car.global_position + Vector3(2, 0, 0)
@@ -117,7 +117,7 @@ func _step(delta: float) -> void:
 			var i := mini(int(maxf(t - warmup, 0.0) / seconds * pts.size()), pts.size() - 1)
 			if i != stop:
 				stop = i
-				p.global_position = AkademTerrain.ground(MapBuilder.v3(pts[i]["pos"]), 0.3)
+				p.global_position = MapBuilder.v3(pts[i]["pos"]) + Vector3(0, 0.3, 0)
 			p.set_look(t * 1.2, -0.05)
 		"fight", "blood":
 			p.set_look(t * 1.6, -0.12)
@@ -130,7 +130,7 @@ func _step(delta: float) -> void:
 						break
 				if Game.director.alive_count() < 16:
 					var a := randf() * TAU
-					Game.director.spawn_granny(AkademTerrain.ground(p.global_position + Vector3(cos(a), 0, sin(a)) * 12.0, 0.05))
+					Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * 12.0)
 		"play":
 			p.set_look(t * 0.9, -0.08)
 			alive = maxi(alive, Game.director.alive_count())

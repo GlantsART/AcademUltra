@@ -281,7 +281,7 @@ func _loop(map: MapBuilder) -> void:
 	_expect(absf(boom - BOOM_AT) <= TOL, "детонация через 3 с после старта: %.3f" % boom)
 	if _win:
 		Input.action_release("move_back")
-		_expect(driving and braking and absf(ending.car.global_position.y - AkademTerrain.at(ending.car.global_position)) < 1.0, "машина на трассе, тормоза работают")
+		_expect(driving and braking and absf(ending.car.global_position.y) < 1.0, "машина на трассе, тормоза работают")
 		_expect(phone_seen and vow_seen and won_at > boom + BLAST_AT + 25, "звонок и обещание мести до статистики")
 		_expect(Game.hud._small.text.contains("Смертей:") and cap_at >= won_at, "статистика после затемнения")
 		_expect(Game.hud._small.text.contains("выйти в главное меню"), "надпись после победы ведёт в главное меню: «%s»" % Game.hud._small.text)

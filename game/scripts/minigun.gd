@@ -197,16 +197,11 @@ func _fire_one() -> void:
 				g.take_hit(String(col.get_meta("part")), DAMAGE, dir, res.position)
 				if Game.hud:
 					Game.hud.hit_marker()
-		elif shots % 2 == 0:
-			var map := Game.map as MapBuilder
-			var snow: bool = res.position.y < 0.15 if not map is AkademMap else false
-			if map is AkademMap and col is CollisionObject3D:
-				var owner: Object = col.shape_owner_get_owner(col.shape_find_owner(res.shape))
-				snow = owner != null and owner.get_meta(&"terrain", false) == true
-			if snow and not (map and map.in_cellar(res.position)):
+		elif res.position.y < 0.15:
+			if shots % 2 == 0:
 				Effects.snow_puff(res.position, res.normal)
-			else:
-				Effects.sparks(res.position, res.normal)
+		elif shots % 2 == 0:
+			Effects.sparks(res.position, res.normal)
 	if shots % 2 == 0:
 		Effects.tracer(_muzzle.global_position, end)
 	_flash.global_position = _muzzle.global_position

@@ -221,7 +221,7 @@ func _teleport(row: Dictionary) -> void:
 			p.velocity = Vector3.ZERO
 			p.set_look(Game.map.spawn_xf.basis.get_euler().y, -0.05)
 		"spot":
-			p.global_position = AkademTerrain.ground(Vector3(row.spot[0], 0.0, row.spot[1]), StoryStart.SPOT_Y)
+			p.global_position = Vector3(row.spot[0], StoryStart.SPOT_Y, row.spot[1])
 			p.velocity = Vector3.ZERO
 			p.set_look(row.spot[2], -0.05)
 		"button":

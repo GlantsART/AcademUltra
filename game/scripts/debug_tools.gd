@@ -34,7 +34,6 @@ extends Node
 var args := {}
 var frame := 0
 var _car_start := Vector3.ZERO
-var _escape_reported := false
 var _fire_hold := 0
 
 
@@ -100,7 +99,7 @@ func _process(_delta: float) -> void:
 			fwd = fwd.normalized()
 			for i in n:
 				var side := fwd.cross(Vector3.UP)
-				var g := d.spawn_granny(AkademTerrain.ground(p.global_position + fwd * (7.0 + i * 1.5) + side * (float(i % 3) - 1.0) * 2.2), (i % 3) + 1)
+				var g := d.spawn_granny(p.global_position + fwd * (7.0 + i * 1.5) + side * (float(i % 3) - 1.0) * 2.2, (i % 3) + 1)
 				g.state = Granny.S.AMBUSH if args.has("freeze") else Granny.S.CHASE
 		if args.has("flowtest"):
 			d.wp_index = Game.map.waypoints.size() - 1
@@ -119,7 +118,7 @@ func _process(_delta: float) -> void:
 			if args.has("runover"):
 				var c: GetawayCar = Game.car
 				for i in 8:
-					var g := d.spawn_granny(AkademTerrain.ground(c.global_position + c.forward() * (14.0 + i * 3.0) + c.global_basis.x * randf_range(-0.6, 0.6)), (i % 3) + 1)
+					var g := d.spawn_granny(c.global_position + c.forward() * (14.0 + i * 3.0) + c.global_basis.x * randf_range(-0.6, 0.6), (i % 3) + 1)
 					g.state = Granny.S.AMBUSH
 	if args.has("smash") and frame == 6:
 		_smash_setup(String(args["smash"]))
@@ -150,7 +149,7 @@ func _process(_delta: float) -> void:
 		if frame == int(args.get("jumpat", "1800")):
 			# run off: strays must not trail behind
 			var obj := d.objective_position()
-			p.global_position = AkademTerrain.ground(obj + Vector3(-6, 0, 0), 0.3)
+			p.global_position = Vector3(obj.x, 0.3, obj.z) + Vector3(-6, 0, 0)
 			print("AMBIENT teleported towards objective")
 	if args.has("fight") and frame == 12:
 		_start_fight(d, p)
@@ -186,7 +185,7 @@ func _process(_delta: float) -> void:
 		if d.scooter == null and Game.map.mission_props.has("bar"):
 			d.scooter = Game.map.mission_props["bar"]["scooter"]
 		if d.scooter:
-			d.scooter.global_transform = Transform3D(Basis(Vector3.UP, p.rotation.y), AkademTerrain.ground(p.global_position))
+			d.scooter.global_transform = Transform3D(Basis(Vector3.UP, p.rotation.y), p.global_position * Vector3(1, 0, 1))
 			p.ride(d.scooter)
 			d._save_route()
 	if args.has("clearraid") and d.mission is MissionBar:
@@ -411,7 +410,7 @@ func _place_stuck(p: Player, mode: String) -> void:
 	p.velocity = Vector3.ZERO
 	match mode:
 		"under":
-			p.global_position.y = AkademTerrain.at(p.global_position) - 5.0
+			p.global_position.y = -5.0
 		"building":
 			var map := Game.map as AkademMap
 			var nearest := INF
@@ -419,7 +418,7 @@ func _place_stuck(p: Player, mode: String) -> void:
 			for chunk in map.world._foot.values():
 				for fp: Dictionary in chunk:
 					var c := (fp.rect as Rect2).get_center()
-					var pos := AkademTerrain.ground(Vector3(c.x, 0.0, c.y), 0.05)
+					var pos := Vector3(c.x, 0.05, c.y)
 					var d := pos.distance_squared_to(start)
 					if d < nearest and map.in_town(pos) and map.in_building(pos, 0.0):
 						nearest = d
@@ -510,16 +509,8 @@ func _escape_test(d: Director, p: Player) -> void:
 		return
 	if d.phase != Director.Phase.DRIVE:
 		Input.action_release("move_forward")
-		Input.action_release("move_back")
 		Input.action_release("move_left")
 		Input.action_release("move_right")
-		if d.phase == Director.Phase.ENDED and not _escape_reported:
-			var ending := d.get_parent().get_node_or_null("Ending") as EndingSequence
-			if ending != null:
-				var progress := d._highway_progress(Game.car.global_position)
-				print("ESCAPE_RESULT outcome=%s progress=%.1f total=%.1f remaining=%.1f timer=%.2f" % [
-					"WIN" if ending.won else "LOSS", progress.x, progress.x + progress.y, progress.y, d.timer_left])
-				_escape_reported = true
 		return
 	var c: GetawayCar = Game.car
 	var hw: PackedVector2Array = Game.map.highway
@@ -752,7 +743,7 @@ func _apply_view(view: String) -> void:
 			var dir := (door - m.yarche.global_position)
 			dir.y = 0
 			dir = dir.normalized()
-			p.global_position = AkademTerrain.ground(door + dir * 22.0, 0.2)
+			p.global_position = door + dir * 22.0
 			p.set_look(atan2(dir.x, dir.z), 0.08)
 		"store":
 			var dir2 := (m.yarche_door - m.yarche.global_position)
@@ -769,7 +760,7 @@ func _apply_view(view: String) -> void:
 			var pt := m.town_poly[0]
 			var c := MapBuilder._rect_of(m.town_poly).get_center()
 			var out := pt + (pt - c).normalized() * 40.0
-			p.global_position = AkademTerrain.ground(Vector3(out.x, 0.0, out.y), 0.5)
+			p.global_position = Vector3(out.x, 0.5, out.y)
 		"elevated":
 			p.global_position += Vector3(0, 25, 0)
 			p.set_look(p.rotation.y, -0.35)
@@ -789,7 +780,7 @@ func _apply_view(view: String) -> void:
 			for g in d.grannies:
 				g.aggro_radius = 0.0
 			var at: Vector3 = (sp[0] as Vector3) + look_dir * 6.5 + look_dir.cross(Vector3.UP) * 2.0
-			p.global_position = AkademTerrain.ground(at, 0.2)
+			p.global_position = at + Vector3(0, 0.2, 0)
 			var to: Vector3 = (sp[0] as Vector3) - at
 			p.set_look(atan2(-to.x, -to.z), -0.12)
 

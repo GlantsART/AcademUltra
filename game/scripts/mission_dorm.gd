@@ -148,7 +148,7 @@ static func _at(u: float, v: float, y := 0.0) -> Vector3:
 
 
 static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
-	var door := AkademTerrain.ground(MapBuilder.v3(wp["door"]))
+	var door := MapBuilder.v3(wp["door"])
 	var f := MapBuilder.v3(wp.get("face", [0, -1])).normalized()
 	var root := Node3D.new()
 	root.name = "DormSet"
@@ -216,9 +216,9 @@ static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
 ## The bus stands hidden at its stop while the navigation is baked, so the grannies' paths go round it; its
 ## colliders are on the navigation layer only (nothing hits them) until it has driven up and stopped there.
 static func _build_bus(parent: Node3D, path: Array, kit: Dictionary) -> void:
-	var from := AkademTerrain.ground(MapBuilder.v3(path[0]))
-	var stop := AkademTerrain.ground(MapBuilder.v3(path[1]))
-	var dir := ((stop - from) * Vector3(1, 0, 1)).normalized()
+	var from := MapBuilder.v3(path[0])
+	var stop := MapBuilder.v3(path[1])
+	var dir := (stop - from).normalized()
 	var b := Models.instance("car_paz_a")
 	b.name = "RaidBus"
 	parent.add_child(b)
@@ -429,7 +429,7 @@ func _spawn_one(base: float) -> bool:
 	var t := fposmod(base, TAU) / TAU
 	for attempt in 6:
 		var ang := deg_to_rad(lerpf(SPAWN_ANG.x, SPAWN_ANG.y, t) + randf_range(-6.0, 6.0) * (attempt + 1))
-		var p := AkademTerrain.ground(_spawn_from + _front.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y))
+		var p := _spawn_from + _front.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y)
 		if not director.map.in_town(p):
 			t = randf()
 			continue
@@ -559,9 +559,8 @@ func _start_braking() -> void:
 
 
 func _place_bus() -> void:
-	var dir := ((_bus_stop - _bus_from) * Vector3(1, 0, 1)).normalized()
-	var pos := AkademTerrain.ground(_bus_from + dir * _bus_s)
-	bus.global_transform = Transform3D(Basis(Vector3.UP, _bus_yaw0 + _yaw), pos)
+	var dir := (_bus_stop - _bus_from).normalized()
+	bus.global_transform = Transform3D(Basis(Vector3.UP, _bus_yaw0 + _yaw), _bus_from + dir * _bus_s)
 	if _bus_body:
 		var r := Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _pitch * BUS_ROLL / BUS_DIVE)   # leans with the dive
 		var pivot := Vector3(0, 0.6, 0)   # about the axles: the nose dips, the tail lifts
@@ -657,7 +656,7 @@ func _return_strays() -> void:
 			continue
 		var distance := _flat(g.global_position, _spawn_from)
 		var id := g.spawn_order
-		if g.global_position.y > AkademTerrain.at(g.global_position) - 2.0:
+		if g.global_position.y > -2.0:
 			if distance < float(_best_distance.get(id, INF)) - 1.0:
 				_best_distance[id] = distance
 				_last_progress[id] = director.elapsed
@@ -669,7 +668,7 @@ func _return_strays() -> void:
 		# Bring one survivor at a time back through the open side of the barricades.
 		for attempt in 12:
 			var dir := _front.rotated(Vector3.UP, randf_range(-0.2, 0.35))
-			var spot := director._snap_nav(AkademTerrain.ground(_spawn_from + dir * randf_range(19.0, 30.0)))
+			var spot := director._snap_nav(_spawn_from + dir * randf_range(19.0, 30.0))
 			if spot == Vector3.INF or spot.distance_to(director.player.global_position) < 14.0:
 				continue
 			if not _clear_spawn(spot) or not _in_fire_lane(spot + Vector3.UP * 0.65):

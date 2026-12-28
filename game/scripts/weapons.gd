@@ -474,11 +474,7 @@ func _fire() -> void:
 					pushes[gid][1] += 1
 					pushes[gid][2] += dir
 			else:
-				var snow: bool = res.position.y < 0.15 if not map is AkademMap else false
-				if map is AkademMap and col is CollisionObject3D:
-					var owner: Object = col.shape_owner_get_owner(col.shape_find_owner(res.shape))
-					snow = owner != null and owner.get_meta(&"terrain", false) == true
-				if snow and not (map and map.in_cellar(res.position)):
+				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)

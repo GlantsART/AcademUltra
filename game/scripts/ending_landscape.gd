@@ -84,7 +84,6 @@ func attach(parent: Node3D) -> void:
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mat := ShaderMaterial.new()
 	mat.shader = SHADER
-	mat.set_shader_parameter("ground_rect", Vector4(_rect.position.x, _rect.position.y, _rect.end.x, _rect.end.y))
 	am.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.name = "EndingSnow"

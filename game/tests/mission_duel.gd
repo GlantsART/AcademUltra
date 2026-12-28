@@ -76,12 +76,11 @@ func run() -> void:
 	var p := Game.player as Player
 	d.skip_intro(6)
 	var wp: Dictionary = d.map.waypoints[6]
-	var center := AkademTerrain.ground(MapBuilder.v3(wp.pos))
-	var door := AkademTerrain.ground(MapBuilder.v3(wp.door))
+	var center := MapBuilder.v3(wp.pos)
+	var door := MapBuilder.v3(wp.door)
 	var world := (d.map as AkademMap).world
-	var toward := ((door - center) * Vector3(1, 0, 1)).normalized()
-	check(world.in_building(door + toward * 2.0, 0.2), "foyer has walls")
-	check(not world.in_building(door - toward * 3.0, 0.2), "canopy leaves passage")
+	check(world.in_building(door + center.direction_to(door) * 2.0, 0.2), "foyer has walls")
+	check(not world.in_building(door - center.direction_to(door) * 3.0, 0.2), "canopy leaves passage")
 	d.scooter.global_position = center
 	p.ride(d.scooter)
 	await wait_frames(5)
@@ -139,7 +138,7 @@ func run() -> void:
 	Input.action_press("jump")
 	Input.action_press("dash")
 	await wait_frames(25)
-	check(not p.piss.visible and ammo == p.weapons.mags and p.global_position.y - center.y < 0.2 and p.dash_charges == 3, "no gun, jet or super dash")
+	check(not p.piss.visible and ammo == p.weapons.mags and p.global_position.y < 0.2 and p.dash_charges == 3, "no gun, jet or super dash")
 	for key in ["jump", "dash", "fire", "piss"]:
 		Input.action_release(key)
 	p.global_position = center - m.front * (Encounter.RADIUS + 0.1)
