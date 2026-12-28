@@ -2,6 +2,7 @@ extends Button
 ## One button of the difficulty screen. The body is difficulty_card.gdshader, the lettering is drawn here letter by
 ## letter: calm on the easy levels, trembling on the hard ones.
 const Difficulty := preload("res://scripts/difficulty.gd")
+const Palette := preload("res://scripts/menu_palette.gd")
 const PAD := 70.0
 const FACES := [["Comic Sans MS", "Segoe Print", "Arial"], ["Arial Black", "Arial", "DejaVu Sans"],
 	["Impact", "Arial Black", "Arial"], ["Impact", "Arial Black", "Arial"]]
@@ -45,6 +46,10 @@ func setup(index: int, area: Rect2) -> void:
 	_paint.set_shader_parameter("style", level)
 	_paint.set_shader_parameter("size", size)
 	_paint.set_shader_parameter("pad", PAD)
+	_paint.set_shader_parameter("ice", Palette.ICE)
+	_paint.set_shader_parameter("deep", Palette.DEEP)
+	_paint.set_shader_parameter("frost", Palette.FROST)
+	_paint.set_shader_parameter("snow", Palette.SNOW)
 	body.material = _paint
 	add_child(body)
 	_letters.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -81,7 +86,7 @@ func _write() -> void:
 		Difficulty.CASUAL:
 			_line(Vector2.ZERO, Color("fffaf0"), 16, Color("24524f"))
 		Difficulty.NORMAL:
-			_line(Vector2(5, 6), Color(0.09, 0, 0.01, 0.9))
+			_line(Vector2(5, 6), Color(Palette.INK, 0.9))
 			_line(Vector2.ZERO, Color.WHITE)
 		Difficulty.NIGHTMARE:
 			var split := 3.0 + 6.0 * heat

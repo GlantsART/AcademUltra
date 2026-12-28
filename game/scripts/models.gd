@@ -7,7 +7,7 @@ const DIR := "res://assets/models/"
 
 ## Visual layer of everything that moves. Blood and puddle decals only paint layer 1: ground, walls, furniture.
 const MOVING := 2
-const MOVING_MODELS := ["granny_", "car_", "anton", "ildar", "arkady", "minigun", "fpv_drone", "shotgun", "ak74"]
+const MOVING_MODELS := ["granny_", "car_", "anton", "ildar", "arkady", "minigun", "fpv_drone", "shotgun", "ak74", "knife_m9"]
 
 static var _scene_cache := {}
 static var _parts_cache := {}

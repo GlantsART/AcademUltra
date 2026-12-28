@@ -351,6 +351,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action_pressed("weapon_2"):
 			_weapon_commands.append(weapons.switch_to.bind(1))
 		elif event.is_action_pressed("weapon_3"):
+			_weapon_commands.append(weapons.switch_to.bind(Weapons.KNIFE_SLOT))
+		elif event.is_action_pressed("weapon_4"):
 			_weapon_commands.append(weapons.switch_to.bind(Weapons.SPECIAL_SLOT))
 		elif event is InputEventMouseButton and event.pressed:
 			var mb := event as InputEventMouseButton
@@ -359,6 +361,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_weapon_commands.append(weapons.switch_to.bind(posmod(weapons.current + step, weapons.models.size())))
 		if event.is_action_pressed("reload"):
 			_weapon_commands.append(weapons.reload)
+		if event.is_action_pressed("inspect"):
+			_weapon_commands.append(weapons.inspect)
 
 
 func _physics_process(delta: float) -> void:

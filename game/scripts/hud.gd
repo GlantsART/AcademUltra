@@ -428,7 +428,7 @@ func set_ammo(weapon_name: String, mag: int, mag_size: int, reloading: bool) -> 
 
 
 func special_hint(title: String, instruction: String) -> void:
-	_special_hint.text = "[3] %s · %s\nБереги заряд, не трать попусту!" % [title, instruction]
+	_special_hint.text = "[4] %s · %s\nБереги заряд, не трать попусту!" % [title, instruction]
 	_special_hint.show()
 	_hint_time = 6.0
 
@@ -436,7 +436,14 @@ func special_hint(title: String, instruction: String) -> void:
 func set_special(title: String, amount: String, fraction: float) -> void:
 	_ammo.text = "∞" if Game.cheat(&"endless_ammo") else amount
 	_ammo.add_theme_color_override("font_color", Color("ff6854") if fraction <= 0.2 else Color.WHITE)
-	_weapon.text = "[3] " + title.to_upper()
+	_weapon.text = "[4] " + title.to_upper()
+
+
+## The knife has no magazine: a plain white ∞ and its name.
+func set_melee(title: String) -> void:
+	_ammo.text = "∞"
+	_ammo.add_theme_color_override("font_color", Color.WHITE)
+	_weapon.text = title.to_upper()
 
 
 func hit_marker() -> void:

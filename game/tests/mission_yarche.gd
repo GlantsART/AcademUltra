@@ -57,7 +57,7 @@ func take(item: int) -> void:
 	check(d.raid.rack._aimed() == d.raid.rack.items.find(item), "crosshair selects item %d" % item)
 	key("interact")
 	await wait_frames(22)
-	check(w.current == 2 and w.special.held == item and Game.hud._special_hint.visible, "pickup equips slot 3 and shows instructions")
+	check(w.current == Weapons.SPECIAL_SLOT and w.special.held == item and Game.hud._special_hint.visible, "pickup equips slot 4 and shows instructions")
 
 
 func dummy(x: float, z: float, big := false) -> Granny:
@@ -87,9 +87,9 @@ func run() -> void:
 		and Game.hud._obj_text.text == "Отбейте «Ярче!»" and Game.hud._obj_sub.text.ends_with(" м"),
 		"capture objective marks the approach and shows distance only")
 	await shot("approach")
-	key("weapon_3")
+	key("weapon_4")
 	await wait_frames(2)
-	check(w.current == 0, "no third slot before pickup")
+	check(w.current == 0, "no fourth slot before pickup")
 	p.invulnerable_until = INF
 	p.global_position = capture + Vector3.UP * 0.2
 	p.velocity = Vector3.ZERO
@@ -194,9 +194,9 @@ func run() -> void:
 	key("weapon_1")
 	await wait_frames(22)
 	check(w.current == 0, "regular weapons still available")
-	key("weapon_3")
+	key("weapon_4")
 	await wait_frames(22)
-	check(w.current == 2 and s.remaining() == 3 and w._reload_t < 0, "R and re-equipping do not refill grenades")
+	check(w.current == Weapons.SPECIAL_SLOT and s.remaining() == 3 and w._reload_t < 0, "R and re-equipping do not refill grenades")
 	await take(Art.EYES)
 	check(s.remaining() == 4.0, "laser glasses start with four seconds")
 	place(0,2)

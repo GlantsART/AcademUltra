@@ -4,9 +4,7 @@ extends Control
 
 ## The HUD (its ammo counter) stays on top of the pause, so the panel ends above it (stage y ~830).
 const PANEL := Rect2(0, 0, 492, 788)
-const RED := Color("ed1622")
-const DIM := Color("97939c")
-const ON := Color("ff5a63")
+const Palette := preload("res://scripts/menu_palette.gd")
 ## Switches: the key of Game.dev, the caption.
 const SWITCHES := [["god", "Бессмертие"], ["fly", "Полёт"], ["noclip", "Noclip"], ["checkpoints", "Точки респавна"],
 	["random_spawns", "Случайные бабки"], ["endless_dash", "Бесконечные рывки"], ["endless_ammo", "Бесконечные патроны"]]
@@ -41,7 +39,7 @@ func _ready() -> void:
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 34)
 	title.add_theme_font_override("font", _menu.headline)
-	title.add_theme_color_override("font_color", RED)
+	title.add_theme_color_override("font_color", Palette.ICE)
 	box.add_child(title)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -60,7 +58,7 @@ func _ready() -> void:
 	_clear_button = _button("Убрать случайных бабок", _clear, 18)
 	box.add_child(_clear_button)
 	var caption := _caption("ТОЧКИ МАРШРУТА", 24)
-	caption.add_theme_color_override("font_color", RED)
+	caption.add_theme_color_override("font_color", Palette.ICE)
 	box.add_child(caption)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -76,11 +74,11 @@ func _ready() -> void:
 
 
 func _paint() -> void:
-	_menu._brush(self, PANEL, Color(0.01, 0.01, 0.018, 0.89), 14)
-	_menu._brush(self, Rect2(19, 4, 300, 10), RED, 7)
+	_menu._brush(self, PANEL, Color(Palette.INK, 0.9), 14)
+	_menu._brush(self, Rect2(19, 4, 300, 10), Palette.ICE, 7)
 
 
-## A button in the menu's style: a torn dark plate that turns dark red under the pointer or the keyboard focus
+## A button in the menu's style: a torn dark plate that turns deep ice under the pointer or the keyboard focus
 ## (a white frame then). The caption is a child label, so the text can wrap.
 func _button(text: String, fn: Callable, font_px := 22) -> Button:
 	var b := Button.new()
@@ -114,8 +112,8 @@ func _caption(text: String, font_size: int) -> Label:
 
 func _plate(b: Button) -> Color:
 	if b.disabled:
-		return Color("1d1b1f")
-	return Color("6b1219") if b.has_focus() or b.is_hovered() or b.is_pressed() else Color("302b32")
+		return Palette.INK
+	return Palette.DEEP if b.has_focus() or b.is_hovered() or b.is_pressed() else Palette.PLATE
 
 
 func _set_caption(b: Button, text: String, color := Color.WHITE) -> void:
@@ -128,7 +126,7 @@ func _set_caption(b: Button, text: String, color := Color.WHITE) -> void:
 func _refresh() -> void:
 	for item in SWITCHES:
 		var on := bool(Game.dev.get(item[0]))
-		_set_caption(_switch_buttons[item[0]], "%s:   %s" % [item[1], "ВКЛ" if on else "ВЫКЛ"], ON if on else DIM)
+		_set_caption(_switch_buttons[item[0]], "%s:   %s" % [item[1], "ВКЛ" if on else "ВЫКЛ"], Palette.FROST if on else Palette.DIM)
 	_set_caption(_level_button, "Сложность:   " + Game.Difficulty.LEVELS[Game.difficulty].title)
 
 
@@ -195,7 +193,7 @@ func _add_row(row: Dictionary) -> void:
 	var tp := _button("Телепорт", _teleport.bind(row), 16)
 	tp.custom_minimum_size = Vector2(104, 40)
 	tp.disabled = row.kind == "rage" or not _on_foot()
-	_set_caption(tp, "Телепорт", Color.WHITE if not tp.disabled else Color("4a464e"))
+	_set_caption(tp, "Телепорт", Color.WHITE if not tp.disabled else Color(Palette.DIM, 0.35))
 	line.add_child(tp)
 	var start := _button("Миссия", _start_at.bind(row), 16)
 	start.custom_minimum_size = Vector2(104, 40)
