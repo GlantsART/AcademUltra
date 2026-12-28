@@ -80,7 +80,7 @@ const GF_BLANK := 3   # ground floor without windows, as in facade.gdshader
 const S_MODERN := 12  # style number, as in facade.gdshader
 const S_BLANK := 10   # plain wall, no windows: gable ends (_gables)
 const ENT_DEPTH := 3.6  # how far an entrance reaches out of the wall with its porch, m
-const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75}   # half width of each entrance kit's canopy, m
+const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75, 5: 1.55}   # half width of each entrance kit's canopy, m
 
 
 func build() -> void:
@@ -1228,6 +1228,8 @@ func _build_details() -> void:
 		var far := 260.0 if name != "entrance_3" and name != "entrance_4" else 900.0
 		var mesh := AkademKit.mesh(name)
 		_instances(mesh, groups[name], 120.0, 0.0, far, true, name)
+		if name == "entrance_5":
+			continue   # No collider over the dorm mission's approach; the wall behind the door stays solid.
 		# Split the kit once per model. Only steps, walls and pillars go into the nav bake.
 		var faces := mesh.get_faces()
 		var porch := PackedVector3Array()
@@ -1555,6 +1557,8 @@ func _build_signs() -> void:
 		var w := float(s.get("w", 2.0))
 		var h := float(s.get("h", 0.8))
 		var out := 3.32 if kind == "canopy" else 0.0
+		if kind == "dorm_canopy":
+			out = 1.98
 		var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(s["p"][0], y, s["p"][1])) \
 			* Transform3D(Basis.IDENTITY, Vector3(0, 0, out))
 		var text := String(s.get("text", ""))
@@ -1564,7 +1568,7 @@ func _build_signs() -> void:
 		match kind:
 			"plate":
 				far = 45.0
-			"name":
+			"name", "dorm_canopy":
 				far = 70.0
 			"letters", "board", "big", "canopy":
 				far = 500.0

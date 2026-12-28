@@ -1395,6 +1395,11 @@ def main():
     if stadium:
         open_stadium(data, stadium)
         out_b, trees, labels = data['buildings'], data['trees'], data['labels']
+    dorm_annexes(data, dr)
+    detail_walls = dress.DetailWalls(out_b)
+    dress.filter_facade_details(data, detail_walls)
+    dr.place_signs(data, detail_walls)
+    check_details(data)
     check_crossings(data)
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
                                                encoding='utf-8')
@@ -1409,7 +1414,7 @@ def main():
         arch[b['a']] += 1
     print(f"AKADEM_OK buildings={len(out_b)} (play {len(play_b)}) roads={len(roads)} stops={len(stops)} "
           f"crossings={len(crossings)} trees={len(trees) // 5} labels={len(labels)} signs={len(dr.signs)} "
-          f"entrances={len(entrances)} balconies={len(balconies) // 5} roofprops={len(roofprops)} "
+          f"entrances={len(data['entrances'])} balconies={len(data['balconies']) // 5} roofprops={len(roofprops)} "
           f"rinks={len(dr.rinks)} new_playgrounds={len(dr.new_playgrounds)} domes={len(domes)}\n"
           f"  props={nprops}\n  arch={dict(arch)}\n"
           f"  ground={W}x{H} squeeze={dict(ks)} keys={[k['id'] for k in keypoints]} t={time.time() - t0:.1f}s")
@@ -1417,8 +1422,8 @@ def main():
 
 # Story sets, measured by hand on the map (metres, map space; they follow the OSM geometry of 2026-12).
 NGU_YARD = (-421.0, -239.0)        # middle of the new NSU building's inner courtyard (open to the east)
-DORM4_DOOR = (-308.2, -518.2)      # middle of the glazed front of dormitory No.4's annex (the entrance)
-DORM4_OUT = (-0.558, 0.829)        # out of that front; block A's long wall runs along its left side
+DORM4_DOOR = (-308.2, -518.2)      # mission anchor on the side wall of the No. 4 entrance annex
+DORM4_OUT = (-0.558, 0.829)        # out of that side wall; block A's long wall runs along its left side
 
 
 def dorm4_at(u, v):
@@ -1492,6 +1497,121 @@ def scientists_house(data, proj, cache):
             k.update(p=center, look=door, beacon=door)
     wp = next(w for w in data['game']['route'] if w['id'] == 'dom_uchenyh')
     wp.update(pos=center, door=door, radius=4, clear=[center + [10], door + [18]])
+
+
+def dorm_annexes(data, dr):
+    """Replace the generic entrances after the mission layout has used the original ones."""
+    data['entrances'] = [e for e in data['entrances'] if not any(
+        math.dist(e[:2], p) < 0.15 for p in front_campus.DORM_FAKE_DOORS)]
+    for b in data['buildings']:
+        if b['key'] not in ('dorm4', 'dorm5') or b['top'] >= 5:
+            continue
+        edges = style.edge_list([b['v'][i] for i in b['rings'][0]])
+        directions = [geom.direction(*e) for e in edges]
+        four = b['key'] == 'dorm4'
+        if four:
+            # West end toward Pirogova, solid painted masonry (accent colour).
+            street_end = min(range(len(edges)), key=lambda i: directions[i][1])
+            b['ws'][0][street_end] = style.S_BLANK + 16 * style.GF_BLANK + 256
+        side = max(range(len(edges)), key=lambda i: directions[i][1] * DORM4_OUT[0]
+                   - directions[i][0] * DORM4_OUT[1])
+        a, end = edges[side]
+        d = directions[side]
+        u = geom.local(dorm4_at(0.0, -0.85), a, d)[0] if four else math.dist(a, end) / 2 - 0.85
+        p = geom.along(a, d, u, -0.05)
+        yaw = math.degrees(math.atan2(d[1], -d[0]))
+        data['entrances'].append([*r2(p), round(yaw, 1), b['base'], 5])
+        dr.add_sign((a, end), u, b['base'] + 3.04, 3.0, 0.48,
+                    'Общежитие №4' if four else 'Общежитие №5', '#172B46', '#F5F5EA', 'dorm_canopy')
+
+
+def check_details(data):
+    """Audit the serialized facade geometry, without using sign requests or accepted slots."""
+    walls = dress.DetailWalls(data['buildings'])
+    canopies, over_doors, balconies, signs = (dress.DetailGrid() for _ in range(4))
+    bad = {key: [] for key in ('SIGNS', 'BALCONIES', 'ENTRANCES')}
+
+    def address(b):
+        return (b['addr'] or b['name'] or b['osm']) if b else '?'
+
+    for e in data['entrances']:
+        box = dress.canopy_box(e)
+        canopies.add(box[0], (e, box))
+        over = dress.canopy_box(e, above=1.0)
+        over_doors.add(over[0], over)
+        wall = walls.wall_at(e[:2], e[2], e[3], e[3] + 0.09)
+        owner = wall[0] if wall else None
+        if owner and owner['osm'] in dress.ILYICH_MALL:
+            continue
+        other = walls.hit(dress.canopy_box(e, include_porch=True), owner)
+        if other:
+            bad['ENTRANCES'].append(f'{address(owner)} {e[:2]}: inside {address(other)}')
+
+    flat = data['balconies']
+    for j in range(0, len(flat), 5):
+        bal = flat[j:j + 5]
+        x, y, z, yaw, _ = bal
+        box = dress.balcony_box(bal)
+        balconies.add(box[0], box)
+        wall = walls.wall_at((x, z), yaw, y - 0.14, y + 2.2)
+        owner = wall[0] if wall else None
+        if owner and owner['osm'] in dress.ILYICH_MALL:
+            continue
+        other = walls.hit(box, owner)
+        if other:
+            bad['BALCONIES'].append(f'{address(owner)} {[x, z]} y={y}: inside {address(other)}')
+        elif any(dress.box_overlap(box, over) for over in over_doors.near(box[0])):
+            bad['BALCONIES'].append(f'{address(owner)} {[x, z]} y={y}: over entrance canopy')
+
+    for s in data['signs']:
+        box = dress.sign_box(s)
+        y, w, h = s['y'], s['w'], s['h']
+        wall = walls.wall_at(s['p'], s['yaw'], y - h / 2, y + h / 2)
+        owner = wall[0] if wall else None
+        # NGUFronts replaces these two placeholder signs together with their entrance kits.
+        if (owner and owner['osm'] in dress.ILYICH_MALL) or (s['kind'] in ('board', 'canopy') and owner and
+                                                           owner['key'] in ('ngu_new', 'ngu_main')):
+            signs.add(box[0], box)
+            continue
+        reasons = []
+        if wall:
+            b, ri, ei, a, end = wall
+            L = math.dist(a, end)
+            u = geom.local(s['p'], a, geom.direction(a, end))[0]
+            if u - w / 2 < -0.01 or u + w / 2 > L + 0.01 or y - h / 2 < b['base'] or y + h / 2 > b['top']:
+                reasons.append('outside wall')
+            glass = style.wall_glazing(b, L, b['ws'][ri][ei])
+            hit = dress.glazing_hits(glass, u, y, w, h, allow_showcase=s['kind'] in ('shop', 'big') and h <= 0.4)
+            if hit:
+                reasons.append('second-floor window' if any(floor == 1 for floor, _ in hit) else 'window')
+        else:
+            reasons.append('no wall')
+        other = walls.hit(box, owner)
+        if other:
+            reasons.append(f'inside {address(other)}')
+        mount = None
+        canopy_hits = [e for e, ob in canopies.near(box[0]) if dress.box_overlap(box, ob)]
+        if s['kind'] == 'dorm_canopy':
+            mount = next((e for e in canopy_hits if e[4] == 5 and e[2] == s['yaw']
+                          and math.dist(s['p'], e[:2]) < 0.1 and w <= dress.CANOPIES[5][0] * 2), None)
+            if mount is None:
+                reasons.append('missing dorm canopy mount')
+            elif y - h / 2 < mount[3] + 2.7:
+                reasons.append('below 2.7 m over doorway')
+        if any(e is not mount for e in canopy_hits):
+            reasons.append('entrance canopy')
+        for label, grid in (('balcony', balconies), ('other sign', signs)):
+            if any(dress.box_overlap(box, ob) for ob in grid.near(box[0])):
+                reasons.append(label)
+        if reasons:
+            bad['SIGNS'].append(f"{address(owner)} {s['p']} {s['text']!r}: {', '.join(reasons)}")
+        signs.add(box[0], box)
+
+    for key, issues in bad.items():
+        print(f'{key} bad={len(issues)}')
+        for issue in issues:
+            print(f'  {issue}')
+    return {key: len(issues) for key, issues in bad.items()}
 
 
 def game_layout(keypoints, fronts, entrances, props, trees, roads, out_b, sboundary, srect, is_open, off_building,
@@ -1840,6 +1960,8 @@ def landmark_signs(dr, bwalls, parents, entrances, street_dist):
             if bw['b']['key'] and bw['b']['key'] not in fronts:
                 ya = math.radians(e[2])
                 fronts[bw['b']['key']] = ((e[0], e[1]), (math.sin(ya), math.cos(ya)), 0.0)
+            if bw['b']['key'] in ('dorm4', 'dorm5'):
+                continue  # dorm_annexes puts the name on the new door
             ei = min(range(len(bw['edges'])), key=lambda i: geom.seg_dist((e[0], e[1]), *bw['edges'][i]))
             a, b = bw['edges'][ei]
             u = math.dist(a, (e[0], e[1]))
@@ -1848,7 +1970,7 @@ def landmark_signs(dr, bwalls, parents, entrances, street_dist):
             u = u + 1.9 + w / 2 if u + 1.9 + w < L else u - 1.9 - w / 2
             if 0 < u - w / 2 and u + w / 2 < L:
                 dr.name_plate(bw, ei, name, 'name', y=bw['b']['base'] + 2.0, h=0.9, w=w, u=u)
-        else:
+        elif bw['b']['key'] not in ('dorm4', 'dorm5'):
             ei = facing_edge(bw, 6)
             if ei is not None:
                 dr.name_plate(bw, ei, name, 'name', y=bw['b']['base'] + 2.4, h=0.9,

@@ -203,8 +203,9 @@ def key_look(key, part, look):
                     f=(3.6, 3.1, 1.9, 2.15, 1.0), plinth='#9C9284')
     elif key in ('dorm4', 'dorm5'):
         if part['top'] < 5 and key == 'dorm4':
-            # glazed shop front kept on purpose: the barricade at DORM4_DOOR; differs from the 08.2025 photo
-            look.update(main='#D8D4CA', acc='#2E2C2D', style=S_SHOP, end=S_SHOP, gf=GF_SHOP, roof='flat')
+            # The street end uses the accent colour; the other walls are brick.
+            look.update(main='#A4583F', acc='#D8D4CA', plinth='#845642', style=S_MASONRY, end=S_MASONRY,
+                        gf=GF_NORMAL, roof='flat', f=(2.6, 2.6, 1.3, 1.25, 0.45))
         elif part['top'] < 5:
             look.update(main='#1A87A3', acc='#146A80', style=S_BLANK, end=S_BLANK, gf=GF_BLANK, roof='flat')
         else:
@@ -364,6 +365,86 @@ def wall_styles(outer, holes, look):
             codes.append(style + 16 * look['gf'] + 256 * col)
         out.append(codes)
     return out
+
+
+def facade_rows(b):
+    """Window datums as drawn by facade.gdshader, using the exported (rounded) data."""
+    fh, bay, ww, wh, plinth = b['f']
+    y0, para = shader_band(b, b['base'])
+    ytop = b['top'] - para
+    fh = max(fh, 2.0)
+    nf = max(1, math.floor((ytop - y0) / fh + 0.2))
+    return y0, ytop, fh, nf, (fh - wh) * 0.55, max(bay, 0.8), ww, wh
+
+
+def wall_glazing(b, L, code):
+    """Window/door glass rectangles (u0, u1, y0, y1, floor, showcase)."""
+    s, gf = code % 16, code // 16 % 16
+    y0, ytop, fh, nf, sill, bay, ww, wh = facade_rows(b)
+    street = b['base'] < 0.2
+    g0 = int(street and gf != GF_NORMAL)
+    nb = math.floor(L / bay)
+    margin = (L - nb * bay) * 0.5
+    spans = [(margin + (i + 0.5) * bay - ww / 2, margin + (i + 0.5) * bay + ww / 2) for i in range(nb)]
+    if s == S_SHOP:
+        yield 0.5, L - 0.5, 0.45, min(b['top'] - 1.3, 3.1), 0, True
+    elif street and gf == GF_SHOP:
+        yield 0.6, L - 0.6, 0.4, y0 + fh - 0.35, 0, True
+    elif street and gf == GF_DARK:
+        yield 0.0, L, 0.0, y0 + fh * 0.95, 0, False
+    if s in (S_CURTAIN, S_PYLON, S_STRIPS, S_STAINED):
+        start = y0 + fh if street and gf == GF_BLANK else None
+        if s == S_CURTAIN:
+            yield 0.0, L, start or 0.25, b['top'] - 0.15, None, False
+        elif s == S_PYLON:
+            yield L * 0.29, L * 0.71, start or 0.25, b['top'] - 0.15, None, False
+        elif s == S_STRIPS:
+            for left, right in spans:
+                yield left, right, start or y0 + 0.5, ytop - 0.9, None, False
+        else:
+            half = min(L * 0.3, 3.6)
+            yield L / 2 - half, L / 2 + half, start or y0 + 0.6, ytop - 0.8, None, False
+    if s == S_GARAGE:
+        for left, right in spans:
+            yield left, right, 0.05, wh, 0, False
+    if s not in (*ROW_STYLES, S_BLANK_PANEL, S_MODERN, S_BRICK) or s == S_STRIPS:
+        return
+    if s == S_RIBBON:
+        spans = [(0.6, L - 0.6)]
+    elif s == S_BLANK_PANEL:
+        off = L * 0.5 - min(L * 0.22, 2.6)
+        half = ww * 0.85 * 0.5
+        spans = [(c - half, c + half) for c in (off, L - off)] if L > 7.5 else []
+    elif s in (S_MODERN, S_BRICK):
+        # Windows are randomized in the shader. Reserve the whole row.
+        spans = [(0.0, L)]
+    for i in range(g0, nf):
+        bottom, top = sill, sill + wh
+        if s == S_BRICK:
+            bottom, top = min(bottom, 0.12), max(top, fh - 0.43)
+        for left, right in spans:
+            yield left, right, y0 + i * fh + bottom, y0 + i * fh + top, i, False
+
+
+def sign_band(b, code):
+    """Preferred range for a sign; the glazing check also covers irregular walls."""
+    s, gf = code % 16, code // 16 % 16
+    y0, ytop, fh, nf, sill, _, _, wh = facade_rows(b)
+    if s == S_SHOP:
+        return min(b['top'] - 1.3, 3.1) + 0.2, b['top'] - 0.05
+    low = y0 + sill + wh
+    if b['base'] < 0.2 and gf == GF_SHOP:
+        low = y0 + fh - 0.35
+    elif b['base'] < 0.2 and gf == GF_DARK:
+        low = y0 + fh * 0.95
+    elif (b['base'] < 0.2 and gf == GF_BLANK) or s in (S_BLANK, S_TILES, S_CURTAIN, S_PYLON, S_STRIPS):
+        low = y0
+    elif s == S_BRICK:
+        low = y0 + max(sill + wh, fh - 0.43)
+    high = min(ytop, y0 + fh + sill) if nf > 1 else ytop
+    if nf > 1 and s == S_BRICK:
+        high = min(high, y0 + fh + 0.12)
+    return low, high
 
 
 # ---------------------------------------------------------------- roofs

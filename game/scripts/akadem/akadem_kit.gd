@@ -200,6 +200,17 @@ static func mesh(name: String) -> ArrayMesh:
 			b.box(Vector3(0, 3.9, 1.65), Vector3(11.9, 0.08, 3.2), snow)
 			for x in [-5.6, 5.6]:
 				b.box(Vector3(x, 1.65, 3.05), Vector3(0.28, 3.3, 0.28), c("#2A2E33"))
+		"entrance_5":
+			# Dorm annex: glazed double door and a light canopy; the nameplate is a separate sign.
+			b.box(Vector3(0, 0.04, 0.28), Vector3(2.46, 0.08, 0.56), concrete)
+			b.box(Vector3(0, 1.28, 0.025), Vector3(2.4, 2.4, 0.06), dark)
+			for x in [-0.57, 0.57]:
+				b.box(Vector3(x, 1.36, 0.062), Vector3(1.03, 1.98, 0.018), glass)
+				b.box(Vector3(x, 0.27, 0.062), Vector3(1.03, 0.19, 0.018), dark.lightened(0.1))
+			for x in [-0.18, 0.18]:
+				b.box(Vector3(x, 1.11, 0.09), Vector3(0.035, 0.23, 0.06), concrete)
+			b.box(Vector3(0, 2.83, 1.0), Vector3(3.1, 0.16, 2.0), dark, Transform3D.IDENTITY, false)
+			b.box(Vector3(0, 2.94, 1.0), Vector3(3.02, 0.04, 1.92), snow)
 		"balcony_0":
 			b.box(Vector3(0, -0.07, 0.5), Vector3(2.7, 0.14, 1.0), concrete, Transform3D.IDENTITY, false)
 			b.box(Vector3(0, 0.5, 0.97), Vector3(2.7, 1.0, 0.06), c("#E5E2DA"))

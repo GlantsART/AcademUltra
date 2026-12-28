@@ -13,11 +13,18 @@ import numpy as np
 from PIL import ImageDraw
 
 import geom
+import style
 
 CARS = ['car_lada_a', 'car_lada_b', 'car_lada_c', 'car_moskvich_a', 'car_moskvich_b', 'car_moskvich_c',
         'car_niva_a', 'car_niva_b', 'car_niva_c']
 PLAY_ITEMS = [('swing', 2.6), ('slide', 2.4), ('climber', 2.6), ('carousel', 2.2), ('sandbox', 2.0)]
 RESIDENTIAL_ARCH = ('khrush', 'panel9', 'modern', 'stalin', 'dorm')
+ILYICH_MALL = {'w72016473', 'w72016474', 'w72016475', 'w72016477', 'w44691769'}
+
+# Entrance canopy bounds from AkademKit and ENT_HALF in AkademWorld: half, depth, underside, top.
+CANOPIES = ((1.2, 1.45, 2.65, 2.84), (2.4, 2.3, 3.02, 3.27), (1.3, 1.0, 2.64, 2.82),
+            (4.4, 7.1, 3.99, 7.0), (5.75, 4.4, 3.24, 3.94), (1.55, 2.0, 2.75, 2.96))
+SIGN_OUT = {'canopy': 3.32, 'dorm_canopy': 1.98}  # AkademWorld._build_signs
 
 
 def yaw_facing(dx, dz):
@@ -88,12 +95,201 @@ def obb(ring):
     return c, u, (max(pu) - min(pu)) / 2, v, (max(pv) - min(pv)) / 2
 
 
+def overlaps(lo, hi, start, end):
+    return min(hi, end) - max(lo, start) > 1e-5
+
+
+def detail_box(p, yaw, half, near, far, low, high):
+    rad = math.radians(yaw)
+    nx, nz = math.sin(rad), math.cos(rad)
+    ring = [(p[0] + nz * u + nx * z, p[1] - nx * u + nz * z)
+            for u, z in ((-half, near), (half, near), (half, far), (-half, far))]
+    return ring, low, high
+
+
+def convex_overlap(a, b):
+    """Separating axis test in plan; touching faces alone are fine."""
+    for ring in (a, b):
+        for p, q in style.edge_list(ring):
+            d = geom.direction(p, q)
+            if d == (0, 0):
+                continue
+            pa = [geom.local(v, p, d)[1] for v in a]
+            pb = [geom.local(v, p, d)[1] for v in b]
+            if not overlaps(min(pa), max(pa), min(pb), max(pb)):
+                return False
+    return True
+
+
+def box_overlap(a, b):
+    return overlaps(*a[1:], *b[1:]) and convex_overlap(a[0], b[0])
+
+
+def balcony_box(bal):
+    x, y, z, yaw, _ = bal
+    return detail_box((x, z), yaw, 1.4, 0, 1.1, y - 0.14, y + 2.2)
+
+
+def canopy_box(e, include_porch=False, above=0.0):
+    half, depth, underside, top = CANOPIES[e[4]]
+    return detail_box(e[:2], e[2], half, 0.01, depth, e[3] + (0 if include_porch else underside),
+                      e[3] + top + above)
+
+
+def sign_box(s, gap=0):
+    depth = SIGN_OUT.get(s['kind'], 0.0)
+    return detail_box(s['p'], s['yaw'], s['w'] / 2 + gap, depth - 0.11, depth + 0.01,
+                      s['y'] - s['h'] / 2 - gap, s['y'] + s['h'] / 2 + gap)
+
+
+class DetailGrid:
+    """Spatial buckets for footprint queries."""
+    def __init__(self):
+        self.items = []
+        self.grid = defaultdict(list)
+
+    @staticmethod
+    def cells(bounds):
+        x0, z0, x1, z1 = bounds
+        for x in range(math.floor(x0 / 12), math.floor(x1 / 12) + 1):
+            for z in range(math.floor(z0 / 12), math.floor(z1 / 12) + 1):
+                yield x, z
+
+    def add(self, ring, value):
+        i = len(self.items)
+        bounds = geom.bbox(ring)
+        self.items.append((bounds, value))
+        for cell in self.cells(bounds):
+            self.grid[cell].append(i)
+
+    def near(self, ring):
+        bounds = geom.bbox(ring)
+        x0, z0, x1, z1 = bounds
+        ids = {i for cell in self.cells(bounds) for i in self.grid.get(cell, ())}
+        for i in sorted(ids):
+            (a0, b0, a1, b1), value = self.items[i]
+            if x0 <= a1 and a0 <= x1 and z0 <= b1 and b0 <= z1:
+                yield value
+
+
+class DetailWalls:
+    def __init__(self, buildings):
+        self.edges = SegIndex(20)
+        self.solids = DetailGrid()
+        self.outer = {}
+        for b in buildings:
+            verts = b['v']
+            outer = [verts[i] for i in b['rings'][0]]
+            self.outer[id(b)] = style.edge_list(outer)
+            tris = [tuple(verts[i] for i in b['tris'][j:j + 3]) for j in range(0, len(b['tris']), 3)]
+            self.solids.add(outer, (b, tris))
+            for ri, indices in enumerate(b['rings']):
+                ring = [verts[i] for i in indices]
+                for ei, (a, end) in enumerate(style.edge_list(ring)):
+                    if a != end:
+                        self.edges.add(a, end, (b, ri, ei))
+
+    def wall_at(self, p, yaw, low, high):
+        """Find the supporting wall, by position, outward direction and height."""
+        yaw = math.radians(yaw)
+        for _, a, end, (b, ri, ei) in self.edges.near(p, 0.3):
+            if not overlaps(low, high, b['base'], b['top']):
+                continue
+            d = geom.direction(a, end)
+            if math.sin(yaw) * d[1] - math.cos(yaw) * d[0] > 0.98:
+                return b, ri, ei, a, end
+        return None
+
+    def hit(self, box, owner):
+        ring, bottom, top = box
+        for b, tris in self.solids.near(ring):
+            if b is owner or not overlaps(bottom, top, b['base'], b['top']):
+                continue
+            if any(abs(geom.signed_area(t)) > 1e-6 and convex_overlap(ring, t) for t in tris):
+                return b
+        return None
+
+
+def wall_slots(L, w, want, pad=0.25):
+    """Sample from nearest to farthest, including both ends of the usable wall."""
+    lo, hi = w / 2 + pad, L - w / 2 - pad
+    if hi < lo:
+        return []
+    want = min(hi, max(lo, want))
+    slots = [want, lo, hi]
+    for i in range(1, math.ceil(max(hi - want, want - lo) / 0.2)):
+        slots.extend(u for u in (want - i * 0.2, want + i * 0.2) if lo < u < hi)
+    return sorted(set(slots), key=lambda u: (abs(u - want), u))
+
+
+def glazing_hits(glass, u, y, w, h, allow_showcase=False, pad=0.0):
+    left, right = u - w / 2 - pad, u + w / 2 + pad
+    bottom, top = y - h / 2 - pad, y + h / 2 + pad
+    return [(floor, showcase) for a, b, lo, hi, floor, showcase in glass
+            if overlaps(left, right, a, b) and overlaps(bottom, top, lo, hi)
+            and not (showcase and allow_showcase)]
+
+
+def filter_facade_details(data, walls):
+    """Work on the exported instances after dressing and spawn layout have used the original lists."""
+    entrances = []
+    entrance_boxes = DetailGrid()
+    blocked = {}
+    for i, e in enumerate(data['entrances']):
+        wall = walls.wall_at(e[:2], e[2], e[3], e[3] + 0.09)
+        owner = wall[0] if wall else None
+        box = canopy_box(e, include_porch=True)
+        if not (owner and owner['osm'] in ILYICH_MALL) and walls.hit(box, owner):
+            blocked[i] = wall
+        else:
+            entrance_boxes.add(box[0], box)
+    for i, e in enumerate(data['entrances']):
+        if i in blocked:
+            wall = blocked[i]
+            if not wall:
+                continue
+            owner, _, _, a, end = wall
+            d = geom.direction(a, end)
+            u, v = geom.local(e[:2], a, d)
+            for slot in wall_slots(math.dist(a, end), CANOPIES[e[4]][0] * 2, u):
+                p = geom.along(a, d, slot, v)
+                moved = [round(p[0], 2), round(p[1], 2), *e[2:]]
+                box = canopy_box(moved, include_porch=True)
+                if not walls.hit(box, owner) and not any(
+                        box_overlap(box, other) for other in entrance_boxes.near(box[0])):
+                    e = moved
+                    entrance_boxes.add(box[0], box)
+                    break
+            else:
+                continue
+        entrances.append(e)
+    data['entrances'] = entrances
+
+    over_doors = DetailGrid()
+    for e in entrances:
+        box = canopy_box(e, above=1.0)  # a balcony directly over a canopy also crowds it
+        over_doors.add(box[0], box)
+    flat = data['balconies']
+    balconies = []
+    for i in range(0, len(flat), 5):
+        bal = flat[i:i + 5]
+        x, y, z, yaw, _ = bal
+        wall = walls.wall_at((x, z), yaw, y - 0.14, y + 2.2)
+        owner = wall[0] if wall else None
+        box = balcony_box(bal)
+        if (owner and owner['osm'] in ILYICH_MALL) or (
+                not walls.hit(box, owner) and not any(box_overlap(box, e) for e in over_doors.near(box[0]))):
+            balconies += bal
+    data['balconies'] = balconies
+
+
 class Dresser:
     def __init__(self, ctx):
         self.c = ctx
         self.rng = ctx.rng
         self.props = defaultdict(list)
         self.signs = []
+        self.sign_requests = []
         self.rinks = []
         self.new_playgrounds = []
         self.occ = np.zeros((ctx.H, ctx.W), bool)
@@ -443,18 +639,21 @@ class Dresser:
     # ------------------------------------------------------------ signs
     def add_sign(self, wall, u, y, w, h, text, bg, fg, kind='shop'):
         """wall = (a, b) outer edge; u = metres from a; sign stands 0.12 m off the wall."""
+        self.signs.append(self._sign(wall, u, y, w, h, text, bg, fg, kind))
+
+    @staticmethod
+    def _sign(wall, u, y, w, h, text, bg, fg, kind):
         a, b = wall
-        L = math.dist(a, b) or 1
-        d = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        d = geom.direction(a, b)
         n = (d[1], -d[0])
-        p = (a[0] + d[0] * u + n[0] * 0.12, a[1] + d[1] * u + n[1] * 0.12)
-        self.signs.append({'p': [round(p[0], 2), round(p[1], 2)], 'y': round(y, 2),
-                           'yaw': round(math.degrees(math.atan2(n[0], n[1])), 1), 'w': round(w, 2),
-                           'h': round(h, 2), 'text': text, 'bg': bg, 'fg': fg, 'kind': kind})
+        p = geom.along(a, d, u, -0.12)
+        return {'p': [round(p[0], 2), round(p[1], 2)], 'y': round(y, 2),
+                'yaw': round(math.degrees(math.atan2(n[0], n[1])), 1), 'w': round(w, 2),
+                'h': round(h, 2), 'text': text, 'bg': bg, 'fg': fg, 'kind': kind}
 
     # ------------------------------------------------------------ shop signs & plates
-    def _wall_slot(self, used, key, L, want, w):
-        """Free interval of width w on wall `key` near position `want` (metres from the wall start)."""
+    def _mall_slot(self, used, key, L, want, w):
+        """Keep the original layout in the mall awaiting its own model."""
         lo, hi = w / 2 + 0.3, L - w / 2 - 0.3
         if hi < lo:
             return None
@@ -489,7 +688,7 @@ class Dresser:
                 continue  # landmarks carry their own lettering (build_akadem.landmark_signs)
             if placed_text[(bi, text)] >= 1:
                 continue
-            best = None
+            walls = []
             for ei, (a, b) in enumerate(bw['edges']):
                 L = bw['lens'][ei]
                 if L < 3.5:
@@ -498,18 +697,23 @@ class Dresser:
                 n = (dz / L, -dx / L)
                 mid = ((a[0] + b[0]) / 2 + n[0] * 7, (a[1] + b[1]) / 2 + n[1] * 7)
                 score = geom.seg_dist(p, a, b) + 0.7 * min(street_dist(mid), 40)
-                if best is None or score < best[0]:
-                    best = (score, ei)
-            if best is None:
+                want = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L
+                walls.append((score, ei, want))
+            if not walls:
+                print(f"SKIP SIGN {bw['b']['addr'] or bw['b']['osm']}: {text!r} (no wall)")
                 continue
-            ei = best[1]
+            walls.sort()
+            if bw['b']['osm'] not in ILYICH_MALL:
+                candidates = [(ei, want) for _, ei, want in walls]
+                w = max(1.8, min(9.0, 0.34 * len(text) + 1.0))
+                self.sign_requests.append((bw['b'], candidates, w, 0.85, text, bg, fg, 'shop'))
+                placed_text[(bi, text)] += 1
+                continue
+            _, ei, want = walls[0]
             a, b = bw['edges'][ei]
             L = bw['lens'][ei]
             w = max(1.8, min(9.0, 0.34 * len(text) + 1.0, L - 0.8))
-            # where along the wall is the POI?
-            dx, dz = b[0] - a[0], b[1] - a[1]
-            want = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L
-            u = self._wall_slot(used, (bi, ei), L, want, w)
+            u = self._mall_slot(used, (bi, ei), L, want, w)
             if u is None:
                 continue
             look = bw['look']
@@ -547,6 +751,11 @@ class Dresser:
             cands.sort()
             street, num = pr['addr']
             for k, (_, ei) in enumerate(cands[:2]):
+                if bw['b']['osm'] not in ILYICH_MALL:
+                    candidates = [(j, 1.2) for _, j in cands[k:] + cands[:k]]
+                    self.sign_requests.append((bw['b'], candidates, 0.95, 0.55, f'{num}\n{street}',
+                                               '#1F4E8C', '#FFFFFF', 'plate'))
+                    continue
                 a, b = bw['edges'][ei]
                 L = bw['lens'][ei]
                 y = min(3.1, bw['b']['top'] - 0.6) + bw['b']['base']
@@ -557,9 +766,110 @@ class Dresser:
         L = bw['lens'][ei]
         if w is None:
             w = max(1.6, min(L - 0.6, 0.16 * len(text) + 0.8))
+        u = L / 2 if u is None else u
+        if kind in ('name', 'big') and bw['b']['osm'] not in ILYICH_MALL:
+            others = sorted((j for j in range(len(bw['edges'])) if j != ei), key=lambda j: -bw['lens'][j])
+            candidates = [(ei, u)] + [(j, bw['lens'][j] / 2) for j in others]
+            self.sign_requests.append((bw['b'], candidates, w, h, text, bg, fg, kind))
+            return
         if y is None:
             y = bw['b']['base'] + 2.7
-        self.add_sign((a, b), L / 2 if u is None else u, y, w, h, text, bg, fg, kind)
+        self.add_sign((a, b), u, y, w, h, text, bg, fg, kind)
+
+    def place_signs(self, data, walls):
+        obstacles = DetailGrid()
+        for e in data['entrances']:
+            box = canopy_box(e)
+            obstacles.add(box[0], box)
+        for s in self.signs:
+            box = sign_box(s)
+            obstacles.add(box[0], box)
+        balconies = DetailGrid()
+        flat = data['balconies']
+        for i in range(0, len(flat), 5):
+            box = balcony_box(flat[i:i + 5])
+            balconies.add(box[0], (i, box))
+        removed = set()
+        plate_walls = defaultdict(set)
+        priority = {'big': 0, 'shop': 0, 'name': 1, 'plate': 2}
+        for request in sorted(self.sign_requests, key=lambda r: priority[r[-1]]):
+            b, candidates, w, h, text, bg, fg, kind = request
+            if id(b) not in walls.outer:
+                continue
+            if kind == 'plate':
+                candidates = [(ei, u) for ei, u in candidates if ei not in plate_walls[id(b)]]
+            result = self._find_sign(walls, obstacles, balconies, flat, removed, b, candidates,
+                                     w, h, text, bg, fg, kind)
+            if not result:
+                print(f"SKIP SIGN {b['addr'] or b['osm']}: {text!r} (no free facade)")
+                continue
+            s, ei, code, hits = result
+            self.signs.append(s)
+            b['ws'][0][ei] = code
+            if kind == 'plate':
+                plate_walls[id(b)].add(ei)
+            box = sign_box(s)
+            obstacles.add(box[0], box)
+            removed.update(hits)
+        data['balconies'] = [v for i in range(0, len(flat), 5) if i not in removed for v in flat[i:i + 5]]
+
+    def _find_sign(self, walls, obstacles, balconies, flat, removed, b, candidates, w, h, text, bg, fg, kind):
+        shop = kind in ('shop', 'big')
+        min_w = min(w, 1.8)
+        widths = [max(min_w, w - i * 0.4) for i in range(math.ceil((w - min_w) / 0.4) + 1)]
+        passes = [(width, False) for width in widths]
+        if shop:
+            passes.append((min_w, True))
+        y0, ytop, _, nf, _, _, _, _ = style.facade_rows(b)
+        for width, replace_balconies in passes:
+            for ei, want in candidates:
+                wall = walls.outer[id(b)][ei]
+                L = math.dist(*wall)
+                slots = wall_slots(L, width, want)
+                if not slots:
+                    continue
+                code = b['ws'][0][ei]
+                s = code % 16
+                if kind == 'shop' and b['base'] < 0.2 and nf > 1 and s not in (
+                        style.S_SHOP, style.S_CURTAIN, style.S_PYLON, style.S_STAINED, style.S_STRIPS):
+                    code = s + 16 * style.GF_SHOP + 256 * (code // 256)
+                low, high = style.sign_band(b, code)
+                glass = list(style.wall_glazing(b, L, code))
+                preferred = (low + high) / 2
+                if shop and high - low < 0.45 and any(window[-1] for window in glass):
+                    heights = [(min(low, high - 0.26), 0.4, True)]
+                else:
+                    heights = [(preferred, min(0.85, h, high - low - 0.11), False)]
+                # A solid pier is an alternative to the horizontal band.
+                fallback_h = min(h, 0.4 if high - low < 0.45 else 0.85)
+                if not shop or s in (style.S_CURTAIN, style.S_STRIPS, style.S_PYLON, style.S_STAINED,
+                                      style.S_BLANK_PANEL, style.S_SHOP) or high - low < 0.45:
+                    options = wall_slots(ytop - y0, fallback_h, preferred - y0, pad=0.06)
+                    heights.extend((y0 + option, fallback_h, False) for option in options)
+                for y, height, showcase in heights:
+                    if height < 0.15 or y - height / 2 < b['base'] + 0.05:
+                        continue
+                    for u in slots:
+                        if glazing_hits(glass, u, y, width, height, showcase, pad=0.05):
+                            continue
+                        sign = self._sign(wall, u, y, width, height, text, bg, fg, kind)
+                        box = sign_box(sign, gap=0.04)
+                        if walls.hit(box, b) or any(box_overlap(box, ob) for ob in obstacles.near(box[0])):
+                            continue
+                        hits = [i for i, bal in balconies.near(box[0]) if i not in removed and box_overlap(box, bal)]
+                        if hits and (not replace_balconies or any(
+                                not self._second_floor_balcony(flat[i:i + 5], b, walls) for i in hits)):
+                            continue
+                        return sign, ei, code, hits
+        return None
+
+    @staticmethod
+    def _second_floor_balcony(bal, b, walls):
+        x, y, z, yaw, _ = bal
+        if abs(y - (b['base'] + b['f'][4] + b['f'][0])) > 0.05:
+            return False
+        wall = walls.wall_at((x, z), yaw, y - 0.14, y + 2.2)
+        return wall is not None and wall[0] is b
 
 
 # ---------------------------------------------------------------- sign colours
