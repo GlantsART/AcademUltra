@@ -1,6 +1,6 @@
 extends RefCounted
 ## The square in front of the new NGU tower, between the tower steps and the crossing: a paved plaza between the
-## footways, snow lawns with a low hedge (visual only, no collision) and spruces, low iron rails across the middle,
+## footways, snow lawns with a low hedge (visual only, no collision) and spruces, a square enclosure of iron rails,
 ## lamps, benches and tall pines on the outer edges. The N* sculpture is in ngu_letter.gd.
 ## clear() drops the trees, bushes, snowdrifts and props standing here; it runs on the map data before props and trees
 ## are built (AkademWorld.build). Map coordinates: X east, Z south, metres.
@@ -13,7 +13,7 @@ const ROSE := Color("c4a29b")  # pink frames and bands
 const SNOW := Color("eef3fa")
 const LAWN_SNOW := Color("dce9dc")  # snow on the lawns, a greener tone, so they read apart from the paving
 const HEDGE := Color("2e4236")
-const IRON := Color("1f2126")
+const IRON := Color("5e6668")
 const POLE := Color("2b2e33")
 
 # Heights above the ground, metres
@@ -35,8 +35,9 @@ const HEDGE_SEG := 0.5  # hedge segment length
 const HEDGE_END := 1.45  # no hedge this close to a lawn corner
 const HEDGE_SPAN_TRIM := 2.4  # the hedge stops this much short of the whole edge
 const HEDGE_DECK_GAP := 4.0  # no hedge this close to the deck
-const SPRUCE_DECK_GAP := 4.5  # no spruce this close to the deck
-const SPRUCE_SCALE := 0.27  # the game's spruce is 9.5 m tall, so 2.6 m
+const SPRUCE_SCALE := 0.58  # the game's spruce is 9.5 m tall, so 5.5 m
+const SPRUCES := [Vector2(-331.4, -216.2), Vector2(-327.0, -213.9), Vector2(-322.6, -211.5),
+	Vector2(-318.2, -209.2), Vector2(-313.8, -206.9)]
 const PORCH := [Vector2(-339.0, -197.5), Vector2(-383.0, -220.0), Vector2(-338.4, -205.3), Vector2(-335.4, -224.4),
 	Vector2(-329.1, -227.9)]  # the tower steps, the gallery and the last trees between them
 const ZONE_MARGIN := 1.5  # clear() reaches this far past the plaza and the lawns
@@ -59,33 +60,28 @@ const PATTERN_T1 := 27.0
 const PATTERN_LAT_IN := 4.7
 const PATTERN_LAT_OUT := 5.7
 
-# Iron rail sections across the plaza: centres along the axis, FENCE_LAT either side
-const FENCE_LAT := 2.6
-const FENCE_CENTRE_T := 16.0
-const FENCE_SECTIONS := 10
-const FENCE_SKIP := 4  # the first sections of each row (two groups by the tower steps) are left out: a free way to the entrance
-const FENCE_GAP_AFTER := [1, 3, 5, 7]  # gaps after these sections: groups of two, symmetric, none in the middle
-const FENCE_GAP := 2.2  # the passage between the groups (not narrower than 1.8 m)
+# The enclosure and the furniture follow the entrance axis, not the diagonal paving.
+const TOWER_OUT := Vector3(0.8829476, 0, 0.4694716)
+const TOWER_SIDE := Vector3(-TOWER_OUT.z, 0, TOWER_OUT.x)
+const TOWER_AXIS_S := -14.9
+const FENCE_CENTRE := Vector3(-323.7, 0, -188.2)
+const FENCE_ALONG := 10.0
+const FENCE_ACROSS := 8.0
 const SECTION_LEN := 2.0
-const SECTION_H := 0.9
-const SECTION_POSTS := 10
-const SECTION_POST_X0 := -0.9  # first post, then every POST_STEP
-const SECTION_POST_STEP := 0.2
-const SECTION_POST_H := 0.8
-const SECTION_POST_MID := 0.44
-const SECTION_RAIL_TOP := 0.84
-const SECTION_RAIL_LOW := 0.08
-const SECTION_ARCH_RISE := 0.07  # the scroll at the top rises this much at the middle
-const SECTION_RING_R := 0.12
-const SECTION_RING_Y := 0.45
-const SECTION_BLOCK_T := 0.06  # collider thickness
+const SECTION_H := 0.70
+const SECTION_RAIL_TOP := 0.64
+const SECTION_RAIL_LOW := 0.13
+const MOTIF_Y := 0.38
+const MOTIF_HALF := 0.175
+const RING_R := 0.073
+const RING_INNER := 0.052
+const SECTION_BLOCK_T := 0.12
 
-# Lamps and benches: (t, lateral) along the axis; lateral < 0 is north-east, see _at
-const LAMPS := [Vector2(7, 8.5), Vector2(7, -8.5), Vector2(19, 8.5), Vector2(19, -8.5), Vector2(28, 4.5), Vector2(28, -4.5)]
-const BENCHES := [Vector2(14, 7.5), Vector2(14, -7.5), Vector2(24, 7.5), Vector2(24, -7.5)]
-const LAMP_H := 4.5
-const LAMP_ARM := 1.2
-const LAMP_TOP := 4.4
+# Coordinates projected onto the tower axes; positive lateral is to the viewer's left.
+const LAMPS := [Vector2(-392, 15.2), Vector2(-377, 15.2), Vector2(-365, 15.2),
+	Vector2(-392, -15.2), Vector2(-377, -15.2), Vector2(-365, -15.2)]
+const BENCHES := [Vector2(-392, 14), Vector2(-378, 14), Vector2(-392, -14), Vector2(-387.3, -14),
+	Vector2(-382.7, -14), Vector2(-378, -14)]
 const BENCH_LEN := 2.0
 const BENCH_H := 0.92
 const BENCH_D := 0.69
@@ -132,22 +128,22 @@ static func build(world: AkademWorld) -> void:
 	var iron := AkademKit.Builder.new()  # rails, lamps
 	var sculpture := AkademKit.Builder.new()  # the N* sculpture, see ngu_letter.gd
 	var solid: Array = []
-	var spruce: Array = []
 	var benches: Array = []
 	_plaza(ground)
-	_lawn(ground, spruce, LAWN_SW)
-	_lawn(ground, spruce, LAWN_NE)
+	_lawn(ground, LAWN_SW)
+	_lawn(ground, LAWN_NE)
 	LETTER.build(sculpture, solid)
-	for side in [-1.0, 1.0]:
-		for t in _fence_centres():
-			_section(iron, solid, Transform3D(Basis(_axis3(), Vector3.UP, _normal3()), _at(t, FENCE_LAT * side)))
-	for p in LAMPS:
-		_lamp(iron, solid, p)
-	for p in BENCHES:
-		_bench(benches, solid, _at(p.x, p.y), -signf(p.y) * _normal3())
+	_enclosure(ground, iron, solid)
+	for p: Vector2 in LAMPS:
+		_lamp(iron, solid, p, 4.5, 1.2)
+	for lat: float in [-8.0, -5.5, 5.5, 8.0]:
+		_lamp(iron, solid, Vector2(-396, lat), 2.4, 0.22)
+	for p: Vector2 in BENCHES:
+		_bench(benches, solid, _tower_at(p), -signf(p.y) * TOWER_SIDE)
 	var spruce_xfs: Array = []
-	for p in spruce:
-		spruce_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * SPRUCE_SCALE), p))
+	for p: Vector2 in SPRUCES:
+		spruce_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * SPRUCE_SCALE), _flat(p, 0.0)))
+	spruce_xfs.append(Transform3D(Basis.from_scale(Vector3.ONE * 0.47), Vector3(-344, 0, -170)))
 	var pine_xfs: Array = []
 	for p in PINES:
 		if not _free_of_trees(world.data.get("trees", []), p):
@@ -156,12 +152,19 @@ static func build(world: AkademWorld) -> void:
 		LETTER.block(solid, Transform3D.IDENTITY, Vector3(p.x, PINE_TRUNK_H * 0.5, p.y),
 			Vector3(PINE_TRUNK_W, PINE_TRUNK_H, PINE_TRUNK_W))
 	world._add_mesh(ground.commit(), "NguSquareGround", false, world.details_root)
-	world._add_mesh(iron.commit(), "NguSquareIron", true, world.details_root)
+	world._add_mesh(iron.commit(), "NguSquareIron", false, world.details_root)
 	world._add_mesh(sculpture.commit(), "NguSquareSculpture", true, world.details_root)
 	world._instances(AkademKit.baked("spruce"), spruce_xfs, 120.0, 0.0, 260.0, true, "NguSquareSpruce")
 	world._instances(AkademKit.baked("bench"), benches, 120.0, 0.0, 150.0, true, "NguSquareBench")
 	world._instances(AkademKit.baked("pine_tall"), pine_xfs, 120.0, 0.0, 600.0, true, "NguSquarePine")
 	world._add_collider(world, PackedVector3Array(solid), Game.LAYER_WORLD | Game.LAYER_NAV, "NguSquareSolids")
+	# At this voxel size the bake can climb the rails and seat lips. Route outside both objects.
+	var exclusion := []
+	var fence_frame := Transform3D(Basis(TOWER_OUT, Vector3.UP, TOWER_SIDE), FENCE_CENTRE)
+	LETTER.block(exclusion, fence_frame, Vector3.UP * 0.75, Vector3(FENCE_ALONG, 1.5, FENCE_ACROSS))
+	var deck_width: float = 2.0 * (LETTER.DECK_R + LETTER.SEAT_DEPTH)
+	LETTER.block(exclusion, Transform3D.IDENTITY, _flat(LETTER.DECK_AT, 0.75), Vector3(deck_width, 1.5, deck_width))
+	world._add_collider(world, PackedVector3Array(exclusion), Game.LAYER_NAV, "NguSquareObstaclesNav")
 
 
 ## Point `t` metres from the steps along the axis, `lat` metres to the south-west (+) or north-east (-).
@@ -170,12 +173,8 @@ static func _at(t: float, lat: float) -> Vector3:
 	return Vector3(p.x, 0.0, p.y)
 
 
-static func _axis3() -> Vector3:
-	return Vector3(AXIS_U.x, 0.0, AXIS_U.y)
-
-
-static func _normal3() -> Vector3:
-	return Vector3(AXIS_N.x, 0.0, AXIS_N.y)
+static func _tower_at(p: Vector2) -> Vector3:
+	return TOWER_OUT * p.x + TOWER_SIDE * (TOWER_AXIS_S + p.y)
 
 
 static func _flat(p: Vector2, y: float) -> Vector3:
@@ -209,9 +208,9 @@ static func _plaza(b: AkademKit.Builder) -> void:
 	_rect(b, PATTERN_T0, PATTERN_T1, -PATTERN_LAT_OUT, -PATTERN_LAT_IN, Y_PATTERN, ROSE)
 
 
-## One fan lawn (a triangle or the cut-off triangle): snow inside, a low hedge along its sides, spruces in the middle.
+## One fan lawn (a triangle or the cut-off triangle): snow inside and a low hedge along its sides.
 ## The hedge is visual only: no collision and no navigation, so the lawn can be crossed.
-static func _lawn(b: AkademKit.Builder, spruce: Array, outline: Array) -> void:
+static func _lawn(b: AkademKit.Builder, outline: Array) -> void:
 	var poly := PackedVector2Array(outline)
 	var inner: PackedVector2Array = Geometry2D.offset_polygon(poly, -HEDGE_INSET, Geometry2D.JOIN_MITER)[0]
 	var idx := Geometry2D.triangulate_polygon(inner)
@@ -230,49 +229,73 @@ static func _lawn(b: AkademKit.Builder, spruce: Array, outline: Array) -> void:
 			var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, Y_LAWN, p.y))
 			b.box(Vector3(0, HEDGE_H * 0.5, 0), Vector3(HEDGE_SEG, HEDGE_H, HEDGE_SEG), HEDGE, xf)
 			b.box(Vector3(0, HEDGE_H + HEDGE_SNOW * 0.5, 0), Vector3(HEDGE_SEG, HEDGE_SNOW, HEDGE_SEG), SNOW, xf)
-	var centre := Vector2.ZERO
-	for v in inner:
-		centre += v
-	centre /= float(inner.size())
-	for v in inner:
-		var q := centre + (v - centre) * 0.5
-		if q.distance_to(LETTER.DECK_AT) > SPRUCE_DECK_GAP:
-			spruce.append(Vector3(q.x, 0.0, q.y))
 
 
-## Iron rail section, 2 m long and 0.9 m high: bars, posts, a scrolled arch and a ring. Solid.
-static func _section(b: AkademKit.Builder, solid: Array, f: Transform3D) -> void:
-	for k in SECTION_POSTS:
-		b.box(Vector3(SECTION_POST_X0 + SECTION_POST_STEP * k, SECTION_POST_MID, 0.0), Vector3(0.03, SECTION_POST_H, 0.03), IRON, f)
-	b.box(Vector3(0, SECTION_RAIL_TOP, 0), Vector3(SECTION_LEN, 0.04, 0.03), IRON, f)
-	b.box(Vector3(0, SECTION_RAIL_LOW, 0), Vector3(SECTION_LEN, 0.04, 0.03), IRON, f)
-	var arch_steps := 6
-	for k in arch_steps:
-		var x0 := -1.0 + k / 3.0
-		var x1 := x0 + 1.0 / 3.0
-		var y0 := SECTION_RAIL_TOP + SECTION_ARCH_RISE * (1.0 - x0 * x0)
-		var y1 := SECTION_RAIL_TOP + SECTION_ARCH_RISE * (1.0 - x1 * x1)
-		var mid := Vector2((x0 + x1) * 0.5, (y0 + y1) * 0.5)
-		var seg := Vector2(x1 - x0, y1 - y0)
-		b.box(Vector3.ZERO, Vector3(seg.length(), 0.03, 0.03), IRON,
-			f * Transform3D(Basis(Vector3.BACK, seg.angle()), Vector3(mid.x, mid.y, 0.0)))
-	for k in 8:
-		var phi := TAU * k / 8.0
-		b.box(Vector3.ZERO, Vector3(0.05, 0.05, 0.03), IRON,
-			f * Transform3D(Basis.IDENTITY, Vector3(SECTION_RING_R * cos(phi), SECTION_RING_Y + SECTION_RING_R * sin(phi), 0.0)))
-	LETTER.block(solid, f, Vector3(0, SECTION_RING_Y, 0), Vector3(SECTION_LEN, SECTION_H, SECTION_BLOCK_T))
+static func _enclosure(ground: AkademKit.Builder, iron: AkademKit.Builder, solid: Array) -> void:
+	var a := TOWER_OUT * (FENCE_ALONG * 0.5)
+	var s := TOWER_SIDE * (FENCE_ACROSS * 0.5)
+	var snow := FENCE_CENTRE + Vector3.UP * (Y_PATTERN + 0.013)
+	ground.quad(snow - a - s, snow + a - s, snow + a + s, snow - a + s, Vector3.UP, LAWN_SNOW)
+	for side: float in [-1.0, 1.0]:
+		_fence_side(iron, solid, FENCE_CENTRE + a * side, TOWER_SIDE, FENCE_ACROSS)
+		_fence_side(iron, solid, FENCE_CENTRE + s * side, TOWER_OUT, FENCE_ALONG)
+		for end: float in [-1.0, 1.0]:
+			iron.box(FENCE_CENTRE + a * side + s * end + Vector3.UP * SECTION_H * 0.5,
+				Vector3(0.12, SECTION_H, 0.12), IRON)
+
+
+static func _fence_side(b: AkademKit.Builder, solid: Array, at: Vector3, along: Vector3, length: float) -> void:
+	var f := Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)), at)
+	for y: float in [SECTION_RAIL_LOW, SECTION_RAIL_TOP]:
+		b.box(Vector3(0, y, 0), Vector3(length, 0.04, 0.04), IRON, f)
+	var count := roundi(length / SECTION_LEN)
+	for i in count:
+		var x := -length * 0.5 + i * SECTION_LEN
+		if i > 0:
+			b.box(Vector3(x, SECTION_H * 0.5, 0), Vector3(0.10, SECTION_H, 0.10), IRON, f)
+		for j in 3:
+			_motif(b, f * Transform3D(Basis.IDENTITY, Vector3(x + 0.42 + j * 0.58, MOTIF_Y, 0)))
+	LETTER.block(solid, f, Vector3(0, SECTION_H * 0.5, 0), Vector3(length, SECTION_H, SECTION_BLOCK_T))
+
+
+static func _motif(b: AkademKit.Builder, f: Transform3D) -> void:
+	var h := MOTIF_HALF
+	var t := 0.020
+	for side: float in [-1.0, 1.0]:
+		_strip(b, f, Vector2(-h, side * h), Vector2(h, side * h), t)
+		_strip(b, f, Vector2(side * h, -h), Vector2(side * h, h), t)
+		_strip(b, f, Vector2(side * RING_R, 0), Vector2(side * 0.29, 0), t)
+		_strip(b, f, Vector2(0, side * RING_R), Vector2(0, side * 0.25), t)
+	for i in 12:
+		var a := Vector2.from_angle(i * TAU / 12.0)
+		var e := Vector2.from_angle((i + 1) * TAU / 12.0)
+		_ornament_quad(b, f, a * RING_INNER, a * RING_R, e * RING_R, e * RING_INNER)
+
+
+static func _strip(b: AkademKit.Builder, f: Transform3D, a: Vector2, e: Vector2, width: float) -> void:
+	var n := (e - a).normalized().orthogonal() * (width * 0.5)
+	_ornament_quad(b, f, a - n, a + n, e + n, e - n)
+
+
+static func _ornament_quad(b: AkademKit.Builder, f: Transform3D, a: Vector2, e: Vector2, c: Vector2, d: Vector2) -> void:
+	var p := f * Vector3(a.x, a.y, 0)
+	var q := f * Vector3(e.x, e.y, 0)
+	var r := f * Vector3(c.x, c.y, 0)
+	var s := f * Vector3(d.x, d.y, 0)
+	b.quad(p, q, r, s, f.basis.z, IRON)
+	b.quad(p, q, r, s, -f.basis.z, IRON)
 
 
 ## Street lamp: a pole with an arm towards the plaza, no light.
-static func _lamp(b: AkademKit.Builder, solid: Array, p: Vector2) -> void:
-	var base := _at(p.x, p.y)
-	var inward := -signf(p.y) * _normal3()
+static func _lamp(b: AkademKit.Builder, solid: Array, p: Vector2, height: float, arm: float) -> void:
+	var base := _tower_at(p)
+	var inward := -signf(p.y) * TOWER_SIDE
 	var yaw := atan2(-inward.z, inward.x)
-	var top := Vector3(0, LAMP_TOP, 0)
-	b.cyl(Vector3.ZERO, 0.09, 0.07, LAMP_H, 6, POLE, true, Transform3D(Basis.IDENTITY, base))
-	b.box(Vector3.ZERO, Vector3(LAMP_ARM, 0.08, 0.08), POLE, Transform3D(Basis(Vector3.UP, yaw), base + top + inward * 0.6))
-	b.box(Vector3.ZERO, Vector3(0.5, 0.14, 0.25), POLE, Transform3D(Basis(Vector3.UP, yaw), base + top + inward * 1.25))
-	LETTER.block(solid, Transform3D.IDENTITY, base + Vector3(0, LAMP_H * 0.5, 0), Vector3(0.2, LAMP_H, 0.2))
+	var top := Vector3.UP * (height - 0.10)
+	b.cyl(Vector3.ZERO, 0.07, 0.05, height, 6, POLE, true, Transform3D(Basis.IDENTITY, base))
+	b.box(Vector3.ZERO, Vector3(arm, 0.06, 0.06), POLE, Transform3D(Basis(Vector3.UP, yaw), base + top + inward * arm * 0.5))
+	b.box(Vector3.ZERO, Vector3(0.42, 0.14, 0.25), POLE, Transform3D(Basis(Vector3.UP, yaw), base + top + inward * arm))
+	LETTER.block(solid, Transform3D.IDENTITY, base + Vector3.UP * height * 0.5, Vector3(0.15, height, 0.15))
 
 
 ## Bench model on the ground, its back to `facing`'s opposite. The collider is the bench's box.
@@ -281,20 +304,6 @@ static func _bench(xfs: Array, solid: Array, pos: Vector3, facing: Vector3) -> v
 	var xf := Transform3D(Basis(Vector3.UP.cross(z), Vector3.UP, z), pos)
 	xfs.append(xf)
 	LETTER.block(solid, xf, Vector3(0, BENCH_CENTRE_Y, 0), Vector3(BENCH_LEN, BENCH_H, BENCH_D))
-
-
-## Centres of the rail sections along the axis: groups of sections with a FENCE_GAP between them.
-static func _fence_centres() -> Array:
-	var span := FENCE_SECTIONS * SECTION_LEN + FENCE_GAP_AFTER.size() * FENCE_GAP
-	var t := FENCE_CENTRE_T - span * 0.5
-	var out := []
-	for k in FENCE_SECTIONS:
-		if k >= FENCE_SKIP:
-			out.append(t + SECTION_LEN * 0.5)
-		t += SECTION_LEN
-		if k in FENCE_GAP_AFTER:
-			t += FENCE_GAP
-	return out
 
 
 ## True if no tree stands within PINE_TREE_GAP of p. `trees` is the flat list (stride 5, x and z first).

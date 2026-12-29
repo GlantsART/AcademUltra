@@ -56,7 +56,24 @@ void fragment() {
 	vec2 size = sqrt(dx * dx + dy * dy) * 1.2 + 0.0002;
 	float key = finish.y;
 	ROUGHNESS = 0.86;
-	if (kind == 1 || kind == 5) {
+	if (kind == 8) {
+		// Lattice of an air-conditioning unit: herringbone slats on a dark body. Own branch, the others are unchanged.
+		vec2 at = UV * vec2(8.0, 6.0);
+		float zig = abs(fract(at.x * 0.5) - 0.5) * 2.0; // every column turns the slats
+		float slat = 1.0 - smoothstep(0.0, 0.2, abs(fract(at.y + zig * 0.5) - 0.5));
+		color *= mix(0.5, 1.15, slat);
+		ROUGHNESS = 0.6;
+	} else if (kind == 9) {
+		// Roller shutter: horizontal slats 5 cm apart and no vertical joints. UV is in metres here.
+		float slat = bars(UV.y * 20.0, 0.3, size.y * 20.0);
+		color *= 1.0 - 0.22 * slat;
+		ROUGHNESS = 0.7;
+	} else if (kind == 10) {
+		// Ribbed insert in the wall colour: horizontal grooves 10 cm apart, darker in each groove.
+		float rib = bars(UV.y * 10.0, 0.3, size.y * 10.0);
+		color *= 1.0 - 0.22 * rib;
+		ROUGHNESS = 0.8;
+	} else if (kind == 1 || kind == 5) {
 		vec2 scale = kind == 5 ? vec2(10.0, 4.0) : vec2(1.5, 2.6);
 		size *= scale;
 		// seams under a pixel wide are drawn up to twice as bold, or the tiles vanish across the street

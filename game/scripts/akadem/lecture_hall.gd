@@ -25,15 +25,24 @@ const TREE_STRIP := Rect2(-353.5, -402.0, 7.5, 66.0)
 
 # Heights, m
 const TOP := 18.0             # main block roof
-const PORCH_TOP := 14.8       # portico roof, under the 5th floor
-const SOFFIT_FRONT := 8.0     # soffit at the front edge; also the base of the portico record
-const SOFFIT_BACK := 6.0      # soffit at the main back wall
+const PORCH_TOP := 13.45      # portico roof
+const SOFFIT_FRONT := 7.2     # soffit at the front edge; also the base of the portico record
+const SOFFIT_BACK := 5.55     # soffit at the main back wall
+const DEPTH := 10.0           # portico depth, front to the main wall (the record is pushed out to this)
+const TAMBOUR := 5.0          # closed vestibule: the 5 m next to the main wall; the front 5 m is a colonnade
+const DOOR_X := 1.75          # half width of the vestibule door: 3.5 m, the middle span between the inner pillars
+const DOOR_TOP := 3.5         # height of the vestibule door
 const PLINTH_H := 0.6
 const FLOOR_H := 3.6
-const SIDE_SILL := 9.6        # portico side windows
+const SIDE_SILL := 9.6        # portico side windows (north side)
 const SIDE_WIN_H := 2.2
+const SOUTH_SILL := 9.4       # three nearly square windows on the south side
+const SOUTH_W := 1.4
+const SOUTH_H := 1.5
 const TOP_FLOOR_SILL := 15.3  # 5th floor, seen above the portico
-const SIGN_Y := 11.8          # centre of the sign band
+const SHIFT_ODD := 0.7        # odd floors of the main block: windows shifted by this much
+const N_Y := 11.3             # centre of the N*, level with the three-line title
+const TITLE_Y := 11.3         # centre of the three-line title
 
 # Lengths, m
 const CLAD := 0.2             # cladding stands this far off the wall
@@ -52,10 +61,10 @@ const SEAM_CLEAR := 0.03      # address plate: gap from a joint
 const PLATE_HALF := 0.475     # plate 0.95 m wide
 const PLATE_OFF := 0.21       # plate off the wall
 const TITLE_H := 3.0          # height of the three-line title box
-const TITLE_W := 7.4          # its width
+const TITLE_W := 4.8          # its width; the title is left-aligned on this box
 const N_X := -4.3             # centre of the N
 const N_W := 1.5
-const N_H := 1.9
+const N_H := 1.7
 const STROKE := 0.45          # stroke of the N
 const LETTER_D := 0.2         # depth of the letter body; the white face stands 4 mm proud of it
 const RAY_W := 0.16
@@ -65,7 +74,7 @@ const SKY_RISE := 3.0
 const SKY_CENTRE := Vector2(-379.0, -362.0)
 const PLAZA_HALF := 8.0       # plaza: 16 m wide, from PLAZA_Z0 to PLAZA_Z1 out of the portico front
 const PLAZA_Z0 := -4.6
-const PLAZA_Z1 := 8.5
+const PLAZA_Z1 := 4.0         # from the (moved) portico front: keeps clear of the cycleway at x about -347
 const LAMP_Z := 2.0
 const FINE_RANGE := 160.0     # joints and frames: own mesh, gone beyond this distance
 
@@ -83,6 +92,10 @@ const SNOW := Color("f3f7ff")
 const PAVING := Color("a9aeb4")
 const POLE := Color("2b2f34")
 const INK := Color("20242a")
+const CREAM := Color("f2e7c9")       # the N*: cream, not white
+const BLUE_PLATE := Color("1f4f9a")  # two blue plates by the vestibule door
+const GRILLE := Color("3b4046")      # vestibule grille on the south side
+const GRILL_BAR := Color("8a9096")   # its slats
 
 
 ## Before the generic buildings: main block and portico as two records, old titles, entrance, roof props and
@@ -94,11 +107,18 @@ static func prepare(world: AkademWorld) -> void:
 	var pts := AkademWorld._pts(src.v)
 	var hall := Hall.new()
 	hall.world = world
-	hall.fr = hall.frame(pts[3], pts[4])   # portico front 3-4
+	# Push the portico front out to DEPTH: its front points 3-4 move along the outward normal of the OSM front.
+	var fr0 := hall.frame(pts[3], pts[4])
+	var depth0 := -(fr0.affine_inverse() * Vector3(pts[2].x, 0.0, pts[2].y)).z
+	var push := Vector2(fr0.basis.z.x, fr0.basis.z.z) * (DEPTH - depth0)
+	var porch_pts := pts.duplicate()
+	porch_pts[3] += push
+	porch_pts[4] += push
+	hall.fr = hall.frame(porch_pts[3], porch_pts[4])   # portico front 3-4, after the push
 	var c := hall.centroid(pts)
 	world.data.buildings.erase(src)
 	world.data.buildings.append(_part(src, MAIN_IDS, pts, 0.0, TOP, MAIN))
-	world.data.buildings.append(_part(src, PORCH_IDS, pts, SOFFIT_FRONT, PORCH_TOP, PORCH))
+	world.data.buildings.append(_part(src, PORCH_IDS, porch_pts, SOFFIT_FRONT, PORCH_TOP, PORCH))
 	for s: Dictionary in world.data.signs.duplicate():
 		if OLD_SIGNS.has(s.get("text", "")) and Vector2(s.p[0], s.p[1]).distance_to(c) < 40.0:
 			world.data.signs.erase(s)
@@ -192,15 +212,19 @@ class Hall:
 			band(om, i, Vector2(PLINTH_H, PLINTH_H), TOP, WALL)
 		parapet(pa, TOP)
 
-		# Portico: open below the soffit on three front spans and both sides; cladding above it.
+		# Portico: the front is open below the soffit; cladding above it. Each side is closed from the ground
+		# in the vestibule (the 5 m by the main wall) and open below the soffit in the colonnade.
 		var op := offset_ring(pb, CLAD)
-		for j in 3:   # edge 3 is the main block's back wall
-			band(op, j, Vector2(soffit_y(op[j]), soffit_y(op[j + 1])), PORCH_TOP, WALL)
+		band(op, 1, Vector2(soffit_y(op[1]), soffit_y(op[2])), PORCH_TOP, WALL)   # front, edge 1
+		side_walls(op, 0)
+		side_walls(op, 2)
 		for j in [0, 2]:
 			side_windows(pb[j], pb[j + 1])
 		porch_joints()
+		porch_seams(pb)
 		parapet(pb, PORCH_TOP)
 		portico()
+		vestibule(pb)
 		plaza()
 		skylight(pa)
 
@@ -349,13 +373,18 @@ class Hall:
 				opening(t, length * 0.5 - 3.8, length * 0.5 - 2.6, 0.0, 2.4, GLASS_DARK, 1)
 				opening(t, length * 0.5 - 8.4, length * 0.5 - 5.0, 0.9, 2.6, GLASS, 3)
 				skip = Vector2(length * 0.5 - 9.0, length * 0.5 + 1.0)
-			row(t, cols, wi, sill, tall, blocked, skip)
+			# odd floors are shifted against the even ones
+			row(t, cols, wi, sill, tall, blocked, skip, SHIFT_ODD if f % 2 == 1 else 0.0, length)
 
 	## One floor: the same columns on one sill line. Square windows are 1.6 m, the others 1.7 m high.
-	func row(t: Transform3D, cols: Array[Vector2], wi: int, sill: float, tall: bool, blocked: Vector2, skip: Vector2) -> void:
+	## A shifted row drops the columns that would reach the wall ends.
+	func row(t: Transform3D, cols: Array[Vector2], wi: int, sill: float, tall: bool, blocked: Vector2, skip: Vector2,
+			shift := 0.0, length := 0.0) -> void:
 		for k in cols.size():
-			var x := cols[k].x
+			var x := cols[k].x + shift
 			var w := cols[k].y
+			if shift != 0.0 and (x < -length * 0.5 + 1.0 or x + w > length * 0.5 - 1.0):
+				continue
 			if skip.x < skip.y and x + w > skip.x and x < skip.y:
 				continue
 			var h := 2.6 if tall else (1.6 if w == 1.6 else 1.7)
@@ -404,12 +433,18 @@ class Hall:
 		var t := frame(a, e)
 		var length := a.distance_to(e)
 		var mid := fr.affine_inverse() * Vector3((a.x + e.x) * 0.5, 0.0, (a.y + e.y) * 0.5)
-		var spans: Array = [[-1.5, 0.9], [0.0, 0.9], [1.5, 0.9]] if mid.x < 0.0 else [[-1.1, 1.9], [1.1, 1.9]]
-		for sp: Array in spans:
-			var x: float = sp[0]
-			var w: float = sp[1]
-			var col := GLASS if rnd(int(x * 10.0) + 40, 7) < 0.6 else GLASS_DARK
-			opening(t, x - w * 0.5, x + w * 0.5, SIDE_SILL, SIDE_SILL + SIDE_WIN_H, col, 1 if w > 1.0 else 0)
+		if t.basis.z.z > 0.0:
+			# south side: three nearly square windows, lower than the north ones
+			for x: float in [-2.6, 0.0, 2.6]:
+				var col := GLASS if rnd(int(x * 10.0) + 60, 3) < 0.6 else GLASS_DARK
+				opening(t, x - SOUTH_W * 0.5, x + SOUTH_W * 0.5, SOUTH_SILL, SOUTH_SILL + SOUTH_H, col, 1)
+		else:
+			var spans: Array = [[-1.5, 0.9], [0.0, 0.9], [1.5, 0.9]] if mid.x < 0.0 else [[-1.1, 1.9], [1.1, 1.9]]
+			for sp: Array in spans:
+				var x: float = sp[0]
+				var w: float = sp[1]
+				var col := GLASS if rnd(int(x * 10.0) + 40, 7) < 0.6 else GLASS_DARK
+				opening(t, x - w * 0.5, x + w * 0.5, SIDE_SILL, SIDE_SILL + SIDE_WIN_H, col, 1 if w > 1.0 else 0)
 		var sn := maxi(1, roundi(length / PORCH_SEAM))
 		for k in range(1, sn):
 			var x := -length * 0.5 + length * k / sn
@@ -417,6 +452,81 @@ class Hall:
 			var yb := soffit_y(Vector2(pw.x, pw.z))
 			var h := PORCH_TOP - yb
 			fine.box(Vector3(x, yb + h * 0.5, JOINT_Z), Vector3(0.03, h, 0.01), SEAM, t, true)
+
+	## One side of the portico (edge j of the offset ring; edge 0 starts at the back, edge 2 at the front).
+	## The vestibule part runs from the ground to the roof and is solid; the colonnade part is open below the soffit.
+	func side_walls(o: PackedVector2Array, j: int) -> void:
+		var a: Vector2 = o[j]
+		var e: Vector2 = o[(j + 1) % o.size()]
+		var length := a.distance_to(e)
+		var nrm := frame(a, e).basis.z
+		var k := TAMBOUR / depth
+		var closed := Vector2(0.0, k * length) if j == 0 else Vector2((1.0 - k) * length, length)
+		var open := Vector2(k * length, length) if j == 0 else Vector2(0.0, (1.0 - k) * length)
+		var p0 := a.lerp(e, closed.x / length)
+		var p1 := a.lerp(e, closed.y / length)
+		var q := [v3(p0, 0.0), v3(p1, 0.0), v3(p1, PORCH_TOP), v3(p0, PORCH_TOP)]
+		b.quad(q[0], q[1], q[2], q[3], nrm, WALL)
+		solid.quad(q[0], q[1], q[2], q[3], nrm, WALL)
+		strip_piece(a, e, length, Vector2(soffit_y(a), soffit_y(e)), PORCH_TOP, open.x, open.y, nrm, WALL)
+		if j == 2:
+			# dark plinth along the vestibule side, under the grille, as on the main block (a hair proud of the wall)
+			var n2 := Vector2(nrm.x, nrm.z) * 0.01
+			strip_piece(a + n2, e + n2, length, Vector2(0.0, 0.0), PLINTH_H, closed.x, closed.y, nrm, PLINTH)
+
+	## Horizontal joints of the portico: front and both sides, above the soffit.
+	func porch_seams(pb: PackedVector2Array) -> void:
+		for y: float in [9.0, 12.9]:   # above and below the three-line title, which sits between 10.5 and 12.1
+			fine.box(Vector3(0.0, y, JOINT_Z), Vector3(2.0 * half, 0.03, 0.01), SEAM, fr, true)
+			for j in [0, 2]:
+				var a: Vector2 = pb[j]
+				var e: Vector2 = pb[j + 1]
+				fine.box(Vector3(0.0, y, JOINT_Z), Vector3(a.distance_to(e), 0.03, 0.01), SEAM, frame(a, e), true)
+
+	## Vestibule: front wall at TAMBOUR with a glass door (2.5 m wide, passable), two blue plates, and the grille
+	## on the south side of the vestibule (the side with the +Z normal, edge 2).
+	func vestibule(pb: PackedVector2Array) -> void:
+		var zt := -TAMBOUR
+		var k := TAMBOUR / depth
+		var half_back := 0.5 * pb[0].distance_to(pb[3])
+		var ht := lerpf(half, half_back, k) + CLAD
+		var yt := lerpf(SOFFIT_FRONT, SOFFIT_BACK, k)
+		var zc := zt - 0.1   # the wall is 0.2 m thick, behind the face at zt
+		for s: float in [-1.0, 1.0]:
+			var x0 := DOOR_X if s > 0.0 else -ht
+			var x1 := ht if s > 0.0 else -DOOR_X
+			_wall_box(Vector3((x0 + x1) * 0.5, yt * 0.5, zc), Vector3(x1 - x0, yt, 0.2))
+		_wall_box(Vector3(0.0, (DOOR_TOP + yt) * 0.5, zc), Vector3(2.0 * DOOR_X, yt - DOOR_TOP, 0.2))
+		# vertical joints of the vestibule wall, as on the portico front, skipping the door
+		var sn := roundi(2.0 * half / PORCH_SEAM)
+		for k2 in range(1, sn):
+			var jx := -half + 2.0 * half * k2 / sn
+			if absf(jx) > DOOR_X + 0.1:
+				fine.box(Vector3(jx, yt * 0.5, zt + 0.005), Vector3(0.03, yt, 0.01), SEAM, fr, true)
+		var door := fr * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, zt))
+		opening(door, -DOOR_X, DOOR_X, 0.0, DOOR_TOP, GLASS_DARK, 1)
+		fine.box(Vector3(0.0, 2.9, FRAME_Z), Vector3(2.0 * DOOR_X, 0.05, 0.04), FRAME, door, true)
+		# two vertical blue plates on the front faces of the middle pillars, 1.3-1.9 m up
+		for s: float in [-1.0, 1.0]:
+			b.box(Vector3(s * PILLAR_IN, 1.6, CLAD + 0.012), Vector3(0.39, 0.6, 0.02), BLUE_PLATE, fr, false)
+		# small black lights 3.8 m up: on the four pillars and on the vestibule wall beside the door
+		for lx: float in [-half + PILLAR_W * 0.5, -PILLAR_IN, PILLAR_IN, half - PILLAR_W * 0.5]:
+			b.box(Vector3(lx, 3.8, CLAD + 0.04), Vector3(0.12, 0.16, 0.08), INK, fr, false)
+		for s: float in [-1.0, 1.0]:
+			b.box(Vector3(s * 3.2, 3.8, zt + 0.03), Vector3(0.12, 0.16, 0.08), INK, fr, false)
+		# grille: 4 m by 2.6 m with seven slats, against the main wall (2.2 m from it) on the south side of the vestibule
+		var a: Vector2 = pb[2]
+		var e: Vector2 = pb[3]
+		var c := a.lerp(e, 1.0 - 2.2 / depth)
+		var xf := Transform3D(frame(a, e).basis, Vector3(c.x, 0.0, c.y))
+		fine.box(Vector3(0.0, 3.1, CLAD + 0.03), Vector3(4.0, 2.6, 0.04), GRILLE, xf, true)
+		for i in 7:
+			fine.box(Vector3(0.0, 2.0 + 0.4 * i, CLAD + 0.06), Vector3(3.9, 0.05, 0.03), GRILL_BAR, xf, true)
+
+	## Solid wall box of the vestibule: drawn and collides.
+	func _wall_box(c: Vector3, s: Vector3) -> void:
+		b.box(c, s, WALL, fr, false)
+		solid.box(c, s, WALL, fr, false)
 
 	## Vertical joints on the portico front.
 	func porch_joints() -> void:
@@ -454,24 +564,26 @@ class Hall:
 		# N*: white letter with dark sides, 0.2 m proud of the cladding.
 		var x0 := N_X - N_W * 0.5
 		var x1 := N_X + N_W * 0.5
-		var yb := SIGN_Y - N_H * 0.5
-		var yt := SIGN_Y + N_H * 0.5
+		var yb := N_Y - N_H * 0.5
+		var yt := N_Y + N_H * 0.5
 		var h := STROKE * 0.5
-		stroke(Vector2(x0 + h, yb), Vector2(x0 + h, yt), STROKE)
-		stroke(Vector2(x1 - h, yb), Vector2(x1 - h, yt), STROKE)
-		stroke(Vector2(x0 + h, yt), Vector2(x1 - h, yb), STROKE)
+		stroke(Vector2(x0 + h, yb), Vector2(x0 + h, yt), STROKE, CREAM)
+		stroke(Vector2(x1 - h, yb), Vector2(x1 - h, yt), STROKE, CREAM)
+		stroke(Vector2(x0 + h, yt), Vector2(x1 - h, yb), STROKE, CREAM)
 		var sc := Vector2(x1 + 0.42, yt + 0.02)
 		for k in 5:
 			var ang := PI * 0.5 + TAU * k / 5.0
-			stroke(sc, sc + Vector2(cos(ang), sin(ang)) * RAY_L, RAY_W)
-		# Title: 0.7 m lines, from 1 m right of the N's star (about 7.4 m long), readable from 40 m.
+			stroke(sc, sc + Vector2(cos(ang), sin(ang)) * RAY_L, RAY_W, CREAM)
+		# Title: 0.7 m lines, 4.8 m wide, left-aligned from 1 m right of the N (its origin is the left edge).
 		var lab: Label3D = world._sign_label(TITLE, TITLE_H, TITLE_W, INK, 3, 0.0055)
-		lab.outline_size = 6
+		lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		lab.line_spacing = 33.0      # airy lines, as on the photo
+		lab.outline_size = 8         # heavier letters
 		lab.outline_modulate = INK
-		place(lab, fr * Transform3D(Basis.IDENTITY, Vector3(x1 + 1.0 + TITLE_W * 0.5, SIGN_Y, CLAD + 0.01)))
+		place(lab, fr * Transform3D(Basis.IDENTITY, Vector3(x1 + 1.0, TITLE_Y, CLAD + 0.01)))
 
 	## One flat letter stroke from p to q in the front plane: a dark body and a white face in front of it.
-	func stroke(p: Vector2, q: Vector2, w: float) -> void:
+	func stroke(p: Vector2, q: Vector2, w: float, face := WHITE) -> void:
 		var d := q - p
 		var c := (p + q) * 0.5
 		var body := fr * Transform3D(Basis(Vector3.BACK, d.angle()), Vector3(c.x, c.y, CLAD + LETTER_D * 0.5))
@@ -479,7 +591,7 @@ class Hall:
 		var nrm := Vector2(-d.y, d.x).normalized() * w * 0.5
 		var z := CLAD + LETTER_D + 0.004
 		b.quad(fr * Vector3(p.x + nrm.x, p.y + nrm.y, z), fr * Vector3(q.x + nrm.x, q.y + nrm.y, z),
-			fr * Vector3(q.x - nrm.x, q.y - nrm.y, z), fr * Vector3(p.x - nrm.x, p.y - nrm.y, z), fr.basis.z, WHITE)
+			fr * Vector3(q.x - nrm.x, q.y - nrm.y, z), fr * Vector3(p.x - nrm.x, p.y - nrm.y, z), fr.basis.z, face)
 
 	func place(node: Node3D, xf: Transform3D) -> void:
 		node.transform = Transform3D(xf.basis, xf.origin - root.position)
@@ -503,7 +615,7 @@ class Hall:
 		b.cyl(base, 0.07, 0.06, 6.5, 6, POLE, true, fr)
 		solid.cyl(base, 0.07, 0.06, 6.5, 6, POLE, true, fr)
 		b.box(Vector3(lx - sgn * 1.1, 6.35, LAMP_Z), Vector3(2.2, 0.1, 0.12), POLE, fr, false)
-		b.box(Vector3(lx - sgn * 2.1, 6.2, LAMP_Z), Vector3(0.7, 0.14, 0.3), WHITE, fr, false)
+		b.box(Vector3(lx - sgn * 2.1, 6.2, LAMP_Z), Vector3(0.7, 0.14, 0.3), INK, fr, false)   # black fitting
 
 	## Snowy roof with a glass pyramid skylight 16 x 11 m at the curb, SKY_RISE m high.
 	func skylight(pa: PackedVector2Array) -> void:

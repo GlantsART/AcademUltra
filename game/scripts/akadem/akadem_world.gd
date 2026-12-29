@@ -81,6 +81,7 @@ const GF_SHOP := 1    # ground floor shop front, as in facade.gdshader
 const GF_BLANK := 3   # ground floor without windows, as in facade.gdshader
 const S_MODERN := 12  # style number, as in facade.gdshader
 const S_BLANK := 10   # plain wall, no windows: gable ends (_gables)
+const NGU_BLANK_SHELL := ["w463266525"] # old NGU front: ngu_fronts.gd draws the windows, see _blank_codes
 const ENT_DEPTH := 3.6  # how far an entrance reaches out of the wall with its porch, m
 const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75, 5: 1.55}   # half width of each entrance kit's canopy, m
 
@@ -798,7 +799,12 @@ func _build_buildings() -> void:
 					outer.append(pts[int(i)])
 			# (in the game: any area inside the outer wall, so the houses of the forest strip are solid too)
 			near = not Geometry2D.intersect_polygons(outer, wall_ring()).is_empty()
-		_facade(g["play"] if near else g["far"], b, pts, o)
+		# ngu_fronts.gd draws the old front itself: its procedural walls are blank, collision and nav are unchanged.
+		var shell: Dictionary = b
+		if String(b.get("osm", "")) in NGU_BLANK_SHELL:
+			shell = b.duplicate()
+			shell["ws"] = _blank_codes(b)
+		_facade(g["play"] if near else g["far"], shell, pts, o)
 		_gables(g["play"] if near else g["far"], b, o)
 		g["n_play" if near else "n_far"] += 1
 		if near and game_mode:
@@ -840,6 +846,17 @@ func _build_buildings() -> void:
 		mi.extra_cull_margin = 2.0
 		root.add_child(mi)
 		chunks.append(root)
+
+
+## One S_BLANK code per ring vertex: a plain wall with no windows, for the parts listed in NGU_BLANK_SHELL.
+func _blank_codes(b: Dictionary) -> Array:
+	var codes := []
+	for ring: Array in b.get("rings", []):
+		var row := []
+		row.resize(ring.size())
+		row.fill(S_BLANK)
+		codes.append(row)
+	return codes
 
 
 func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3) -> void:

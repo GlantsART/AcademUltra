@@ -3,9 +3,10 @@ extends RefCounted
 ## the chunk of its own OSM part, including the collision, signs and roof ornaments.
 const FINISH := preload("res://scripts/akadem/ngu_finish.gdshader")
 const CORNER := preload("res://scripts/akadem/ngu_corner.gd") # the glass bay, entrance 2 and lattice dome at the yard corner
+const PASSAGES := preload("res://scripts/akadem/ngu_passages.gd")
 const OLD_FRONT := "w463266525" # four-storey street block, linked to ngu_main by the raised passage
 const COURT := "w474129844"     # back of the courtyard, under the smaller dome
-const VESTIBULE := "w474129854"
+const VESTIBULE := PASSAGES.VESTIBULE_OSM
 const CANOPY := "w474129856"
 const CREAM := Color("e4d7bb")
 const WHITE := Color("eae7e0")
@@ -17,12 +18,45 @@ const STEEL := Color("b5bec5")
 const BRONZE := Color("8d7959")
 const GLASS := Color("627788")
 const OLIVE := Color("a4ac59")
+const TOWER_SAND := Color("e6ca96")
+const TOWER_BROWN := Color("756658")
+const TOWER_GOLD := Color("c4a43e")
+const TOWER_IVORY := Color("e2e1d9")
+const TOWER_BELT_TOP := 33.23
+const DOME_FORE := 4.55 # stretch only the front half over the gallery
 const FLAG := [SNOW, Color("254cb5"), Color("ce3832")] # stripes of the flag, top to bottom
 const STAIR_POINTS := [Vector2(-458.4, -273.94), Vector2(-470.42, -253.7)] # yard walls with a stair strip (north, west)
 # Corner ends of the two yard walls that meet the yard corner (north wing, west wing): their ground floor is smooth
 # cladding up to the end of the entrance canopy.
 const WING_ENDS := [Vector2(-472.68, -269.62), Vector2(-474.27, -266.45)]
 const TITLE := "НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ УНИВЕРСИТЕТ"
+# Old front (OLD_FRONT) finish from the photos of 29.12: warm light walls, dark panel plinth, light cornice.
+const OLD_WALL := Color("f1e1c6")
+const OLD_WALL_LIGHT := Color("efe6d4")
+const OLD_BLOCK := Color("eedcc0")  # painted blocks of the corner and the side
+const OLD_BRICK := Color("e9dbc2")  # small brick of the wing
+const OLD_RIB := Color("d4d0c2")    # ribbed bands between the storeys
+const OLD_PLINTH := Color("29313c")
+const OLD_CORNICE := Color("e9e6da")
+const OLD_CAP := Color("6d7479")
+const OLD_FRAME := Color("f3f3ed")
+const OLD_TURQ := Color("8fc4bd")
+const OLD_PIPE := Color("a9b9bf")
+const OLD_RAIL := Color("cdd3d4")
+const OLD_SHUTTER := Color("f5f8fa")
+const OLD_AC := Color("344241")
+const OLD_AC_LIGHT := Color("e6ebec")
+const OLD_CANOPY := Color("252e38")
+const PLINTH_TOP := 1.15   # dark plinth, metres
+const CORNICE_H := 0.84
+const ROW_LOW := 1.28      # first storey glass: sill height
+const ROW_MID := 4.48      # second storey glass
+const ROW_BAND := 7.68     # blind band with thin frames
+const ROW_TOP := 8.8       # tall turquoise glass up to the cornice
+const PAIR_STEP := 1.64    # narrow windows of a pair, centre to centre
+const NARROW := 1.15
+const OLD_KIT_DOOR := Vector2(-294.84, -228.37) # typical entrance on the corner wall: replaced by a window
+const OLD_NAME_SIGN := Vector2(-295.93, -231.67) # its plate "Главный корпус"
 
 # UV counts panels. UV2.x selects the surface treatment in ngu_finish.gdshader.
 enum { SOLID, TILE, OLD_WINDOW, WINDOW, CURTAIN, LOUVRE, STAINED, DOME }
@@ -53,6 +87,7 @@ var tower_door := Vector3.ZERO
 var edges := {} # directed pair of shared OSM vertices -> vertical extent
 var arches := {} # directed edges of the parts over a passage (ngu_passages.gd)
 var doors: Array[Vector3] = [] # entrances drawn on a wall line (world space, on the wall, not offset)
+var courtyard_doors := {} # index in doors -> number (empty for unnumbered doors)
 var wall_doors: Array[Vector2] = [] # new doors on the wall being drawn: (local x, index in doors)
 var drawn_doors: Array[int] = [] # indices of doors that _windows has drawn
 var stair_at := -1.0 # fraction along the wall of a full-height glass stair strip (-1: none), see _windows
@@ -61,13 +96,17 @@ var joint := false # the wall edge meets a neighbour part of the same base, so t
 var zones: Array[Vector2] = [] # local x ranges of ground-floor entrances on this wall: smooth cladding, no glass
 var corner_zone := Vector2.ZERO # the same for the canopy reach on a yard wall at the corner (see _corner_zone)
 var anchor_hits := {} # points of STAIR_POINTS and WING_ENDS that matched a wall (build warns about the rest)
+var front_palette := false # the old front's palette in _windows (OLD_FRONT only)
+var mat: ShaderMaterial # the finish shader, one for the whole build
 var corner_built := false # the yard corner (CORNER) was built on the platform's dome
 # Inside kit doors on joints between parts (invisible). The first two move to the outer or courtyard wall
 # as university entrances; the rest are removed, the big south and east entrances already serve those sides.
 const MOVED_DOORS := [Vector2(-432.7, -292.53), Vector2(-476.38, -235.7)]
 const REMOVED_DOORS := [Vector2(-409.35, -294.44), Vector2(-366.07, -289.7), Vector2(-432.81, -166.62)]
-# Courtyard doors of the west, north and south wings, at least two bays from the arches.
-const EXTRA_DOORS := [Vector2(-466.3, -240.1), Vector2(-428.0, -283.0), Vector2(-440.0, -185.0)]
+# Courtyard doors [point on wall, sign]; entrance 2 is built on the glass bay.
+const COURTYARD_DOORS := [[Vector2(-466.31, -240.10), ""], [Vector2(-428.04, -283.15), ""],
+	[Vector2(-447.04, -176.28), "1"], [Vector2(-382.51, -296.94), "3"]]
+const COURTYARD_HALF := 5.5
 const DOOR_W := 3.6 # four-leaf glass door
 const VEST_GAP := 1.8 # from the back of the tower's vestibule to the tower
 
@@ -92,6 +131,8 @@ func build(map: AkademWorld) -> void:
 				tower_axis = _edge(points[0], points[1]).basis.z
 	if parts.is_empty():
 		return
+	mat = ShaderMaterial.new()
+	mat.shader = FINISH
 	_relocate_entrances(segs)
 	# Remove only the two placeholder kits and their boards before the generic
 	# detail pass. The original spawn coordinates are independent of these lists.
@@ -118,8 +159,6 @@ func build(map: AkademWorld) -> void:
 			push_warning("NGU: no yard wall through %s, so its stair strip or ground-floor zone is missing" % p)
 	while world.domes.has(null):
 		world.domes.erase(null)
-	var mat := ShaderMaterial.new()
-	mat.shader = FINISH
 	for group: Batch in batches.values():
 		for builder: AkademKit.Builder in [group.skin, group.supports, group.trim, group.far]:
 			if not builder.count:
@@ -206,7 +245,7 @@ func _part(part: Dictionary) -> void:
 	if base == 18 and top < 22:
 		wall = _edge(pts[1], pts[2])
 		wall.origin = Vector3(centre.x, 0, centre.y) - batch.root.position
-		_pyramid(Vector3.ZERO, top + 0.04, 2.05, 1.29)
+		_pyramid(Vector3.ZERO, top + 0.04, 0.85, 0.60)
 	for ring: Array in part.rings:
 		for i in ring.size():
 			var a := pts[int(ring[i])]
@@ -228,9 +267,10 @@ func _part(part: Dictionary) -> void:
 			corner_zone = _corner_zone(a, end)
 			_find_entrances(side_door)
 			wall.origin -= batch.root.position
-			if part.key == "ngu_main" or osm == OLD_FRONT:
-				var street := osm == OLD_FRONT and width > 40 and wall.basis.z.z > 0.9
-				_windows(true, street, side_door)
+			if osm == OLD_FRONT:
+				_old_front(i)
+			elif part.key == "ngu_main":
+				_windows(true, false, side_door)
 			elif base == 3.0 or top < 5.0:
 				_gallery()
 			elif top > 29.0:
@@ -288,25 +328,39 @@ func _corner_zone(a: Vector2, e: Vector2) -> Vector2:
 
 
 func _relocate_entrances(segs: Array) -> void:
+	# The typical entrance of the corner wall and its plate go; the spawn point stays in game.spots.
+	for e: Array in world.data.entrances.duplicate():
+		if int(e[4]) == 1 and Vector2(e[0], e[1]).distance_to(OLD_KIT_DOOR) < 0.05:
+			world.data.entrances.erase(e)
+	for sign: Dictionary in world.data.signs.duplicate():
+		if sign.kind == "name" and Vector2(sign.p[0], sign.p[1]).distance_to(OLD_NAME_SIGN) < 0.5:
+			world.data.signs.erase(sign)
 	# Drop the kit doors on the inside joints; the entrances below are drawn by _windows.
 	for e: Array in world.data.entrances.duplicate():
 		var p := Vector2(e[0], e[1])
 		if int(e[4]) == 1 and (MOVED_DOORS.any(func(q: Vector2) -> bool: return p.distance_to(q) < 0.05)
 				or REMOVED_DOORS.any(func(q: Vector2) -> bool: return p.distance_to(q) < 0.05)):
 			world.data.entrances.erase(e)
-	for p: Vector2 in MOVED_DOORS + EXTRA_DOORS:
+	for p: Vector2 in MOVED_DOORS:
 		_place_door(p, segs)
+	for entry: Array in COURTYARD_DOORS:
+		var i := doors.size()
+		_place_door(entry[0], segs, COURTYARD_HALF)
+		if doors.size() > i:
+			courtyard_doors[i] = entry[1]
+	# Two snow bushes that would grow through the outer wing of entrance 3.
+	world._clear.append(Vector3(-379.01, -295.91, 0.20))
+	world._clear.append(Vector3(-378.29, -295.10, 0.20))
 
 
-## Puts an entrance on the free wall nearest to p (no neighbour, at least 5.5 m long, drawn by _windows), at least
-## 2.6 m from its ends.
-func _place_door(p: Vector2, segs: Array) -> void:
+## Puts an entrance on the nearest free wall drawn by _windows, leaving room on both sides of its centre.
+func _place_door(p: Vector2, segs: Array, clearance := 2.6) -> void:
 	var best := []
 	var best_d := INF
 	for s: Array in segs:
 		var a: Vector2 = s[0]
 		var end: Vector2 = s[1]
-		if float(s[2]) != 0.0 or not bool(s[3]) or a.distance_to(end) < 5.5 or edges.has(Rect2(end, a - end)):
+		if float(s[2]) != 0.0 or not bool(s[3]) or a.distance_to(end) < maxf(5.5, 2 * clearance) or edges.has(Rect2(end, a - end)):
 			continue
 		var d := Geometry2D.get_closest_point_to_segment(p, a, end).distance_to(p)
 		if d < best_d:
@@ -318,7 +372,7 @@ func _place_door(p: Vector2, segs: Array) -> void:
 	var a: Vector2 = best[0]
 	var end: Vector2 = best[1]
 	var u := (end - a).normalized()
-	var t := clampf((p - a).dot(u), 2.6, a.distance_to(end) - 2.6)
+	var t := clampf((p - a).dot(u), clearance, a.distance_to(end) - clearance)
 	var at := Vector3(a.x, 0, a.y) + Vector3(u.x, 0, u.y) * t
 	doors.append(at)
 
@@ -364,7 +418,8 @@ func _find_entrances(side_door: bool) -> void:
 		var lp := wall.affine_inverse() * doors[i]
 		if absf(lp.z) < 0.05 and absf(lp.x) < width * 0.5:
 			wall_doors.append(Vector2(lp.x, i))
-			zones.append(Vector2(lp.x - 2.2, lp.x + 2.2))
+			var half := COURTYARD_HALF if courtyard_doors.has(i) else 2.2
+			zones.append(Vector2(lp.x - half, lp.x + half))
 	for e: Array in world.data.entrances:
 		var lp := wall.affine_inverse() * Vector3(e[0], 0, e[1])
 		var half := float(AkademWorld.ENT_HALF.get(int(e[4]), 1.5)) + 0.7 # canopy half width plus glass beside its columns
@@ -437,8 +492,9 @@ func _cap(col: Color, depth := 0.54) -> void:
 
 
 func _windows(old: bool, street: bool, side_door: bool) -> void:
-	var stone := CREAM if old else WHITE
+	var stone := (OLD_WALL if front_palette else CREAM) if old else WHITE
 	var frames := OLD_WINDOW if old else WINDOW
+	var gran := OLD_PLINTH if front_palette else GRANITE
 	var bays := 16 if street else maxi(1, roundi(width / (2.87 if old else 2.56)))
 	if side_door:
 		bays = 8
@@ -492,9 +548,9 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		from = r.y
 	spans.append(Vector2(from, width * 0.5))
 	for sp: Vector2 in spans:
-		_box((sp.x + sp.y) * 0.5, (foot + base + band) * 0.5, z * 0.5, sp.y - sp.x, base + band - foot, z, GRANITE)
-	_box(0, top - cornice * 0.5, z * 0.5, width, cornice, z, GRANITE if old else WHITE)
-	_cap(GRANITE if old else STEEL, 0.88 if old else 0.58)
+		_box((sp.x + sp.y) * 0.5, (foot + base + band) * 0.5, z * 0.5, sp.y - sp.x, base + band - foot, z, gran)
+	_box(0, top - cornice * 0.5, z * 0.5, width, cornice, z, (OLD_CORNICE if front_palette else GRANITE) if old else WHITE)
+	_cap((OLD_CAP if front_palette else GRANITE) if old else STEEL, 0.88 if old else 0.58)
 	if old:
 		_box(0, top - cornice, 0.15, width, 0.1, 0.35, WHITE)
 		if width > 9:
@@ -502,7 +558,10 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 	# Continuous jamb strips and horizontal spandrels form real openings;
 	# the glass sits just in front of the original procedural wall.
 	var height := rise * floors
-	for i in bays + 1:
+	if front_palette:
+		# One flat stone face behind the glass: the window rhythm stays in the glass, the piers are not drawn.
+		_face(0, y0, 0.06, width, top - cornice - y0, stone, TILE, _seam(width, top - cornice - y0, 0.5, 0.2))
+	for i in (0 if front_palette else bays + 1):
 		var edge := i == 0 or i == bays
 		var w := gap * 0.5 if edge else gap
 		var x := pitch * i - width * 0.5
@@ -530,23 +589,25 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		var sill_low := low_edge if j == first else y
 		for i in bays:
 			var x := (i + 0.5) * pitch - width * 0.5
-			if (j == 0 and zb[i]) or i == stair_bay:
+			# On the old front no window comes within 0.8 m of a corner.
+			if (j == 0 and zb[i]) or i == stair_bay or (front_palette and absf(x) + glass_w * 0.5 > width * 0.5 - 0.8):
 				continue  # the entrance zone: smooth cladding and the doors instead of windows; the stair strip below
 			var blind := (old and (i + 3 * j) % 11 == 0)
 			var sill := gy - sill_low
-			if sill > 0.001:
+			if not front_palette and sill > 0.001:
 				_face(x, sill_low, z, glass_w, sill, stone, LOUVRE if old else TILE, Vector2(glass_w, sill))
-			_face(x, y + dy + h, z, glass_w, rise - dy - h, stone, TILE, Vector2(glass_w, rise - dy - h))
-			_face(x, gy, 0.055, glass_w, gh, Color("aaa99a") if blind else GLASS, frames)
-			if street:
+			if not front_palette:
+				_face(x, y + dy + h, z, glass_w, rise - dy - h, stone, TILE, Vector2(glass_w, rise - dy - h))
+			_face(x, gy, 0.11 if front_palette else 0.055, glass_w, gh, Color("aaa99a") if blind else GLASS, frames)
+			if street and not front_palette:
 				_box(x, gy - 0.04, z + 0.025, glass_w + 0.09, 0.08, 0.18, WHITE)
-			for k in 2:
+			for k in (0 if front_palette else 2):
 				var at := wall * Vector3(x - glass_w * 0.5, gy + k * gh, 0.05)
 				var right := wall.basis.x * glass_w
 				var out := wall.basis.z * (z - 0.05)
 				b.quad(at, at + right, at + right + out, at + out, Vector3.UP if k == 0 else Vector3.DOWN,
 					WHITE if k == 0 else GRANITE)
-			if street and j > 0 and (i + j * 3) % 5 == 0:
+			if street and not front_palette and j > 0 and (i + j * 3) % 5 == 0:
 				_box(x + 1.15, y + 0.04, 0.47, 0.71, 0.51, 0.35, WHITE)
 				batch.trim.cyl(Vector3.ZERO, 0.19, 0.19, 0.025, 10, GRANITE, true,
 					wall * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(x + 1.05, y + 0.04, 0.64)))
@@ -554,12 +615,19 @@ func _windows(old: bool, street: bool, side_door: bool) -> void:
 		# Stair tower: one glass strip from the foot to the cornice, in the bay where the windows would be.
 		var sy := top - cornice
 		_face((stair_bay + 0.5) * pitch - width * 0.5, y0, 0.055, glass_w, sy - y0, GLASS, CURTAIN, Vector2(1, roundi((sy - y0) / 1.6)))
-	for r: Vector2 in runs:
+	for r: Vector2 in ([] if front_palette else runs):
 		var top_zone := y0 + rise
 		_box((r.x + r.y) * 0.5, (foot + top_zone) * 0.5, z * 0.5, r.y - r.x, top_zone - foot, z, stone)
 	for d: Vector2 in wall_doors:
-		drawn_doors.append(int(d.y))
-		_entrance(d.x, z)
+		var i := int(d.y)
+		drawn_doors.append(i)
+		if courtyard_doors.has(i):
+			var original := wall
+			wall.origin += wall.basis.x * d.x
+			CORNER.new().entrance(self, COURTYARD_HALF, courtyard_doors[i])
+			wall = original
+		else:
+			_entrance(d.x, z)
 	if street or side_door:
 		_old_entry(street)
 
@@ -651,30 +719,40 @@ func _glazed_block() -> void:
 	_curtain(base, top - 3.1, 0.23, 10)
 	for side in [-1.0, 1.0]:
 		_box(side * (width * 0.5 - 0.035), (base + top - 3.1) * 0.5, 0.13, 0.07, top - base - 3.1, 0.28, CHARCOAL)
-	_box(0, top - 1.55, 0.14, width, 3.1, 0.28, GRANITE)
+	var stone := TOWER_BROWN if wall.basis.z.dot(tower_axis) > 0.96 else GRANITE
+	_box(0, top - 1.55, 0.14, width, 3.1, 0.28, stone)
 	for i in 4:
 		_face((i - 1.5) * width * 0.235, top - 2.06, 0.31, 1.17, 1.07, GLASS, WINDOW)
 	_cap(STEEL, 0.65)
 
 
 func _tower() -> void:
-	if base > 10:
-		_glazed_block()
-		return
 	var facing := wall.basis.z.dot(tower_axis)
+	if base > 10:
+		if facing > 0.96:
+			_curtain(base, top, 0.23, 8)
+			_box(0, (top + TOWER_BELT_TOP) * 0.5, 0.12, width, TOWER_BELT_TOP - top, 0.28, TOWER_BROWN)
+			for i in 4:
+				_face((i - 1.5) * width * 0.235, top + 1.15, 0.27, 0.39, 0.66, CHARCOAL)
+		else:
+			_glazed_block()
+		return
 	var front := facing > 0.96 and width > 4.4 and width < 5
 	var back := facing < -0.96 and width > 9.5
 	var thickness := 0.55 if front else 0.24
 	var tint := GRANITE if width < 3 else SAND
+	if facing > 0.96:
+		tint = TOWER_BROWN if width < 3 else TOWER_SAND
+	var crest := TOWER_BROWN if facing > 0.96 else GRANITE
 	_box(0, 0.5, thickness * 0.5, width, 1.0, thickness, CHARCOAL)
-	_box(0, top - 1.82, thickness * 0.5, width, 3.64, thickness, GRANITE)
+	_box(0, top - 1.82, thickness * 0.5, width, 3.64, thickness, crest)
 	_face(0, 1, thickness, width, top - 4.64, tint, TILE, Vector2(width, top - 4.64))
 	for side in [-1.0, 1.0]:
 		var p := wall * Vector3(side * width * 0.5, 1, 0)
 		var up := Vector3.UP * (top - 4.64)
 		var out := wall.basis.z * thickness
 		b.quad(p, p + up, p + up + out, p + out, wall.basis.x * side, tint.darkened(0.08))
-	_cap(GRANITE, thickness * 2)
+	_cap(crest, thickness * 2)
 	# On each side the projecting stairwell has a tall gridded central strip.
 	if absf(facing) < 0.15 and width > 10 and width < 11:
 		_stairwell_glass()
@@ -794,20 +872,19 @@ func _old_entry(street: bool) -> void:
 
 
 func _vestibule(depth: float) -> void:
-	_box(0, 3.36, -depth * 0.5, width + 0.18, 6.72, depth + 0.18, CHARCOAL)
+	var roof := PASSAGES.VESTIBULE_TOP
+	_box(0, roof * 0.5, -depth * 0.5, width + 0.18, roof, depth + 0.18, CHARCOAL)
 	_doors(width, 0.22, 4)
-	_face(0, 3.87, 0.13, width, 2.84, GLASS, CURTAIN, Vector2(4, 3))
-	_pyramid(Vector3(0, 0, -depth * 0.5), 6.7, 2.24, 2.02)
 	# The way on into the tower, under the canopy slab: the vestibule stands 1.8 m off the glass wall.
 	var front := wall
-	_box(0, 1.67, -depth - VEST_GAP * 0.5, width, 3.34, VEST_GAP + 0.1, CHARCOAL)
+	_box(0, roof * 0.5, -depth - VEST_GAP * 0.5, width, roof, VEST_GAP + 0.1, CHARCOAL)
 	for side: float in [-1.0, 1.0]:
 		wall = front * Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(side * width * 0.5, 0, -depth - VEST_GAP * 0.5))
 		_face(-0.05 * side, 0.7, 0.03, VEST_GAP - 0.5, 2.4, GLASS, CURTAIN, Vector2(1, 2))
 	wall = front
 
 
-func _pyramid(offset: Vector3, y: float, half: float, h: float) -> void:
+func _pyramid(offset: Vector3, y: float, half: float, h: float, col := OLIVE) -> void:
 	var centre := wall * (offset + Vector3.UP * y)
 	var apex := centre + Vector3.UP * h
 	b.box(offset + Vector3.UP * (y - 0.06), Vector3(2 * half, 0.12, 2 * half), CHARCOAL, wall, false)
@@ -816,14 +893,8 @@ func _pyramid(offset: Vector3, y: float, half: float, h: float) -> void:
 		var p := centre + (axis.z - axis.x) * half
 		var q := centre + (axis.z + axis.x) * half
 		var n := (apex - p).cross(q - p).normalized()
-		b.tri(p, q, apex, -n, OLIVE)
-		for j in range(1, 6):
-			var a := p.lerp(q, j / 6.0)
-			var tip := p.lerp(q, 0.5).lerp(apex, 1.0 - absf(j - 3.0) / 3.0) + (a - (p + q) * 0.5)
-			_rib(a, tip, 0.045, CHARCOAL)
-		for j in 4:
-			_rib(p.lerp(apex, j * 0.25), q.lerp(apex, j * 0.25), 0.055, CHARCOAL)
-		_rib(p, apex, 0.08, BRONZE)
+		b.tri(p, q, apex, -n, col)
+		_rib(p, apex, 0.035, col.darkened(0.20))
 
 
 func _new_entry(w: float) -> void:
@@ -831,11 +902,12 @@ func _new_entry(w: float) -> void:
 	_box(0, 0.28, -2.25, w + 1.25, 0.56, 4.5, GRANITE)
 	_box(0, 3.92, -1.4, w + 1.08, 1.28, 3.1, CHARCOAL)
 	_box(0, 4.62, -1.4, w + 1.19, 0.13, 3.22, SNOW)
+	_pyramid(Vector3(0, 0, -1.40), 4.69, 1.5, 1.65, SNOW)
 	_label(TITLE.replace(" ", "\n"), 3.92, 0.19, w, 1.39)
 	for side in [-1.0, 1.0]:
 		_post(side * (w * 0.5 - 0.18), -0.46, 3.34, 0.4, GRANITE)
-		_box(side * (w * 0.5 + 0.3), 3.91, 0.18, 0.11, 1.25, 0.09, Color("31988b"))
 		_box(side * (w * 0.5 + 0.1), 0.89, -0.39, 0.42, 0.66, 1.86, GRANITE)
+	_box(-(w * 0.5 + 0.3), 3.91, 0.18, 0.11, 1.25, 0.09, Color("31988b"))
 
 
 ## A square bar from p to q. Into the trim builder unless another one is given (the corner roof: the far builder).
@@ -867,26 +939,44 @@ func _dome(centre: Vector2) -> void:
 		if d.flag:
 			b.cyl(c - Vector3.UP * 1.58, radius + 0.7, radius + 0.7, 0.32, 32, CHARCOAL)
 			for j in 12:
-				var at := c + Vector3.RIGHT.rotated(Vector3.UP, j * TAU / 12) * (radius + 0.15)
-				b.cyl(at - Vector3.UP * 3.6, 0.12, 0.12, 2.22, 6, CHARCOAL)
+				var direction := Vector3.RIGHT.rotated(Vector3.UP, j * TAU / 12)
+				var front := direction.dot(tower_axis) > 0.0
+				var column := _dome_direction(direction) if front else direction
+				var at := c + column * (radius + 0.10)
+				var bottoms := 3.98 if front else 3.6
+				b.cyl(at - Vector3.UP * bottoms, 0.12, 0.12, 3.70 if front else 2.22, 6, TOWER_BROWN if front else CHARCOAL)
 		for j in 32:
 			var a := Vector3.RIGHT.rotated(Vector3.UP, j * TAU / 32)
 			var e := Vector3.RIGHT.rotated(Vector3.UP, (j + 1) * TAU / 32)
+			var front: bool = d.flag and (a + e).dot(tower_axis) > 0.0
+			if d.flag:
+				a = _dome_direction(a)
+				e = _dome_direction(e)
 			var p := c + a * radius
 			var q := c + e * radius
-			var foot := c - Vector3.UP * (top - base)
-			_panel(foot + a * radius, p, q, foot + e * radius, col, DOME, Vector2(1, 2))
+			if front:
+				var drum := radius - 0.78
+				var sill := c - Vector3.UP * 4.14
+				var lintel := c - Vector3.UP * 1.45
+				var edge := Vector3.UP * 0.32
+				_panel(p - edge, p, q, q - edge, CHARCOAL, SOLID, Vector2.ONE)
+				b.tri(c - edge, p - edge, q - edge, Vector3.DOWN, CHARCOAL)
+				_panel(sill + a * drum, lintel + a * drum, lintel + e * drum, sill + e * drum, TOWER_GOLD, DOME, Vector2.ONE)
+			else:
+				var foot := c - Vector3.UP * (top - base)
+				_panel(foot + a * radius, p, q, foot + e * radius, col, DOME, Vector2(1, 2))
 			for k in range(1, 8):
 				var t := k * PI / 16
 				var up := c + Vector3.UP * sin(t) * h
 				var r := up + e * radius * cos(t)
 				var s := up + a * radius * cos(t)
-				_panel(p, s, r, q, col, DOME, Vector2.ONE, j % 3)
+				var panel := (TOWER_GOLD if k <= 2 else TOWER_IVORY) if front else col
+				_panel(p, s, r, q, panel, DOME, Vector2.ONE, j % 3)
 				if j % 2 == 0:
 					_rib(p, s, 0.085, BRONZE)
 				p = s
 				q = r
-			b.tri(p, q, c + Vector3.UP * h, Vector3.UP, BRONZE)
+			b.tri(p, q, c + Vector3.UP * h, Vector3.UP, TOWER_IVORY if front else BRONZE)
 		if d.flag:
 			var peak := c + Vector3.UP * h
 			b.cyl(peak, 0.075, 0.045, 4.36, 8, STEEL)
@@ -896,3 +986,308 @@ func _dome(centre: Vector2) -> void:
 			for j in 3:
 				b.box(peak + Vector3(-0.99, 4.02 - j * 0.43, 0), Vector3(2, 0.43, 0.035), FLAG[j], Transform3D.IDENTITY, false)
 		return
+
+
+func _dome_direction(radial: Vector3) -> Vector3:
+	return radial + tower_axis * (maxf(radial.dot(tower_axis), 0.0) * DOME_FORE / 6.27)
+
+
+# ---------------------------------------------------------------- old front (OLD_FRONT), photos of 29.12
+
+const CLAD := 0.06     # cladding plane, 6 cm in front of the wall (the typical wall of this part is drawn blank)
+const GLASS_Z := 0.11  # glass stands in front of the cladding
+const PROUD := 0.12    # plinth
+const EDGE_MIN := 0.8  # no window or glazing closer to a corner
+const KIND_SHUTTER := 9 # ngu_finish: roller shutter slats
+const KIND_RIB := 10    # ngu_finish: ribbed insert, horizontal grooves
+const KIND_LATTICE := 8 # ngu_finish: herringbone lattice
+const OLD_BLACK := Color("1d252e") # the two dark panes of the corner stair window
+const TALL_Y := 7.66    # tall turquoise panes start a metre above the second storey's sills
+const WING_ROWS := [1.3, 4.6, 7.9, 10.3] # wing sills; the first row is the roller shutter
+const WING_H := 1.5     # wing window height
+const WING_W := 2.0     # three-leaf wing window width
+const WING_PITCH := 3.4 # bay pitch of the wing
+const STAIR_STEPS := 5  # side entrance: steps up to the landing
+const STAIR_TREAD := 0.29
+
+
+## One face of the old front, by ring edge of the OSM part: 19 and 18 the corner, 17 blind, 0 the side entrance,
+## 1 the wing, 16 the street with the main entrance. Other edges keep the window rhythm of _windows.
+func _old_front(edge: int) -> void:
+	front_palette = true
+	var street := width > 40.0 and wall.basis.z.z > 0.9
+	match edge:
+		19:
+			# 2+1+2 narrow windows on the two lower storeys; no turquoise on this side, a framed blind wall above.
+			var bays := [Vector2(-3.4, 2), Vector2(0.0, 1), Vector2(3.5, 2)]
+			_old_corner(bays, bays, [], NAN)
+			_old_light_units([Vector2(-1.3, 5.3), Vector2(1.3, 5.3)])
+		18:
+			# Narrow pairs; the upper row has two framed pairs, two tall panes above them and the two-tier
+			# stair window at the far corner. Every window stays 0.8 m or more from a corner.
+			var lower := [Vector2(-6.9, 2), Vector2(-2.4, 2), Vector2(1.6, 2)]
+			var upper := [Vector2(-6.9, 2), Vector2(-2.4, 2)]
+			_old_corner(lower, upper, [Vector2(2.2, 2.8), Vector2(5.7, 2.8)], 8.2)
+			_old_light_units([Vector2(-4.65, 2.0), Vector2(-4.65, 5.3), Vector2(-0.4, 2.0), Vector2(-0.4, 5.3)])
+		17:
+			_old_blind()
+		0:
+			# One pair below, a big turquoise pane left of the upper pair's frame, the side entrance on the right.
+			_old_corner([Vector2(-2.25, 2)], [Vector2(2.3, 2)], [Vector2(-1.9, 3.4)], NAN)
+			_old_side_door(2.5)
+		1:
+			_old_wing()
+		_:
+			_windows(true, street, false)
+	_old_pipe()
+	_old_rail()
+	front_palette = false
+
+
+## UV counts that give a seam every px metres across and every py metres up (the TILE branch of ngu_finish).
+func _seam(w: float, h: float, px: float, py: float) -> Vector2:
+	return Vector2(w * 0.6667 / px, h * 0.3846 / py)
+
+
+## Thin box in the frame of the wall (chunk-local), no collision.
+func _trim(x: float, y: float, z: float, w: float, h: float, d: float, col: Color) -> void:
+	batch.trim.box(Vector3(x, y, z), Vector3(w, h, d), col, wall, false)
+
+
+func _old_plinth() -> void:
+	_face(0, 0.0, PROUD, width, PLINTH_TOP, OLD_PLINTH, TILE, _seam(width, PLINTH_TOP, 0.85, 0.4))
+	_trim(0, PLINTH_TOP, 0.1, width, 0.06, 0.16, OLD_CORNICE)
+
+
+func _old_cornice() -> void:
+	_box(0, top - CORNICE_H * 0.5, 0.22, width, CORNICE_H, 0.44, OLD_CORNICE)
+	_cap(OLD_CAP, 0.88)
+
+
+func _old_face() -> void:
+	var face_h := top - PLINTH_TOP - CORNICE_H
+	_face(0, PLINTH_TOP, CLAD, width, face_h, OLD_BLOCK, TILE, _seam(width, face_h, 0.5, 0.2))
+
+
+## Corner or side face: plinth, painted blocks, cornice; window groups per storey (Vector2(centre, count)); tall panes
+## (Vector2(centre, width)); stair window at x (NAN: none). Nothing reaches closer than EDGE_MIN to a corner.
+func _old_corner(ground: Array, upper: Array, tall: Array, stair: float) -> void:
+	_old_plinth()
+	_old_face()
+	_old_cornice()
+	for g: Vector2 in ground:
+		_old_pairs(g.x, int(g.y), ROW_LOW)
+	for g: Vector2 in upper:
+		_old_pairs(g.x, int(g.y), ROW_MID)
+		_old_ribs_under(g.x, int(g.y))
+		_old_frame_field(g.x, int(g.y))
+	for g: Vector2 in tall:
+		_old_tall(g.x, g.y)
+	if not is_nan(stair):
+		_old_stair(stair)
+
+
+func _old_blind() -> void:
+	_old_plinth()
+	_old_face()
+	_old_cornice()
+
+
+## Narrow windows as a pair, or single: sill under each.
+func _old_pairs(xc: float, count: int, yb: float) -> void:
+	for k in count:
+		var x := xc + (k - (count - 1) * 0.5) * PAIR_STEP
+		_face(x, yb, GLASS_Z, NARROW, 2.18, GLASS, OLD_WINDOW)
+		_trim(x, yb - 0.07, GLASS_Z * 0.5 + 0.02, NARROW + 0.16, 0.06, 0.22, OLD_CORNICE)
+
+
+## Short horizontal ribbed insert under a group of the second storey, in the wall colour.
+func _old_ribs_under(xc: float, count: int) -> void:
+	var gw := (count - 1) * PAIR_STEP + NARROW + 0.3
+	_face(xc, 3.6, CLAD + 0.03, gw, 0.8, OLD_BLOCK, KIND_RIB, Vector2(gw, 0.8))
+
+
+## Thin white rectangle around a group in the smooth band above the second storey.
+func _old_frame_field(xc: float, count: int) -> void:
+	var gw := (count - 1) * PAIR_STEP + NARROW + 0.3
+	var y0 := 6.9
+	var y1 := top - CORNICE_H - 0.35
+	var h := y1 - y0
+	var z := CLAD + 0.04
+	_trim(xc, y0, z, gw + 0.05, 0.05, 0.08, OLD_FRAME)
+	_trim(xc, y1, z, gw + 0.05, 0.05, 0.08, OLD_FRAME)
+	_trim(xc - gw * 0.5, (y0 + y1) * 0.5, z, 0.05, h, 0.08, OLD_FRAME)
+	_trim(xc + gw * 0.5, (y0 + y1) * 0.5, z, 0.05, h, 0.08, OLD_FRAME)
+
+
+## Tall turquoise pane from TALL_Y up to a margin under the cornice.
+func _old_tall(xc: float, w: float) -> void:
+	var y1 := top - CORNICE_H - 0.4
+	_face(xc, TALL_Y, GLASS_Z, w, y1 - TALL_Y, OLD_TURQ, DOME, Vector2(maxi(1, roundi(w / 1.1)), 4))
+
+
+## Vertical window in the far corner, 0.9 m wide: two tiers from the first storey to the cornice, each with two
+## dark panes, white mullions and rails, and a light lintel between the tiers.
+func _old_stair(x: float) -> void:
+	_old_stair_tier(x, ROW_LOW, 6.18)
+	_face(x, 6.18, CLAD, 0.9, 0.72, OLD_WALL_LIGHT, SOLID)
+	_old_stair_tier(x, 6.9, top - CORNICE_H - 0.4)
+
+
+func _old_stair_tier(x: float, y0: float, y1: float) -> void:
+	for dx: float in [-0.23, 0.23]:
+		_face(x + dx, y0, GLASS_Z, 0.42, y1 - y0, OLD_BLACK, CURTAIN, Vector2(1, 4))
+	var z := GLASS_Z + 0.03
+	_trim(x, y0 + 0.03, z, 0.9, 0.06, 0.08, OLD_FRAME)
+	_trim(x, y1 - 0.03, z, 0.9, 0.06, 0.08, OLD_FRAME)
+	_trim(x, (y0 + y1) * 0.5, z, 0.06, y1 - y0, 0.08, OLD_FRAME)
+
+
+## Side entrance at x on the wall: five granite steps to a landing; the collision is one wedge through the nosings
+## (walkable, no snagging on the treads); a dark door under a canopy with a raised front edge; dark rails.
+func _old_side_door(x: float) -> void:
+	var main := wall
+	wall = main * Transform3D(Basis.IDENTITY, Vector3(x, 0, 0))
+	_side_stair(2.4, 2.0)
+	_box(0, 1.35, 0.08, 1.5, 2.1, 0.16, CHARCOAL)
+	_face(-0.36, 0.62, 0.2, 0.66, 1.9, GLASS, CURTAIN, Vector2(1, 2))
+	_face(0.36, 0.62, 0.2, 0.66, 1.9, GLASS, CURTAIN, Vector2(1, 2))
+	_trim(0, 3.04, 1.0, 4.6, 0.26, 2.0, OLD_CANOPY)
+	_trim(0, 3.2, 1.0, 4.66, 0.06, 2.06, SNOW)
+	_trim(0, 3.25, 1.97, 4.66, 0.12, 0.06, OLD_CANOPY) # raised front edge of the canopy
+	for side: float in [-1.0, 1.0]:
+		_post(side * 2.1, 1.9, 2.9, 0.12, OLD_CANOPY)
+	wall = main
+
+
+## Height of the stair surface at depth z (the nosing line), from the first riser to the landing.
+func _nosing_y(z: float, depth: float, rise: float) -> float:
+	return clampf(rise + (depth - z) * (0.56 - rise) / (STAIR_TREAD * (STAIR_STEPS - 1)), rise, 0.56)
+
+
+## Treads drawn without collision; one convex wedge through the nosings as the collider on WORLD | NAV.
+func _side_stair(w: float, depth: float) -> void:
+	var rise := 0.56 / STAIR_STEPS
+	var hull := PackedVector3Array()
+	for i in STAIR_STEPS:
+		var d := depth - STAIR_TREAD * i
+		batch.trim.box(Vector3(0, rise * (i + 0.5), d * 0.5), Vector3(w, rise, d), GRANITE.lightened(i * 0.029), wall, false)
+		for side: float in [-1.0, 1.0]:
+			hull.append(Vector3(side * w * 0.5, rise * (i + 1), d))
+	for side: float in [-1.0, 1.0]:
+		var x := side * w * 0.5
+		hull.append_array([Vector3(x, 0.0, depth), Vector3(x, 0.0, CLAD), Vector3(x, 0.56, CLAD)])
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = hull
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	var body := StaticBody3D.new()
+	body.name = "OldSideStairs"
+	body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
+	body.transform = wall
+	body.add_child(collision)
+	batch.root.add_child(body)
+	# Dark rails 0.9 m above the nosings on both sides, posts at four depths; no collision.
+	for side: float in [-1.0, 1.0]:
+		var x := side * (w * 0.5 + 0.03)
+		for z: float in [depth - 0.05, 1.2, 0.5, 0.1]:
+			var y := _nosing_y(z, depth, rise)
+			_rib(wall * Vector3(x, y, z), wall * Vector3(x, y + 0.9, z), 0.035, OLD_CANOPY, batch.trim)
+		var y0 := _nosing_y(depth - 0.05, depth, rise)
+		var y1 := _nosing_y(0.1, depth, rise)
+		_rib(wall * Vector3(x, y0 + 0.9, depth - 0.05), wall * Vector3(x, y1 + 0.9, 0.1), 0.04, OLD_CANOPY, batch.trim)
+
+
+## The wing: fine painted brick in horizontal courses; eleven bays on WING_PITCH; a three-leaf window per bay on
+## four rows with white sills; the first row is a white roller shutter with a snow cap. Lattice units and two light
+## AC units sit in the gaps between the windows, on the wall.
+func _old_wing() -> void:
+	_old_plinth()
+	var face_h := top - PLINTH_TOP - CORNICE_H
+	_face(0, PLINTH_TOP, CLAD, width, face_h, OLD_BRICK, TILE, _seam(width, face_h, 1000.0, 0.0755))
+	_old_cornice()
+	var n := 11
+	var dark: Array[Transform3D] = []
+	var light: Array[Transform3D] = []
+	for i in n:
+		var x := (i - (n - 1) * 0.5) * WING_PITCH
+		_face(x, WING_ROWS[0], GLASS_Z + 0.01, WING_W, WING_H, OLD_SHUTTER, KIND_SHUTTER, Vector2(WING_W, WING_H))
+		_trim(x, WING_ROWS[0] + WING_H + 0.05, GLASS_Z + 0.07, WING_W + 0.1, 0.1, 0.22, SNOW)
+		for r in range(1, WING_ROWS.size()):
+			_old_leaves(x, WING_ROWS[r], WING_H)
+	for i in n - 1:
+		var gx := (i - (n - 1) * 0.5) * WING_PITCH + WING_PITCH * 0.5
+		if i % 2 == 0:
+			for r in [1, 2]:
+				dark.append(wall * Transform3D(Basis.IDENTITY.scaled(Vector3(0.4, 0.9, 1.0)), Vector3(gx, WING_ROWS[r] + 0.75, 0.22)))
+		if i == 2 or i == 7:
+			light.append(wall * Transform3D(Basis.IDENTITY, Vector3(gx, WING_ROWS[0] + 0.4, CLAD + 0.2)))
+	_old_lattice(dark)
+	_old_units(light, _unit_mesh(OLD_AC_LIGHT, Vector3(0.9, 0.6, 0.4), SOLID), "OldAcLight")
+
+
+## Three casements of light frames over a white sill; leaves 64 cm, a 3 cm gap between them.
+func _old_leaves(x: float, yb: float, h: float) -> void:
+	for dx: float in [-0.67, 0.0, 0.67]:
+		_face(x + dx, yb, GLASS_Z, 0.64, h, GLASS, OLD_WINDOW)
+	_trim(x, yb - 0.06, GLASS_Z + 0.1, WING_W + 0.2, 0.06, 0.24, OLD_FRAME)
+
+
+## Light AC units on the wall at the given (x, y) of the current face, the same MultiMesh way as the lattice.
+func _old_light_units(spots: Array) -> void:
+	var units: Array[Transform3D] = []
+	for s: Vector2 in spots:
+		units.append(wall * Transform3D(Basis.IDENTITY, Vector3(s.x, s.y, CLAD + 0.2)))
+	_old_units(units, _unit_mesh(OLD_AC_LIGHT, Vector3(0.9, 0.6, 0.4), SOLID), "OldAcLight")
+
+
+## Dark lattice units as one MultiMesh of the chunk, with the finish shader (herringbone front).
+func _old_lattice(units: Array[Transform3D]) -> void:
+	if units.is_empty():
+		return
+	_old_units(units, _unit_mesh(OLD_AC, Vector3(1.9, 0.8, 0.45), KIND_LATTICE), "OldLattice")
+
+
+func _old_units(units: Array[Transform3D], mesh: Mesh, node_name: String) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = units.size()
+	for k in units.size():
+		mm.set_instance_transform(k, units[k])
+	var node := MultiMeshInstance3D.new()
+	node.name = node_name
+	node.multimesh = mm
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.visibility_range_end = 120.0
+	batch.root.add_child(node)
+
+
+## One unit around the origin: a box, and when kind is KIND_LATTICE a herringbone front on it.
+func _unit_mesh(col: Color, size: Vector3, kind: int) -> ArrayMesh:
+	var saved := b
+	b = AkademKit.Builder.new()
+	var h := size * 0.5
+	if kind == KIND_LATTICE:
+		_panel(Vector3(-h.x, -h.y, h.z + 0.01), Vector3(-h.x, h.y, h.z + 0.01), Vector3(h.x, h.y, h.z + 0.01),
+			Vector3(h.x, -h.y, h.z + 0.01), col, kind, Vector2.ONE)
+	b.box(Vector3.ZERO, size, col)
+	var mesh := b.commit()
+	b = saved
+	return mesh
+
+
+## Downpipe 22 cm in from the wall's end at +x: its own light pipe, no collision.
+func _old_pipe() -> void:
+	batch.trim.cyl(Vector3.ZERO, 0.07, 0.07, top - 0.5, 6, OLD_PIPE, true,
+		wall * Transform3D(Basis.IDENTITY, Vector3(width * 0.5 - 0.22, 0.0, 0.14)))
+
+
+## Thin railing on the cornice edge: two rails and a post every 12 m, no collision.
+func _old_rail() -> void:
+	var n := maxi(1, roundi(width / 12.0))
+	_trim(0, top + 0.4, 0.42, width, 0.03, 0.03, OLD_RAIL)
+	_trim(0, top + 0.88, 0.42, width, 0.03, 0.03, OLD_RAIL)
+	for k in n + 1:
+		_trim(-width * 0.5 + width * k / n, top + 0.5, 0.42, 0.04, 0.8, 0.04, OLD_RAIL)

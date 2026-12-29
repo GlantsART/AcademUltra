@@ -12,12 +12,23 @@ const BAY_R := 6.4 # just outside the platform's rim (about 6.1 m)
 const CANOPY_Y := 4.2 # the bay stands on the canopy top
 const CANOPY_LOW := 3.2 # underside of the canopy (a 1 m band)
 const CANOPY_HALF := 7.0 # the canopy is 14 m wide
-const COLUMN_X := [-4.4, -2.3, 2.3, 4.4] # four granite columns; the outer pair stands clear of the wings
-const COLUMN_Z := 0.9 # the columns stand in front of the glass wall
-const COLUMN := Color("5b5650")
 const BAY_GLASS := Color("35495c")
 const CAP_DEPTH := 0.12 # snow on top of the bay
 const MAST_TOP := 2.9 # flagpole top above the lattice crown; the flag hangs from 2.7 m
+const COLUMN := Color("a09f9d")
+const CANOPY_STONE := Color("c5ab92")
+const ENTRY_GLASS := Color("3a4048")
+const ENTRY_FRAME := Color("202226")
+const DARK_GRANITE := Color("555654")
+const STAIR_STONE := Color("747a7b")
+const PARAPET_STONE := Color("8f8b88")
+const PLAQUE := Color("2a6fc9")
+const PARAPET_W := 1.2
+const PARAPET_H := 1.16
+const LANDING_Y := 0.56
+const STAIR_DEPTH := 2.85
+const TREAD := 0.32
+const LANDING_DEPTH := STAIR_DEPTH - 5 * TREAD
 
 var f: RefCounted # the NguFronts that builds the chunk
 
@@ -54,8 +65,7 @@ func build(fronts: RefCounted, top: float, r: float, h: float) -> void:
 	var door: Transform3D = f._edge(ring[2], ring[3])
 	door.origin -= f.batch.root.position
 	f.wall = door
-	_canopy()
-	_entrance()
+	entrance(f, CANOPY_HALF, "2")
 	var mid: Vector2 = (ring[2] + ring[3]) * 0.5
 	f.world._clear.append(Vector3(mid.x, mid.y, 14.0)) # no trees or props at the corner and the door
 	f.world._clear.append(Vector3(-449.0, -259.0, 9.0)) # two birches in the yard in front of the corner
@@ -109,55 +119,142 @@ func _glass(a: Vector2, e: Vector2, y1: float, out: Vector3, cols: int, rows: in
 		f._panel(p, q, r, s, BAY_GLASS, f.CURTAIN, tiles)
 
 
-## Canopy over the door: a 14 m beige band with a rounded, faceted front (eight faces) and a snowy top.
-func _canopy() -> void:
-	var w := CANOPY_HALF
-	var plan := [Vector2(-w, -2.6), Vector2(w, -2.6), Vector2(w, 0.0), Vector2(5.6, 1.3), Vector2(3.4, 2.0),
-		Vector2(0.0, 2.2), Vector2(-3.4, 2.0), Vector2(-5.6, 1.3), Vector2(-w, 0.0)]
-	var centre := Vector2.ZERO
-	for p: Vector2 in plan:
-		centre += p / plan.size()
+## The courtyard entrance module uses the current wall frame (+Z into the yard).
+func entrance(fronts: RefCounted, half: float, number: String) -> void:
+	f = fronts
+	_canopy(half)
+	_stairs(half)
+	var outer := half - 2.6
+	f._box(0, (CANOPY_LOW + LANDING_Y) * 0.5, 0.11, 2 * outer, CANOPY_LOW - LANDING_Y, 0.22, ENTRY_FRAME)
+	for side: float in [-1.0, 1.0]:
+		# At the bay the wings turn out towards the yard: set the granite in front of their cladding.
+		var start := outer + 0.25 if number == "2" else outer
+		var panel := half - start
+		f._box(side * (start + panel * 0.5), (CANOPY_LOW + LANDING_Y) * 0.5, 0.54 if number == "2" else 0.14,
+			panel, CANOPY_LOW - LANDING_Y, 1.40 if number == "2" else 0.24, DARK_GRANITE)
+		_glazed_doors(side, outer)
+
+	var columns := _body("NguEntranceColumns", Game.LAYER_WORLD)
+	var trim: AkademKit.Builder = f.batch.trim
+	for x: float in [-outer, 0.0, outer]:
+		var w := 0.4 if x == 0.0 else 0.6
+		var centre := Vector3(x, (CANOPY_LOW + LANDING_Y) * 0.5, 0.57)
+		var size := Vector3(w, CANOPY_LOW - LANDING_Y, w)
+		trim.box(centre, size, COLUMN, f.wall, false)
+		_solid_box(columns, centre, size)
+		if x == 0.0:
+			continue
+		var front := centre.z + w * 0.5
+		trim.quad(_wall_pt(Vector2(x - 0.26, front + 0.006), 1.40),
+			_wall_pt(Vector2(x + 0.26, front + 0.006), 1.40),
+			_wall_pt(Vector2(x + 0.26, front + 0.006), 2.04),
+			_wall_pt(Vector2(x - 0.26, front + 0.006), 2.04), f.wall.basis.z, PLAQUE)
+		for i in 3:
+			trim.box(Vector3(x, 1.60 + 0.10 * i, front + 0.012), Vector3(0.33, 0.018, 0.01), f.SNOW, f.wall, false)
+		trim.box(Vector3(x, 2.16, front + 0.035), Vector3(0.25, 0.12, 0.07), ENTRY_FRAME, f.wall, false)
+
+	if not number.is_empty():
+		# dark grey digit, 0.8 m high, centred on the beige belt (3.2-4.2 m), just in front of it; light edge
+		var sign: Label3D = f.world._sign_label(number, 1.6, 1.0, Color("4a4640"), 1, 0.004)
+		sign.outline_size = 8
+		sign.outline_modulate = Color("ece4d0")
+		sign.transform = f.wall * Transform3D(Basis.IDENTITY, Vector3(0, 3.7, 2.06))
+		sign.visibility_range_end = 155.0
+		f.batch.root.add_child(sign)
+
+
+func _canopy(w: float) -> void:
+	var plan := [Vector2(-w, -2.6), Vector2(w, -2.6), Vector2(w, 0.3),
+		Vector2(w - 1.6, 2.0), Vector2(1.6 - w, 2.0), Vector2(-w, 0.3)]
 	var b: AkademKit.Builder = f.b
 	for i in plan.size():
 		var p: Vector2 = plan[i]
 		var q: Vector2 = plan[(i + 1) % plan.size()]
-		var d := (q - p).normalized()
-		var n2 := Vector2(d.y, -d.x)
-		if n2.dot((p + q) * 0.5 - centre) < 0.0:
-			n2 = -n2
+		var n := (q - p).normalized().orthogonal()
+		var out: Vector3 = f.wall.basis * Vector3(n.x, 0, n.y)
 		b.quad(_wall_pt(p, CANOPY_LOW), _wall_pt(q, CANOPY_LOW), _wall_pt(q, CANOPY_Y), _wall_pt(p, CANOPY_Y),
-			f.wall.basis * Vector3(n2.x, 0, n2.y), f.SAND)
+			out, CANOPY_STONE)
+		b.quad(_wall_pt(p, CANOPY_Y), _wall_pt(q, CANOPY_Y), _wall_pt(q, CANOPY_Y + 0.11),
+			_wall_pt(p, CANOPY_Y + 0.11), out, f.SNOW)
+		if i in [2, 3, 4]:
+			var count := roundi(p.distance_to(q) / 1.2)
+			for j in range(1, count):
+				var seam := p.lerp(q, float(j) / count) + n * 0.005
+				f._rib(_wall_pt(seam, CANOPY_LOW), _wall_pt(seam, CANOPY_Y), 0.015, CANOPY_STONE.darkened(0.30))
 	for i in range(1, plan.size() - 1):
-		b.tri(_wall_pt(plan[0], CANOPY_Y), _wall_pt(plan[i], CANOPY_Y), _wall_pt(plan[i + 1], CANOPY_Y), Vector3.UP, f.SNOW)
+		var snow := CANOPY_Y + 0.11
+		b.tri(_wall_pt(plan[0], snow), _wall_pt(plan[i], snow), _wall_pt(plan[i + 1], snow), Vector3.UP, f.SNOW)
 		b.tri(_wall_pt(plan[0], CANOPY_LOW), _wall_pt(plan[i], CANOPY_LOW), _wall_pt(plan[i + 1], CANOPY_LOW), Vector3.DOWN, f.CHARCOAL)
 
 
-## Entrance "2": wide steps with granite parapets, a glass wall between the outer columns, the four-leaf door in a dark
-## frame, and a white "2" on the canopy front.
-func _entrance() -> void:
-	# 2.4 m deep: the top step (the sixth, 0.56 m) is then 0.95 m deep, room for a capsule in front of the glass (z 0.22).
-	f._steps(10.0, 2.4, 0.0, false)
-	# Glass wall: dark backing plate, glass from the top step (z 0.22) between the outer columns, the door in the gap.
-	f._box(0, 1.88, 0.05, 2.0 * COLUMN_X[3], 2.64, 0.1, f.CHARCOAL)
-	var door_half: float = f.DOOR_W * 0.5 + 0.05
-	for seg: Vector2 in [Vector2(COLUMN_X[0], -door_half), Vector2(door_half, COLUMN_X[3])]:
-		var w := seg.y - seg.x
-		f._face((seg.x + seg.y) * 0.5, CANOPY_Y - 3.6, 0.22, w, 2.6, BAY_GLASS, f.CURTAIN, Vector2(maxi(1, roundi(w / 1.1)), 2))
-	var pitch: float = f.DOOR_W / 4.0
-	for i in 4:
-		var lx := (i - 1.5) * pitch
-		f._face(lx, 0.6, 0.24, pitch - 0.1, 2.35, BAY_GLASS, f.CURTAIN, Vector2(1, 2))
-		f._face(lx, 3.0, 0.24, pitch - 0.1, 0.2, BAY_GLASS, f.CURTAIN)
-		f.batch.trim.box(Vector3(lx + (0.3 if i % 2 == 0 else -0.3), 1.6, 0.36), Vector3(0.045, 0.62, 0.12), f.STEEL, f.wall, false)
-	for x: float in COLUMN_X:
-		f._post(x, COLUMN_Z, CANOPY_LOW, 0.5, COLUMN)
-	# White "2" with a dark outline (readable on the beige band from 30 m): digits about 1 m high, the height of the band.
-	var sign: Label3D = f.world._sign_label("2", 2.0, 1.2, Color.WHITE, 1, 0.004)
-	sign.outline_size = 14
-	sign.outline_modulate = f.CHARCOAL
-	sign.transform = f.wall * Transform3D(Basis.IDENTITY, Vector3(0, (CANOPY_LOW + CANOPY_Y) * 0.5, 2.3))
-	sign.visibility_range_end = 220.0
-	f.batch.root.add_child(sign)
+func _glazed_doors(side: float, outer: float) -> void:
+	var door := 1.30
+	var pitch := 0.95
+	var lintel := LANDING_Y + 2.10
+	f._face(side * outer * 0.5, lintel, 0.27, outer, CANOPY_LOW - lintel, ENTRY_GLASS, f.CURTAIN,
+		Vector2(roundi(outer / 0.85), 3))
+	for span: Vector2 in [Vector2(0, door - pitch), Vector2(door + pitch, outer)]:
+		var w := span.y - span.x
+		f._face(side * (span.x + span.y) * 0.5, LANDING_Y, 0.27, w, lintel - LANDING_Y, ENTRY_GLASS,
+			f.CURTAIN, Vector2(maxi(1, roundi(w / 0.85)), 2))
+	for i in 2:
+		var x := side * door + (i - 0.5) * pitch
+		f._face(x, LANDING_Y + 0.06, 0.28, pitch - 0.09, 1.98, ENTRY_GLASS, f.CURTAIN)
+		f.batch.trim.box(Vector3(x + (0.34 if i == 0 else -0.34), 1.52, 0.33),
+			Vector3(0.04, 0.42, 0.11), f.STEEL, f.wall, false)
+
+
+func _stairs(half: float) -> void:
+	var rim := half - PARAPET_W
+	var trim: AkademKit.Builder = f.batch.trim
+	var body := _body("NguEntranceStairs", Game.LAYER_WORLD | Game.LAYER_NAV)
+	var rise := LANDING_Y / 6.0
+	for i in 6:
+		var d := STAIR_DEPTH - TREAD * i
+		trim.box(Vector3(0, rise * (i + 0.5), d * 0.5), Vector3(2 * rim, rise, d),
+			STAIR_STONE.lightened(0.025 * i), f.wall, false)
+	for side: float in [-1.0, 1.0]:
+		var size := Vector3(PARAPET_W, PARAPET_H, STAIR_DEPTH + 0.20)
+		var centre := Vector3(side * (half - PARAPET_W * 0.5), PARAPET_H * 0.5, (STAIR_DEPTH - 0.20) * 0.5)
+		trim.box(centre, size, PARAPET_STONE, f.wall, false)
+		_solid_box(body, centre, size)
+	# The flight has one smooth ramp and a level landing. Inset the ramp under the parapets.
+	var hull := PackedVector3Array()
+	for x in [-rim, rim]:
+		hull.append_array([Vector3(x, -0.12, -0.20), Vector3(x, -0.12, STAIR_DEPTH),
+			Vector3(x, 0.0, STAIR_DEPTH), Vector3(x, LANDING_Y, LANDING_DEPTH), Vector3(x, LANDING_Y, -0.20)])
+	var wedge := ConvexPolygonShape3D.new()
+	wedge.points = hull
+	var collision := CollisionShape3D.new()
+	collision.shape = wedge
+	body.add_child(collision)
+	# Handrails do not split the navigable stair width.
+	for x: float in [-rim + 0.12, 0.0, rim - 0.12]:
+		for y: float in [0.60, 0.92]:
+			f._rib(f.wall * Vector3(x, y + LANDING_Y, LANDING_DEPTH),
+				f.wall * Vector3(x, y + rise, STAIR_DEPTH - 0.08), 0.038, f.STEEL)
+		for z: float in [LANDING_DEPTH, (LANDING_DEPTH + STAIR_DEPTH) * 0.5, STAIR_DEPTH - 0.08]:
+			var y := lerpf(LANDING_Y, rise, (z - LANDING_DEPTH) / (STAIR_DEPTH - LANDING_DEPTH))
+			f._rib(f.wall * Vector3(x, y, z), f.wall * Vector3(x, y + 0.92, z), 0.033, f.STEEL)
+
+
+func _body(title: String, layers: int) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = title
+	body.collision_layer = layers
+	body.collision_mask = 0
+	body.transform = f.wall
+	f.batch.root.add_child(body)
+	return body
+
+
+func _solid_box(body: StaticBody3D, centre: Vector3, size: Vector3) -> void:
+	var box := BoxShape3D.new()
+	box.size = size
+	var collision := CollisionShape3D.new()
+	collision.shape = box
+	collision.position = centre
+	body.add_child(collision)
 
 
 ## Open lattice roof on the platform: meridian ribs, three rings, a small drum with a flagpole and the flag.

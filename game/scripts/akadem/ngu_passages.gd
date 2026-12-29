@@ -12,6 +12,8 @@ const PASSAGES := [
 	[Vector2(-446.1, -301.5), Vector2(-436.3, -271.6), 5.0],  # north wing, footway
 ]
 const WING_OSM := "w474129844"  # the courtyard block (also the back of the north and west wings)
+const VESTIBULE_OSM := "w474129854"
+const VESTIBULE_TOP := 3.34
 # Road pieces through the arches: the road stops at each arch wall, so the piece joins the two ends across the
 # opening. Same class and height as the neighbours. Each end runs 0.5 m into the neighbour road, along that road's
 # own next point (the entries after the ends), so the joint shows no step at the edge.
@@ -24,6 +26,13 @@ const LINKS := [
 ## Splits the wing parts on each passage line and keeps props and trees off the opening (AkademWorld._clear).
 static func cut(world: AkademWorld) -> void:
 	var data: Dictionary = world.data
+	for part: Dictionary in data.buildings:
+		if part.get("osm") == VESTIBULE_OSM:
+			# The old pitched roof would otherwise poke up behind the canopy's pyramid.
+			part["top"] = VESTIBULE_TOP
+			part["roof"] = "flat"
+			part.erase("rv")
+			part.erase("rt")
 	for line: Array in PASSAGES:
 		var a: Vector2 = line[0]
 		var b: Vector2 = line[1]
