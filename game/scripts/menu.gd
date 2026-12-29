@@ -401,10 +401,12 @@ func _credits() -> void:
 	var team := _label(box,"Abstergo Team",72)
 	team.add_theme_font_override("font",headline)
 	team.draw.connect(func(): _brush(team,Rect2(0,team.size.y,460,6),Palette.ICE,4))
-	var role := _label(box,"РАЗРАБОТЧИКИ",25)
-	role.add_theme_font_override("font",headline)
-	role.modulate = Palette.ICE
 	for person in ["KekerDev","Lirow_Dango","Neko"]:
+		var heading: String = {"KekerDev": "РАЗРАБОТЧИКИ", "Neko": "ТЕСТИРОВЩИК"}.get(person,"")
+		if heading != "":
+			var role := _label(box,heading,25)
+			role.add_theme_font_override("font",headline)
+			role.modulate = Palette.ICE
 		var label := _label(box,person,40)
 		label.add_theme_font_override("font",headline)
 		if not _clicks.has(person):
