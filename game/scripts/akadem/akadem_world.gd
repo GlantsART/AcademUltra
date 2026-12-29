@@ -746,6 +746,7 @@ func _new_facade_tool() -> SurfaceTool:
 func _build_buildings() -> void:
 	preload("res://scripts/akadem/lecture_hall.gd").prepare(self)   # splits the NSU lecture block before its walls are built
 	preload("res://scripts/akadem/mall.gd").prepare(self)
+	preload("res://scripts/akadem/stop_tsvetnoy.gd").prepare(self)
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
@@ -766,6 +767,8 @@ func _build_buildings() -> void:
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
 			continue   # the store model stands here instead
 		var pts := _pts(b.get("v", []))
+		if b.get("tsvetnoy_shell", false):
+			continue
 		if b.get("mall", false):
 			if game_mode and b.get("osm") != "w72016475":
 				_add_footprint(b, pts)
@@ -1221,6 +1224,7 @@ func _build_details() -> void:
 	preload("res://scripts/akadem/ngu_square.gd").build(self)
 	preload("res://scripts/akadem/lecture_hall.gd").build(self)
 	preload("res://scripts/akadem/mall.gd").new().build(self)
+	preload("res://scripts/akadem/stop_tsvetnoy.gd").new().build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
 			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
@@ -1296,7 +1300,10 @@ func _build_details() -> void:
 func _build_stops() -> void:
 	var sign_mesh := AkademKit.mesh("sign_bus")
 	var poles: Array = []
+	var tsvetnoy := preload("res://scripts/akadem/stop_tsvetnoy.gd")
 	for s in data.get("stops", []):
+		if tsvetnoy.stop_kind(s) != tsvetnoy.GENERIC_STOP:
+			continue   # built by stop_tsvetnoy.gd
 		var p := Vector3(s["p"][0], 0, s["p"][1])
 		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(s.get("yaw", 0.0)))), p)
 		var key := bool(s.get("key", false))

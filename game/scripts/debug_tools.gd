@@ -85,7 +85,7 @@ func _process(_delta: float) -> void:
 			var a := String(args["cam"]).split_floats(",")
 			var l := String(args.get("look", "0,0,0")).split_floats(",")
 			var cam := Camera3D.new()
-			cam.fov = 70.0
+			cam.fov = float(args.get("fov", "70"))   # --fov=41.6 matches a 68 deg wide photo at 16:9
 			get_tree().current_scene.add_child(cam)
 			cam.global_position = Vector3(a[0], a[1], a[2])
 			cam.look_at(Vector3(l[0], l[1], l[2]), Vector3.UP)

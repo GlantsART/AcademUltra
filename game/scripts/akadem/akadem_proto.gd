@@ -65,6 +65,8 @@ func _ready() -> void:
 		walker.set_flying(true)
 		walker.global_position = Vector3(a[0], a[1], a[2])
 		walker.look_at_point(Vector3(l[0], l[1], l[2]))
+	if _args.has("fov"):  # vertical fov of the view: 42 for a landscape 16:9 photo, 68 for a portrait 9:16 one
+		walker.camera.fov = float(_args["fov"])
 	if _args.has("novsync"):  # perf checks
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	if _args.has("noshadow"):
