@@ -50,7 +50,12 @@ const GARLANDS := [
 const CAPS := [[405, 439, 23], [473, 498, 23], [523, 551, 23], [580, 613, 23], [666, 719, 23],
 	[737, 797, 23], [806, 833, 23], [871, 901, 23], [943, 969, 23], [1004, 1031, 23],
 	[1048, 1099, 23], [1116, 1141, 23], [1177, 1248, 23], [1260, 1303, 22], [1350, 1382, 23]]
-## Spruce in the yard: centre x, base y, star, and tiers as [apex y, bottom edge y, bottom half width].
+## Where the spruce stands (its foot) and how much smaller it is there: at the back of the yard, clear of the entrance.
+const TREE_AT := Vector2(1166.0, 434.0)
+const TREE_SCALE := 0.82
+## The wreath hangs on the wall of the porch, left of the door.
+const WREATH := Vector2(768.0, 298.0)
+## Spruce as drawn, before it is put in its place: centre x, base y, star, and tiers as [apex y, bottom edge y, bottom half width].
 const TREE_X := 992.0
 const TREE_BASE := 452.0
 const STAR := Vector2(992.0, 212.0)
@@ -266,12 +271,17 @@ func _back_layers() -> void:
 		wall.lines.append([_wire_path(PackedVector2Array(g[0])), WIRE, 1.8 * g[1]])
 	wall.queue_redraw()
 	_layer(_paint_wall)
+	var wreath := _layer()
+	_wreath(wreath)
+	wreath.queue_redraw()
 	var tree := _layer()
 	_spruce(tree)
-	_wreath(tree)
 	tree.queue_redraw()
 	_twinkles = _tree_points(9, 26)
-	_layer(_paint_tree)
+	for layer: Layer in [tree, _layer(_paint_tree)]:
+		layer.scale = Vector2.ONE * TREE_SCALE
+		layer.position = TREE_AT - Vector2(TREE_X, TREE_BASE) * TREE_SCALE
+	tree.modulate = Color(0.86, 0.89, 1.0)   # the night air in between
 
 
 func _front_layer() -> void:
@@ -613,9 +623,16 @@ func _tree_points(rng_seed: int, count: int) -> Array:
 
 
 func _wreath(layer: Layer) -> void:
-	var c := Vector2(855, 322)
+	var c := WREATH
 	var s := 0.78
 	var n := 24
+	# its shadow on the wall, so that it hangs on it
+	for k in n:
+		var a := TAU * k / n
+		var b := TAU * (k + 1) / n
+		var o := c + Vector2(3.0, 4.0)
+		layer.shapes.append([PackedVector2Array([o + Vector2(cos(a), sin(a)) * 27.0 * s, o + Vector2(cos(b), sin(b)) * 27.0 * s,
+			o + Vector2(cos(b), sin(b)) * 16.0 * s, o + Vector2(cos(a), sin(a)) * 16.0 * s]), Color(0.02, 0.03, 0.09, 0.45)])
 	for k in n:
 		var a0 := TAU * k / n
 		var a1 := TAU * (k + 1) / n
