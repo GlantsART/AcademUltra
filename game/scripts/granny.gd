@@ -365,10 +365,10 @@ func blind() -> void:
 
 # ------------------------------------------------------------------ damage
 
-func take_hit(part: String, damage: float, dir: Vector3, point: Vector3, sound := "") -> void:
+func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void:
 	if not is_alive() or lost.has(part):
 		return
-	Audio.play_at(Audio.pick("hit_flesh", 3) if sound.is_empty() else sound, point, -2.0 if sound.is_empty() else 1.0)
+	Audio.play_at(Audio.pick("hit_flesh", 3), point, -2.0)
 	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
 	if state == S.WANDER:
 		if raider and standing and crowd and crowd.raid:

@@ -10,8 +10,7 @@ from mathutils import Vector, Matrix
 ROOT = Path(__file__).resolve().parents[2]
 COLORS = dict(steel='455463', edge='708292', dark='273342', wood='BB683A',
               grain='87472E', bakelite='CA7542', rubber='34393D', silver='A6B8BA',
-              brass='E5B660', glove='38454D', knuckle='526169', cloth='3B5C52', cuff='2A403B', shell='B5382E',
-               blade='7D8E9B', bladeedge='F4F9FC', grip='27432F')
+              brass='E5B660', glove='38454D', knuckle='526169', cloth='3B5C52', cuff='2A403B', shell='B5382E')
 pending = []
 nodes = []
 mats = {}
@@ -28,7 +27,7 @@ def begin():
         m.diffuse_color = rgba; m.use_nodes = True
         shader = m.node_tree.nodes.get('Principled BSDF')
         shader.inputs['Base Color'].default_value = rgba
-        shader.inputs['Metallic'].default_value = .55 if key in ('steel','edge','silver','brass','dark','blade','bladeedge') else 0
+        shader.inputs['Metallic'].default_value = .55 if key in ('steel','edge','silver','brass','dark') else 0
         shader.inputs['Roughness'].default_value = .72
         mats[key] = m
 

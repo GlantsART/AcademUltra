@@ -13,12 +13,10 @@ const PISS_MAX_DEPTH := 0.24
 const PISS_MAX_GROWTH := 3.0
 const PISS_GROW_TIME := 9.0
 const PISS_META := &"piss"  # serial of the puddle living in a decal, removed when the pool reuses it
-# Marks: bullet and pellet holes, knife cuts and stabs. Own pool and own random stream (see bullet_mark).
+# Marks: bullet and pellet holes. Own pool and own random stream (see bullet_mark).
 const MAX_MARKS := 220
 const MARK_BULLET := 0
 const MARK_PELLET := 1
-const MARK_CUT := 2
-const MARK_STAB := 3
 const MARK_VARIANTS := 3
 const MARK_DEPTH := 0.8         # decal box depth along the normal (m): the visible trunks and car bodies stand up to ~0.3 m out of or behind
                                 # their colliders; what faces away from the hit is left out by normal_fade
@@ -26,8 +24,6 @@ const MARK_LIFT := 0.0          # box centre above the hit point along the norma
 const MARK_FADE_BEGIN := 35.0   # from this distance (m) a mark fades; gone 10 m further
 const BULLET_SIZE := 0.2        # decal width of a bullet hole (m): the hole itself is ~6 cm, seen from 5-10 m
 const PELLET_SIZE := 0.09       # a pellet: the hole is ~3.5 cm
-const CUT_WIDTH := 0.07         # knife cut: the groove is a part of it
-const STAB_SIZE := Vector2(0.13, 0.08)
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
@@ -421,7 +417,7 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	return d
 
 
-## Marks: a bullet or pellet hole, a knife cut or stab on the surface that was hit. Own pool and own random
+## Marks: a bullet or pellet hole on the surface that was hit. Own pool and own random
 ## stream (never randf: the game's random sequence stays the same). Still geometry takes them, and a car
 ## (LAYER_VEHICLE) too: a moving car's body carries its marks along. What the getaway car can knock down (fences, bus
 ## stops) keeps them on its own collision shape (`shape`: its index in the ray's result) and takes them away with it.
@@ -433,18 +429,6 @@ static func bullet_mark(point: Vector3, normal: Vector3, collider: Object, pelle
 	var t := _any_tangent(n).rotated(n, _mark_rng.randf() * TAU)
 	var size := PELLET_SIZE if pellet else BULLET_SIZE
 	_place_mark(point, n, collider, MARK_PELLET if pellet else MARK_BULLET, t, Vector2(size, size), shape)
-
-
-## A cut along `along` (the blade's world direction, projected onto the surface), or a short stab.
-static func knife_mark(point: Vector3, normal: Vector3, collider: Object, along: Vector3, stab := false, shape := -1) -> void:
-	var n := normal.normalized()
-	var t := along - n * along.dot(n)
-	t = t.normalized() if t.length() > 0.05 else _any_tangent(n)
-	if stab:
-		_place_mark(point, n, collider, MARK_STAB, t, STAB_SIZE, shape)
-	else:
-		var length := _mark_rng.randf_range(0.45, 0.6)
-		_place_mark(point, n, collider, MARK_CUT, t, Vector2(length, CUT_WIDTH), shape)
 
 
 static func _any_tangent(n: Vector3) -> Vector3:
@@ -513,21 +497,12 @@ static func _build_marks() -> void:
 	_mark_tex = []
 	for snow in 2:
 		var kinds := []
-		for kind in 4:
+		for kind in 2:
 			var list := []
 			for v in MARK_VARIANTS:
 				var rng := RandomNumberGenerator.new()
 				rng.seed = 7000 + snow * 1000 + kind * 100 + v
-				var img: Image
-				match kind:
-					MARK_BULLET:
-						img = _paint_hole(0.3, 0.12, 2, snow == 1, rng)
-					MARK_PELLET:
-						img = _paint_hole(0.4, 0.1, 0, snow == 1, rng)
-					MARK_CUT:
-						img = _paint_slit(256, 64, 0.42, snow == 1, rng)
-					_:
-						img = _paint_slit(128, 64, 0.2, snow == 1, rng)
+				var img := _paint_hole(0.4, 0.1, 0, snow == 1, rng) if kind == MARK_PELLET else _paint_hole(0.3, 0.12, 2, snow == 1, rng)
 				list.append(ImageTexture.create_from_image(img))
 			kinds.append(list)
 		_mark_tex.append(kinds)
@@ -568,30 +543,6 @@ static func _paint_hole(hole: float, chip: float, cracks: int, snow: bool, rng: 
 					if r < cl[i] and absf(da) * r < 0.03 * (1.0 - r / cl[i]) + 0.003:
 						img.set_pixel(x, y, Color(core.r, core.g, core.b, 0.8))
 						break
-	img.generate_mipmaps()
-	return img
-
-
-## A groove along the texture (left to right): tapered to points at both ends, a light edge around it.
-## `hw_max` is the half-width at the middle, in half-heights of the texture. On snow: a furrow.
-static func _paint_slit(w: int, h: int, hw_max: float, snow: bool, rng: RandomNumberGenerator) -> Image:
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var core := Color(0.16, 0.20, 0.29) if snow else Color(0.03, 0.028, 0.026)
-	var rim := Color(0.82, 0.88, 0.97) if snow else Color(0.72, 0.68, 0.62)
-	var p0 := rng.randf() * TAU
-	var p1 := rng.randf() * TAU
-	for x in range(2, w - 2):
-		var t := (x + 0.5) / float(w)
-		var hw := hw_max * pow(sin(PI * t), 0.5) * (1.0 + 0.12 * sin(t * 37.0 + p0) + 0.06 * sin(t * 91.0 + p1))
-		if hw < 0.02:
-			continue
-		for y in range(2, h - 2):
-			var v := absf((y + 0.5) / (h * 0.5) - 1.0)
-			if v < hw:
-				img.set_pixel(x, y, Color(core.r, core.g, core.b, 0.95))
-			elif v < hw + 0.22:
-				img.set_pixel(x, y, Color(rim.r, rim.g, rim.b, 0.6 * (1.0 - (v - hw) / 0.22)))
 	img.generate_mipmaps()
 	return img
 

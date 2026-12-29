@@ -105,7 +105,7 @@ Enter пропускает текущую реплику. Выйти из кру
 
 На подходе начинается рейд. За охраной из-за укрытий выходят группы по 4–6 бабок. Используй передышки для перезарядки и смены оружия. Во время рейда полный запас из трёх рывков автоматически расходуется на спасение при захвате. Когда перебьёшь всех нападающих, можно нажать красную кнопку.
 
-На кассе слева от входа выбери один предмет, наведи на него прицел и нажми **E**. Он займёт четвёртый слот (клавиша 4). При обмене прежнее оружие ляжет на освободившееся место. Заряд сохраняется у каждого предмета.
+На кассе слева от входа выбери один предмет, наведи на него прицел и нажми **E**. Он займёт третий слот. При обмене прежнее оружие ляжет на освободившееся место. Заряд сохраняется у каждого предмета.
 
 | Предмет | Как использовать | Запас |
 |---|---|---|
@@ -119,9 +119,8 @@ Enter пропускает текущую реплику. Выйти из кру
 |---|---|
 | WASD, мышь | ходьба (9 м/с, в приседе — 5 м/с), обзор |
 | ЛКМ | огонь (АК — зажать). Дробовик отбрасывает бабок, выстрел себе под ноги подкидывает вверх — так можно перепрыгнуть бабку |
-| 1 / 2 / 3 / 4, колесо | дробовик / АК-74 / нож M9 / взятое спецоружие |
-| ЛКМ с ножом | удар на 2,5 м, можно держать: взмах справа, взмах слева (55 урона), третий — укол (110). Патроны не нужны, шума нет |
-| T | осмотреть оружие (дробовик, АК-74, нож). Выстрел, удар, перезарядка и смена оружия сразу прерывают осмотр. С ножом ещё одно нажатие во время осмотра или в течение секунды после него раскручивает нож на пальце |
+| 1 / 2 / 3, колесо | дробовик / АК-74 / взятое спецоружие |
+| T | осмотреть дробовик или АК-74. Выстрел, перезарядка и смена оружия сразу прерывают осмотр |
 | R | перезарядка из бесконечного запаса: у АК-74 меняется магазин, дробовик заряжается по одному патрону, выстрел прерывает зарядку |
 | F (удерживать) | Поливать мочой: струя летит по дуге вдоль взгляда: прямо — около 3 м, выше — дальше. Попадание бабке в лицо ослепляет её — она перестаёт преследовать и трёт глаза |
 | Shift | рывок с краткой неуязвимостью (1 из 3 зарядов). Один заряд восстанавливается за 1,25 с |
@@ -225,9 +224,8 @@ Enter пропускает текущую реплику. Выйти из кру
   Старая процедурная карта (`tools/map/gen_map.py` → `game/data/map_layout.json`) игрой больше не используется.
 - Меню: `menu.gd` + `menu.gdshader` (постер, ледяное название, замерзающие кнопки), `menu_decor.gd` (гирлянды, ёлка,
   снеговик), `menu_ice.gdshader` (лёд на остальных кнопках), цвета всех экранов меню — `menu_palette.gd`.
-- Осмотр оружия и удары ножа: ключи поз в `inspect_rig.gd`, логика в `weapons.gd`.
-- Следы пуль, дроби и ножа: `Effects.bullet_mark()` и `knife_mark()`, до 220 декалей, самые старые исчезают.
-- Звуки ножа — записи CC0 (`game/assets/audio/SOURCES.md`), обработка — `tools/audio/make_knife_audio.py`.
+- Осмотр оружия: ключи поз в `inspect_rig.gd`, логика в `weapons.gd`.
+- Следы пуль и дроби: `Effects.bullet_mark()`, до 220 декалей, самые старые исчезают.
 - `game/assets/models/*.glb` — модели из Blender. Скрипты в `blender/scripts/` (писал GPT-6.2 Astra через DeepSeek Harness),
   контракт имён и осей — `blender/ASSET_SPEC.md`. Превью — `blender/previews/`.
 - Звуки и голос агента: `python tools/audio/gen_audio.py` (голос — `tools/audio/gen_voice.ps1`, Microsoft Pavel).
@@ -364,8 +362,8 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game -
 ```powershell
 godot --headless --fixed-fps 60 --path game res://tests/movement_regression.tscn
 godot --path game res://tests/combat_smoke.tscn
-godot --headless --fixed-fps 60 --path game res://tests/knife.tscn -- --skipintro       # нож M9 и осмотр оружия
-godot --headless --fixed-fps 60 --path game res://tests/marks.tscn                      # следы пуль, дроби и ножа
+godot --headless --fixed-fps 60 --path game res://tests/inspect.tscn -- --skipintro     # осмотр оружия
+godot --headless --fixed-fps 60 --path game res://tests/marks.tscn                      # следы пуль и дроби
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
@@ -415,7 +413,7 @@ godot --headless --fixed-fps 60 --path game res://tests/bugfix_regression.tscn
 
 ```powershell
 godot --path game res://tests/menu_view.tscn -- --out=D:/shots --size=2560x1600   # все страницы меню, экран сложности, загрузка
-godot --path game --resolution 640x400 res://tests/inspect_view.tscn -- --out=D:/shots   # осмотр оружия, удары и доставание ножа
+godot --path game --resolution 640x400 res://tests/inspect_view.tscn -- --out=D:/shots   # осмотр оружия
 godot --path game --resolution 640x360 res://tests/reload_view.tscn -- --out=D:/shots    # перезарядка
 ```
 

@@ -30,7 +30,7 @@ Godot 4.7.2 (GDScript, Forward+), проект игры — в `game/`. Линт
 - Тест без параметров после `--` может затереть сохранение игрока `user://route.json`. Запускать с отдельным `APPDATA` (пустая папка).
 - `--script` (например, `checkpoints.gd`): имена классов, которые обращаются к автозагрузке `Game`, в типах не писать — не скомпилируется.
 - Строка `SCRIPT ERROR` или `Parse Error` в выводе — результат недействителен, даже если тест дошёл до конца.
-- Что гонять: бабки — `granny_jump`, `crowd_regression`, `bugfix_regression`; игрок — `movement_regression`, `combat_smoke`, `knife`, `marks`; город — `building_collision`, `plot_border`, `stuck_rescue`; меню — `menu_action`, `dev_mode`, `difficulty`; сюжет — `missions_ngu_dorm`, `mission_*`, `ending_sequence`, `checkpoints.gd`.
+- Что гонять: бабки — `granny_jump`, `crowd_regression`, `bugfix_regression`; игрок — `movement_regression`, `combat_smoke`, `inspect`, `marks`; город — `building_collision`, `plot_border`, `stuck_rescue`; меню — `menu_action`, `dev_mode`, `difficulty`; сюжет — `missions_ngu_dorm`, `mission_*`, `ending_sequence`, `checkpoints.gd`.
 
 ## Устройство
 

@@ -351,8 +351,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action_pressed("weapon_2"):
 			_weapon_commands.append(weapons.switch_to.bind(1))
 		elif event.is_action_pressed("weapon_3"):
-			_weapon_commands.append(weapons.switch_to.bind(Weapons.KNIFE_SLOT))
-		elif event.is_action_pressed("weapon_4"):
 			_weapon_commands.append(weapons.switch_to.bind(Weapons.SPECIAL_SLOT))
 		elif event is InputEventMouseButton and event.pressed:
 			var mb := event as InputEventMouseButton

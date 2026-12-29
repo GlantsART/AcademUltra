@@ -1,6 +1,6 @@
 extends Node
-## Marks (bullet and pellet holes, knife cuts and stabs) on the real main.tscn:
-## pool limit and reuse, placement and orientation, cut along `along`, a removed car body,
+## Marks (bullet and pellet holes) on the real main.tscn:
+## pool limit and reuse, placement and orientation, a removed car body,
 ## blood untouched, no marks on the map boundary, people or hitboxes; those on a fence go away with it.
 ##   godot --headless --fixed-fps 60 --path game res://tests/marks.tscn -- --skipintro
 ## Exit: 0 PASS, 1 a check failed, 2 wall-clock limit.
@@ -83,7 +83,7 @@ func _run() -> void:
 	var t := Time.get_ticks_usec()
 	Effects._build_marks()
 	print("MARKS textures built in %.1f ms" % ((Time.get_ticks_usec() - t) / 1000.0))
-	_check(Effects._mark_tex.size() == 2 and Effects._mark_tex[0].size() == 4, "texture table 2 x 4 kinds")
+	_check(Effects._mark_tex.size() == 2 and Effects._mark_tex[0].size() == 2, "texture table 2 x 2 kinds")
 
 	_wall = _body(Game.LAYER_WORLD, Vector3(0, 80, 0), self)
 	var wall := _wall
@@ -124,22 +124,6 @@ func _run() -> void:
 	_check(Effects._mark_tex[1][Effects.MARK_BULLET].has(d.texture_albedo), "snow bullet texture on the ground")
 	_check(d.global_basis.y.dot(Vector3.UP) > 0.9999, "snow decal Y is up")
 
-	# --- knife: cut along the blade's projected direction, stab
-	Effects.knife_mark(Vector3(0, 80, 1.0), n, wall, Vector3(1, 1, 1))
-	d = Effects._marks[3]
-	var want := Vector3(1, 1, 0).normalized()
-	_check(d.global_basis.x.dot(want) > 0.9999, "cut runs along the projected blade direction")
-	_check(d.size.x >= 0.45 and d.size.x <= 0.6 and absf(d.size.z - Effects.CUT_WIDTH) < 1e-5, "cut length 0.45-0.6 m")
-	_check(Effects._mark_tex[0][Effects.MARK_CUT].has(d.texture_albedo), "cut texture")
-	Effects.knife_mark(Vector3(0, 80, 1.0), n, wall, Vector3(0, 0, 0), false)   # no direction: any tangent, still flat
-	d = Effects._marks[4]
-	_check(absf(d.global_basis.x.dot(n)) < 1e-4 and d.size.x >= 0.45, "cut without a direction still lies flat")
-	Effects.knife_mark(Vector3(0, 80, 1.0), n, wall, Vector3(0, 0, 1), true)   # along the normal only
-	d = Effects._marks[5]
-	_check(absf(d.size.x - Effects.STAB_SIZE.x) < 1e-5 and absf(d.size.z - Effects.STAB_SIZE.y) < 1e-5, "stab size")
-	_check(Effects._mark_tex[0][Effects.MARK_STAB].has(d.texture_albedo), "stab texture")
-	_check(d.global_position.distance_to(Vector3(0, 80, 1.0) + n * Effects.MARK_LIFT) < 1e-4, "stab at the hit point")
-
 	# --- car body: the mark rides along with the body, a freed body takes its decals with it
 	var car := RigidBody3D.new()
 	car.collision_layer = Game.LAYER_VEHICLE
@@ -173,7 +157,6 @@ func _run() -> void:
 	_reset_marks()
 	for i in 30:
 		Effects.bullet_mark(p0 + Vector3(0.05 * i - 0.7, 0, 0), n, wall, i % 2 == 0)
-		Effects.knife_mark(p0 + Vector3(0.05 * i - 0.7, 0, 0.2), n, wall, Vector3(0, 1, 0), i % 4 == 0)
 	var dec_ids2: Array = Effects._decals.map(func(x): return x.get_instance_id())
 	_check(dec_ids == dec_ids2, "blood and puddle decals are untouched by marks")
 
@@ -184,13 +167,11 @@ func _run() -> void:
 	_reset_marks()
 	if boundary:
 		Effects.bullet_mark(boundary.global_position + Vector3(0, 0, 0), Vector3.BACK, boundary)
-		Effects.knife_mark(boundary.global_position, Vector3.BACK, boundary, Vector3.RIGHT)
 	_check(Effects._marks.is_empty(), "no marks on the map boundary")
 	var skip_layers := [Game.LAYER_BREAKABLE, Game.LAYER_ENEMY, Game.LAYER_PLAYER, Game.LAYER_DEBRIS]
 	for layer in skip_layers:
 		var b := _body(layer, Vector3(0, 80, 3), Effects.root)
 		Effects.bullet_mark(Vector3(0, 80, 2.5), n, b)
-		Effects.knife_mark(Vector3(0, 80, 2.5), n, b, Vector3.RIGHT)
 		b.queue_free()
 	_check(Effects._marks.is_empty(), "people and debris take no marks, breakables none without their shape")
 	# a fence keeps the mark on its own shape: knocked down, it takes the mark away

@@ -1,5 +1,5 @@
 extends RefCounted
-## Poses for the inspection of the three weapons, the knife's swings and draw. Keys [time, Transform3D] go through
+## Poses for the inspection of the shotgun and the AK. Keys [time, Transform3D] go through
 ## Rig._path: smooth, no stop between the keys. Times are seconds from the start of the animation: the physics step
 ## counts them, the frame draws them in between. Gun poses are deltas on top of the gun's usual pose.
 
@@ -8,13 +8,6 @@ const SCALE := 0.8                              # the viewmodels' scale (Weapons
 const PUMP := 0.12                              # the shotgun's fore-end stroke, m
 const PUMP_AT := 2.72                           # s: the stroke begins and
 const PUMP_TIME := 0.42                         # how long it takes (the clacks of shotgun_pump)
-const KNIFE_SWING := 0.42                       # s: a swing lasts this long, the next one waits for it
-const KNIFE_HIT := 0.10                         # s: the blade counts from here (the physics step)
-const DRAW_TIME := 0.62                         # s: the knife spins out of the belt; usable before it is over
-const WRIST := Vector3(0.046, -0.010, 0.052)    # the knife's wrist (its Sleeve_R origin), in the hand's space
-const ARM := Vector3(0.040, -0.045, 0.130)      # where the forearm points when the wrist is straight, same space
-const BEND := 0.90                              # rad: a wrist bends no further than this
-const ELBOW := Vector3(0.44, -0.60, 0.02)       # the knife's elbow, view space: out of the picture
 ## Elbows of the guns while they are looked over: close to the eye, so the forearms go out of the picture at once
 ## instead of crossing it.
 const ELBOW_R := Vector3(0.30, -0.54, -0.02)
@@ -54,84 +47,21 @@ const AK_GUN := [
 	[4.80, Vector3.ZERO, Vector3.ZERO],
 ]
 
-# The knife, absolute poses in view space: [time, origin of the fist, where the blade points, where the edge looks].
-# The rest, the draw and the inspection follow the M9 of CS2: held low with the back of the hand up; drawn blade down in
-# an open hand and spun up into the fist; looked over upright, first the palm side, then the back of the hand.
-const KNIFE_REST := [Vector3(0.155, -0.165, -0.29), Vector3(-1.0, 0.50, -0.55), Vector3(0.45, 0.85, -0.45)]
-const SHOW_A := [Vector3(0.095, -0.140, -0.25), Vector3(0.10, 1.0, -0.12), Vector3(-1.0, 0.1, -0.25)]   # palm side
-const SHOW_B := [Vector3(0.130, -0.145, -0.25), Vector3(-0.42, 1.0, -0.15), Vector3(1.0, 0.3, -0.50)]  # back of the hand
-const SLASH_RL := [
-	[0.06, Vector3(0.30, -0.09, -0.29), Vector3(0.15, 1.0, -0.20), Vector3(-0.4, 0.2, -1.0)],      # cocked on the right
-	[0.11, Vector3(0.05, -0.09, -0.32), Vector3(-0.55, 0.80, -0.50), Vector3(-0.6, 0.1, -1.0)],   # through the centre
-	[0.18, Vector3(-0.18, -0.17, -0.31), Vector3(-1.0, 0.18, -0.30), Vector3(-0.1, 0.4, -1.0)],   # follow-through
-	[0.29, Vector3(0.00, -0.24, -0.30), Vector3(-1.0, 0.45, -0.5), Vector3(0.2, 0.7, -0.8)],
-]
-const SLASH_LR := [
-	[0.06, Vector3(-0.10, -0.12, -0.29), Vector3(-1.0, 0.55, -0.15), Vector3(0.1, 0.2, -1.0)],     # cocked on the left
-	[0.11, Vector3(0.09, -0.10, -0.31), Vector3(-0.20, 1.0, -0.45), Vector3(0.9, 0.0, -0.7)],      # through the centre
-	[0.18, Vector3(0.30, -0.14, -0.31), Vector3(0.70, 0.75, -0.40), Vector3(0.7, -0.4, -0.8)],     # follow-through
-	[0.29, Vector3(0.24, -0.19, -0.30), Vector3(-0.35, 0.9, -0.6), Vector3(0.6, 0.3, -0.7)],
-]
-const THRUST := [
-	[0.06, Vector3(0.20, -0.16, -0.21), Vector3(-0.45, 0.36, -1.0), Vector3(0.3, 0.9, -0.2)],      # drawn back
-	[0.11, Vector3(0.07, -0.11, -0.39), Vector3(-0.30, 0.42, -1.0), Vector3(0.2, 1.0, 0.1)],       # the lunge
-	[0.17, Vector3(0.08, -0.12, -0.37), Vector3(-0.32, 0.46, -1.0), Vector3(0.2, 1.0, 0.1)],
-	[0.30, Vector3(0.155, -0.175, -0.29), Vector3(-0.75, 0.50, -0.8), Vector3(0.4, 0.9, -0.3)],
-]
-const DRAW := [
-	[0.00, Vector3(0.10, -0.40, -0.25), Vector3(0.0, 1.0, -0.10), Vector3(-1.0, 0.0, -0.25)],      # from below
-	[0.15, Vector3(0.095, -0.150, -0.26), Vector3(0.05, 1.0, -0.10), Vector3(-1.0, 0.0, -0.25)],     # the open palm
-	[0.30, Vector3(0.105, -0.125, -0.26), Vector3(0.22, 1.0, -0.10), Vector3(-1.0, 0.1, -0.30)],
-	[0.42, Vector3(0.125, -0.135, -0.27), Vector3(-0.10, 1.0, -0.25), Vector3(-0.2, 0.1, -1.0)],     # closes and turns over
-	[0.54, Vector3(0.155, -0.172, -0.285), Vector3(-1.0, 0.44, -0.55), Vector3(0.45, 0.85, -0.45)],
-]
-const SPIN := [0.24, 1.42]                      # s: the knife goes round this long in the show of spinning,
-const SPINS := 4                                # this many times
-
-
-## Length of the inspection of weapon `id` (0 shotgun, 1 AK, 2 knife, 3 the knife's spin), s.
+## Length of the inspection of weapon `id` (0 shotgun, 1 AK), s.
 static func duration(id: int) -> float:
-	return [3.8, 4.8, 5.0, 2.0][id]
+	return [3.8, 4.8][id]
 
 
 ## Sounds of the inspection: [time, sound, volume dB].
 static func events(id: int) -> Array:
-	match id:
-		0:
-			return [[2.06, "shell_insert", -14.0], [PUMP_AT - 0.02, "shotgun_pump", -5.0]]
-		1:
-			return [[1.00, "ak_mag_out", -4.0], [3.22, "ak_mag_in", -3.0]]
-		3:
-			var out := []
-			for i in SPINS:   # the blade passes the fingers once a turn
-				out.append([lerpf(SPIN[0], SPIN[1], (i + 0.35) / SPINS), "knife_flip", -9.0])
-			return out
-	return [[0.10, "knife_flip", -18.0]]
+	if id == 0:
+		return [[2.06, "shell_insert", -14.0], [PUMP_AT - 0.02, "shotgun_pump", -5.0]]
+	return [[1.00, "ak_mag_out", -4.0], [3.22, "ak_mag_in", -3.0]]
 
 
 ## Rows [time, origin, rotation] to keys [time, Transform3D].
 static func _keys(rows: Array) -> Array:
 	return rows.map(func(r: Array) -> Array: return [r[0], Rig._at(r[1], r[2])])
-
-
-## The knife's pose from where the blade points and where its edge looks (made square to the blade).
-static func _hold_knife(at: Vector3, blade: Vector3, edge: Vector3) -> Transform3D:
-	var y := blade.normalized()
-	var z := -(edge - y * edge.dot(y)).normalized()
-	return Transform3D(Basis(y.cross(z), y, z), at)
-
-
-static func knife_rest() -> Transform3D:
-	return _hold_knife(KNIFE_REST[0], KNIFE_REST[1], KNIFE_REST[2])
-
-
-## The knife's rows to keys; it always ends at rest, and starts there unless the first row is at 0.
-static func _knife_keys(rows: Array, length: float) -> Array:
-	var out := rows.map(func(r: Array) -> Array: return [r[0], _hold_knife(r[1], r[2], r[3])])
-	if float(rows[0][0]) > 0.0:
-		out.push_front([0.0, knife_rest()])
-	out.append([length, knife_rest()])
-	return out
 
 
 ## 0 at t <= from, rises to 1 and falls back to 0 over `length` seconds.
@@ -224,69 +154,11 @@ static func ak_rows(rig: Rig, eye: Transform3D) -> Array:
 	return [hand, mags]
 
 
-## The blade turned by `turn` in the plane of its flats, about the guard, in front of the fingers (`off`, towards the eyes).
-static func _spun(turn: float, off: float) -> Transform3D:
-	var pivot := Vector3(0, 0.040, 0)
-	var spin := Basis(Vector3.RIGHT, turn)
-	return Transform3D(spin, pivot - spin * pivot + Vector3(-off, 0, 0))
-
-
-## The knife at time t of a show: [root, blade, open]. The root is absolute (view space), the blade is in the model's
-## space, open is the hand's shape key (0 a fist .. 1 an open palm).
-## The inspection: up, the palm side, over to the back of the hand, again the palm side, down.
-static func knife_inspect(t: float) -> Array:
-	var a := _hold_knife(SHOW_A[0], SHOW_A[1], SHOW_A[2])
-	var b := _hold_knife(SHOW_B[0], SHOW_B[1], SHOW_B[2])
-	# between the two the wrist turns with the edge going away from the eyes, never through them
-	var side := _hold_knife(Vector3(0.110, -0.138, -0.25), Vector3(-0.12, 1.0, -0.12), Vector3(-0.1, 0.1, -1.0))
-	var lift := _hold_knife(Vector3(0.135, -0.140, -0.27), Vector3(-0.50, 1.0, -0.30), Vector3(0.55, 0.4, -0.8))
-	var glint := Transform3D(Basis.from_euler(Vector3(-0.10, 0.16, 0.0)) * a.basis, a.origin + Vector3(0, 0.006, 0))
-	var glint_b := Transform3D(Basis.from_euler(Vector3(-0.06, -0.14, 0.03)) * b.basis, b.origin + Vector3(0, 0.005, 0))
-	var root := Rig._path(t, [[0.0, knife_rest()], [0.20, lift], [0.38, side], [0.62, a], [1.15, glint], [1.60, a],
-		[1.86, side], [2.12, b], [2.62, glint_b], [3.02, b], [3.28, side], [3.54, a], [4.00, glint], [4.36, a],
-		[4.58, side], [4.76, lift], [5.0, knife_rest()]])
-	return [root, Transform3D.IDENTITY, 0.0]
-
-
-## The spin: the hand opens, the knife goes round the forefinger and is caught.
-static func knife_spin(t: float) -> Array:
-	var a := _hold_knife(SHOW_A[0], SHOW_A[1], SHOW_A[2])
-	var side := _hold_knife(Vector3(0.120, -0.140, -0.26), Vector3(-0.20, 1.0, -0.15), Vector3(0.0, 0.2, -1.0))
-	var up := a.translated(Vector3(0.0, 0.018, 0.0))
-	var root := Rig._path(t, [[0.0, knife_rest()], [0.13, side], [0.28, a], [0.85, up], [1.38, a],
-		[1.50, a.translated(Vector3(0, -0.016, 0))], [1.62, a], [1.80, side], [2.0, knife_rest()]])
-	var s := clampf((t - SPIN[0]) / (SPIN[1] - SPIN[0]), 0.0, 1.0)
-	var loose := smoothstep(0.0, 0.10, s) * (1.0 - smoothstep(0.92, 1.0, s))
-	# it is flicked, runs, and slows down into the hand; the hand swings along a little
-	var turn := TAU * SPINS * (s + 0.045 * sin(s * TAU))
-	root = root * Transform3D(Basis.IDENTITY, Vector3(0, sin(turn), cos(turn)) * 0.005 * loose)
-	return [root, _spun(turn, 0.040 * loose), loose]
-
-
-## Swing of the knife at t: kind 0 right to left, 1 left to right, 2 thrust. Absolute view-space pose.
-static func swing(kind: int, t: float) -> Transform3D:
-	return Rig._path(t, _knife_keys([SLASH_RL, SLASH_LR, THRUST][kind], KNIFE_SWING))
-
-
-## The knife comes out of the belt, as knife_spin: blade down in the open hand, once round into the fist.
-static func draw(t: float) -> Array:
-	var root := Rig._path(t, _knife_keys(DRAW, DRAW_TIME))
-	var turn := lerpf(-PI * 1.10, 0.0, smoothstep(0.05, 0.32, t)) + 0.35 * bump(t, 0.24, 0.16)
-	var loose := 1.0 - smoothstep(0.26, 0.38, t)
-	return [root, _spun(turn, 0.040 * loose), loose]
-
-
 ## A right sleeve laid out as Rig._place lays out the left one: the sleeve's origin at the wrist (model space), its
 ## local +Z along the arm to the elbow (elbow in view space), with the model's up kept up. m: the model's transform in
-## view space. straight: the arm of an unbent wrist (model space); the arm keeps within BEND of it (ZERO: no limit).
-## fallback is returned when the arm cannot be aimed (it points straight up or down the view).
-static func arm_in(m: Transform3D, wrist: Vector3, elbow_view: Vector3, fallback: Transform3D, straight := Vector3.ZERO) -> Transform3D:
+## view space. fallback is returned when the arm cannot be aimed (it points straight up or down the view).
+static func arm_in(m: Transform3D, wrist: Vector3, elbow_view: Vector3, fallback: Transform3D) -> Transform3D:
 	var arm := (m.affine_inverse() * elbow_view - wrist).normalized()
-	if straight != Vector3.ZERO:
-		var rest := straight.normalized()
-		var bent := rest.angle_to(arm)
-		if bent > BEND:
-			arm = rest.rotated(rest.cross(arm).normalized(), BEND)
 	var up := m.basis.orthonormalized().inverse() * Vector3.UP
 	if arm.cross(up).length_squared() <= 0.001:
 		return fallback

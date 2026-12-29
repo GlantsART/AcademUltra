@@ -54,7 +54,7 @@ func run() -> void:
 				print("FAIL visible, incomplete or over-cap group")
 				errors += 1
 			last = d._spawn_order
-		if w.current != Weapons.SPECIAL_SLOT or frame % 4 < 2:
+		if w.current != 2 or frame % 4 < 2:
 			Input.action_release("fire")
 		if not d.arena_active and raid.guards_alerted:
 			if raid.alive_count() == 0:
@@ -98,10 +98,10 @@ func run() -> void:
 				w.reload()
 			continue
 		if grabbed and w.special.remaining() > 0 and target.steroid and best < 15:
-			w.switch_to(Weapons.SPECIAL_SLOT)
+			w.switch_to(2)
 		else:
 			w.switch_to(1)
-		if w.current == Weapons.SPECIAL_SLOT:
+		if w.current == 2:
 			aim(target.global_position + Vector3.UP*0.95)
 			if best < 14 and w._cooldown <= 0 and w._switch_t <= 0 and frame % 4 >= 2:
 				Input.action_press("fire")
