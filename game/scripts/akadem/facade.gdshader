@@ -5,10 +5,11 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 //   UV      = (u: metres along the wall from its start corner, v: metres above the ground)
 //   UV2     = (wall length, wall top)
 //   COLOR   = wall colour (linear), a = building seed 0..1
-//   CUSTOM0 = (floor height, bay width, window width, window height); S_MODERN: z = start of its door span
-//   CUSTOM1 = (style, plinth height, ground floor mode, part base height)
+//   CUSTOM0 = (floor height, bay width, window width, window height); S_MODERN: (floor height, module 0.82,
+//             sill above the floor, window height)
+//   CUSTOM1 = (style + 16 on windowless patches, plinth height, ground floor mode, part base height)
 //   CUSTOM2 = accent colour (linear), a = 1 for a pitched roof (thin eave instead of a parapet)
-//   CUSTOM3 = plinth colour (linear), a = strength of horizontal floor bands in the accent colour (above 1.5: the street floor in the accent colour instead); S_MODERN: a = end of its door span
+//   CUSTOM3 = plinth colour (linear), a = floor bands (2: accent ground floor, 3: Ilyicha 10, 4: Ilyicha 23); S_MODERN: a = pattern offset in metres
 // Style numbers match tools/akadem/style.py.
 //
 // Nothing here is sampled at a point: every rectangle, bar and seam is integrated over the piece of
@@ -28,10 +29,12 @@ const int S_PYLON = 8;
 const int S_STAINED = 9;
 const int S_BLANK = 10;
 const int S_SHOP = 11;
-const int S_MODERN = 12;   // light stone panels in vertical strips, windows 1-3 modules wide, staggered per floor
-const int S_BRICK = 13;    // dark red brick, scattered windows of three sizes, French balconies
+const int S_MODERN = 12;   // No. 4 and 4/3 (SUNC): white panels with ribs, windows from bit masks of 0.82 m modules
+const int S_BRICK = 13;    // dark red brick, scattered windows of three sizes, French balconies (No. 4/1, 4/2)
 const int S_MASONRY = 14;  // ordinary brick houses: half-brick bond, soft mortar, plain window grid
 const int S_TILED = 15;    // ordinary windows on a 0.3 m square tile grid with dark joints (S_TILES is a blank cube)
+const float DORM_WIDE = 1.7;   // dormitory wide window = 1.7 x the narrow one (style.DORM_WIDE)
+const float MODULE = 0.82;     // S_MODERN panel module (metres); windows are runs of ones in the masks below
 const int GF_SHOP = 1;
 const int GF_DARK = 2;
 const int GF_BLANK = 3;     // no ground floor windows, glass or panes: the ground row starts at the first floor
@@ -49,6 +52,13 @@ varying flat vec4 c2;
 varying flat vec4 c3;
 varying flat vec4 cw;      // wall colour + seed. Interpolated, the seed's rounding noise flips the hashes below
 varying flat vec2 lt;
+varying vec3 wpos;         // world position of the wall point (roof stars, see star_blank)
+
+// Blue roof stars on the walls (akadem_world roofprops kind 4; kit roof_4 stands 0.35 m in front of the wall).
+// The wall within STAR_R of a star has no windows: a blind wall, as in the photos. Positions are game metres.
+const vec3 STAR_1 = vec3(-298.72, 16.3, -403.18);    // No. 4, east wall of the north block
+const vec3 STAR_2 = vec3(-234.16, 8.5, -438.83);     // No. 4/3, north wall
+const float STAR_R = 1.5;
 
 void vertex() {
 	c0 = CUSTOM0;
@@ -57,6 +67,12 @@ void vertex() {
 	c3 = CUSTOM3;
 	cw = COLOR;
 	lt = UV2;
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+bool star_blank(vec3 p) {
+	return (distance(p.xz, STAR_1.xz) < STAR_R && abs(p.y - STAR_1.y) < STAR_R)
+		|| (distance(p.xz, STAR_2.xz) < STAR_R && abs(p.y - STAR_2.y) < STAR_R);
 }
 
 float hash12(vec2 p) {
@@ -114,6 +130,15 @@ float tone(vec2 f, float p, float row) {
 	return mix(mix(hash12(vec2(k.x, row)), hash12(vec2(k.y, row)), t), 0.5, smoothstep(0.6, 1.0, (f.y - f.x) / p));
 }
 
+// S_MODERN window masks of No. 4 (photos 29.12.2026): bit m = module m counted from the far end of the wall,
+// modules 0..29 in lo, 30..59 in hi. Row 3 is row 2 moved by 23 modules (see build_akadem.py, sunc_walls).
+bool module_on(int row, int m) {
+	int k = int(mod(float(m), 60.0));
+	uint bits = row == 0 ? (k < 30 ? 0x39E9F1F4u : 0x1F5B49BAu)
+		: (row == 1 ? (k < 30 ? 0x29D9E2ECu : 0x1F5EC9EBu) : (k < 30 ? 0x2979F1BCu : 0x0A5B59BAu));
+	return ((bits >> uint(k < 30 ? k : k - 30)) & 1u) == 1u;
+}
+
 vec3 window_glass(float h1, float h2, float lost) {
 	vec3 g = mix(glass_color, sky_glass, h2 * 0.45);
 	if (h1 < 0.13) {
@@ -137,7 +162,10 @@ vec3 dark_glass(float hv, float wy, float h, float w) {
 void fragment() {
 	float L = lt.x;
 	float top = lt.y;
-	int style = int(c1.x + 0.5);
+	bool no_windows = c1.x >= 16.0;
+	int style = int(floor(c1.x)) % 16;
+	// fraction .5 in c1.x: a blank-panel end with four panels and windows at 0.39 of its length
+	bool ends4 = fract(c1.x) > 0.25;
 	float plinth = c1.y;
 	int gf = int(c1.z + 0.5);
 	float base = c1.w;
@@ -151,6 +179,17 @@ void fragment() {
 	bool pitched = c2.a > 0.5;
 	vec3 plc = c3.rgb;
 	float bands = c3.a;
+	bool hotel = style == S_MASONRY && bands == 3.0;
+	bool hotel_end = hotel && L < 14.0;
+	bool tower = bands == 4.0 && style != S_MODERN;
+	if (hotel && !hotel_end) {
+		bay = L / 9.0;
+	}
+	// dormitories (LATE profiles, front_campus.py): bands < 0 picks the variant, 1 No. 5, 2 No. 4, 3 No. 6
+	int dorm = bands < -0.5 ? int(-bands + 0.5) : 0;
+	// S_MODERN: module index from the far end of the wall; there bands is the pattern's start offset (metres)
+	float mx = (L - UV.x + bands) / MODULE;
+	int mi = int(floor(mx + 0.001));
 
 	// The pixel's footprint on the wall, in metres. Edge samples of MSAA can lie outside the wall.
 	vec2 dx = dFdx(UV);
@@ -168,20 +207,22 @@ void fragment() {
 	vec3 emit = vec3(0.0);
 
 	bool street = base < 0.2;               // the part stands on the ground
-	float y0 = street ? plinth : base;
-	float para = pitched ? 0.3 : 0.55;
+	float y0 = hotel ? 4.65 : (street ? plinth : base);
+	float para = hotel ? 1.95 : (tower ? 2.95 : (pitched ? 0.3 : 0.55));
 	float ytop = top - para;
 	float nf = max(1.0, floor((ytop - y0) / fh + 0.2));
-	float g0 = street && gf != 0 ? 1.0 : 0.0;    // ground floor without ordinary windows
+	float g0 = street && gf != 0 && !hotel ? 1.0 : 0.0;    // ground floor without ordinary windows
 	bool blank = street && gf == GF_BLANK;       // and without glass or panes: the ground row is wall
 	float fi = floor((v - y0) / fh);
 	float ly = v - y0 - fi * fh;
 	float wf = clamp(fi, g0, max(nf - 1.0, g0)); // floor of the nearest window
-	float nb = floor(L / bay);
+	float nb = hotel && !hotel_end ? 9.0 : floor(L / bay);
 	float margin = (L - nb * bay) * 0.5;
 	float uu = u - margin;
 	float bi = clamp(floor(uu / bay), 0.0, max(nb - 1.0, 0.0));
 	float lx = uu - (bi + 0.5) * bay;
+	// dormitory windows in pairs: wide on bays 0, 1 of every four; bay 1 stays narrow except for No. 4
+	bool wide = dorm > 0 && style == S_PANEL && mod(bi, 4.0) < 2.0 && !(dorm != 2 && bi > 0.5 && bi < 1.5);
 	float sill = (fh - wh) * 0.55;
 	float wy = v - y0 - wf * fh - sill;
 	float in_floors = cover(fv, y0, y0 + nf * fh);
@@ -191,7 +232,7 @@ void fragment() {
 	vec4 sw = g0 > 0.5 ? wrap(ff, y0 + fh, fh, nf - 1.0) : sv;            // floors with windows
 
 	// --- horizontal floor bands (brick houses on Морской, schools); bands > 1.5: the street floor in the accent colour
-	if (style != S_MODERN && style != S_BRICK) {
+	if (style != S_MODERN && style != S_BRICK && !hotel && !tower) {
 		if (bands > 1.5) {
 			if (street) {
 				col = mix(col, acc, cover(fv, 0.0, y0 + fh));
@@ -201,16 +242,21 @@ void fragment() {
 		}
 	}
 
+	// No. 4: light cornice band under the roof edge
+	if (dorm == 2 && v > top - 0.6) {
+		col = vec3(0.485, 0.457, 0.392);   // #B9B4A8, linear as the other shader colours
+	}
+
 	// --- main pattern
 	if (style == S_PLAIN || style == S_PANEL || style == S_STAINED || style == S_BLANK_PANEL || style == S_MASONRY
-			|| style == S_TILED) {
+			|| style == S_TILED || tower) {
 		bool ends = style == S_BLANK_PANEL;  // coloured end wall of a panel house: white seams, two windows per floor
-		float w = ends ? ww * 0.85 : ww;
+		float w = ends ? ww * (ends4 ? 0.72 : 0.85) : (wide ? ww * DORM_WIDE : ww);   // four-panel ends: narrower windows, see wall_glazing
 		bool windows = ends ? L > 7.5 : nb > 0.5;
-		if (style == S_MASONRY || style == S_TILED) {
+		if (style == S_MASONRY || style == S_TILED || tower) {
 			// detail = 1 close, 0 far: tone and joints fade to the wall colour (shared by both styles)
 			float detail = 1.0 - smoothstep(0.08, 0.25, max(px.x, px.y));
-			if (style == S_MASONRY) {
+			if (style == S_MASONRY || tower) {
 				// running bond: courses 0.075 m, bricks 0.26 m, joints 0.01 m wide at any distance (no bold);
 				// lines() box-integrates them over the pixel
 				float row = floor(v / 0.075);
@@ -218,26 +264,111 @@ void fragment() {
 				// random tone is not box-integrated: it fades early, before a course is a pixel
 				float tone_fade = 1.0 - smoothstep(0.025, 0.07, max(px.x, px.y));
 				col *= 1.0 + 0.06 * tone_fade * (hash12(vec2(bu + seed * 91.0, row)) - 0.5);
-				vec3 mortar = mix(col, vec3(0.8, 0.78, 0.74), 0.3);
+				vec3 mortar = hotel || tower ? col * 0.57 : mix(col, vec3(0.8, 0.78, 0.74), 0.3);
 				float joint = either(lines(fv, 0.0, 0.075, 0.005),
 					mix(lines(fu, 0.0, 0.26, 0.005), lines(fu, 0.13, 0.26, 0.005),
-						share(wrap(fv, 0.0, 0.15, 1e6), 0.075, 0.15)));
-				col = mix(col, mortar, joint * 0.6 * detail);
+						(hotel ? 0.2 : 1.0) * share(wrap(fv, 0.0, 0.15, 1e6), 0.075, 0.15)));
+				col = mix(col, mortar, joint * (hotel || tower ? 0.95 : 0.6) * detail);
 			} else {
 				// tiles: 0.3 m square grid, thin dark joints
 				float joint = either(lines(fv, 0.0, 0.3, 0.004), lines(fu, 0.0, 0.3, 0.004));
 				col = mix(col, mix(col, vec3(0.3, 0.31, 0.33), 0.25), joint * detail);
 			}
 		}
-		if (style == S_PANEL && nb > 0.5) {
+		if (style == S_PANEL && nb > 0.5 && !tower) {
 			float s = either(share(sv, 0.0, 0.025 + bold.y) * cover(fu, margin, margin + nb * bay),
 				(share(su, 0.0, 0.025 + bold.x) + share(su, bay - 0.025 - bold.x, bay)) * in_floors);
-			col = mix(col, mix(wall, seam_color, 0.55), s);
+			col = mix(col, dorm > 0 ? acc : mix(wall, seam_color, 0.55), s);   // dormitory seams: the accent colour
 		} else if (ends) {
-			float pw = L / max(1.0, floor(L / 3.2 + 0.5));
+			float pw = ends4 ? L / 4.0 : L / max(1.0, floor(L / 3.2 + 0.5));
 			col = mix(col, seam_color, either(share(sv, 0.0, 0.03 + bold.y), lines(fu, 0.0, pw, 0.03 + bold.x) * in_floors));
 		}
-		if (windows) {
+		// dormitory details under the windows, drawn before the glass (windows keep their place)
+		if (dorm == 2 && wide && in_floors > 0.5 && ly > 0.02 && ly < sill - 0.03 && abs(lx) < w * 0.5) {
+			col = vec3(0.270, 0.058, 0.034);   // No. 4: #8E4434 dark panel under each wide window, up to the seam
+		}
+		if (dorm == 2 && L < 9.0 && u < 1.35 && in_floors > 0.5) {
+			col = vec3(0.156, 0.168, 0.122);   // No. 4: #6E7262 glass blocks at the inner corner of the short end
+		}
+		if (dorm == 3 && bi == 2.0 && in_floors > 0.5 && abs(lx) < 0.3) {
+			col = acc;                         // No. 6: white ribbed insert in bay 2
+		}
+		if (tower && style != S_MASONRY) {
+			// Broad faces have loggias at both ends. The existing bevels carry the return glazing at the same heights.
+			bool bevel = style == S_PANEL || style == S_TILED;
+			float left = bevel ? 1.0 : cover(fu, 0.0, 2.9);
+			float right = bevel ? 0.0 : cover(fu, L - 2.9, L);
+			float loggia = share(sw, 0.66, 2.38);
+			float rails = share(sw, 0.61, 0.69) + share(sw, 2.31, 2.38);
+			float posts = lines(fu, 0.0, 0.58, 0.026 + bold.x) * left
+				+ lines(fu, L, 0.58, 0.026 + bold.x) * right;
+			float open = 0.0;
+			if (style == S_RIBBON || style == S_TILED) {
+				open = (cover(fv, y0 + (nf - 1.0) * fh + 0.66, y0 + (nf - 1.0) * fh + 2.38)
+					+ cover(fv, y0 + (nf - 4.0) * fh + 0.66, y0 + (nf - 4.0) * fh + 2.38)) * left;
+			}
+			vec3 balcony_glass = mix(glass_color * 0.61, sky_glass, 0.26 + 0.31 * tone(fu, 0.58, wf + seed * 9.0));
+			col = mix(col, wall * 0.71, (left + right) * share(sw, 0.08, 0.61));
+			col = mix(col, balcony_glass, (left + right) * loggia);
+			col = mix(col, frame_color * 0.82, posts * loggia + (left + right - posts) * rails);
+			col = mix(col, vec3(0.034, 0.030, 0.028), open);
+			if (!bevel) {
+				float strips = cover(fu, L * 0.5 - 0.06, L * 0.5 + 0.06)
+					+ cover(fu, L * 0.5 - 0.40, L * 0.5 - 0.28) + cover(fu, L * 0.5 + 0.28, L * 0.5 + 0.40);
+				col = mix(col, mix(acc, frame_color, 0.32), strips * cover(fv, y0 + g0 * fh + 0.2, ytop - 0.24));
+				for (int i = 0; i < 2; i++) {
+					float c = L * (i == 0 ? 0.355 : 0.645);
+					float lo = c - ww * 0.5;
+					float hi = c + ww * 0.5;
+					float x = cover(fu, lo, hi);
+					float pane_x = cover(fu, lo + 0.06, c - 0.03) + cover(fu, c + 0.03, hi - 0.06);
+					float pane_y = share(sw, sill + 0.06, sill + wh * 0.72 - 0.028)
+						+ share(sw, sill + wh * 0.72 + 0.028, sill + wh - 0.06);
+					float ledge = cover(fu, lo - 0.04, hi + 0.04) * share(sw, sill - 0.07, sill);
+					col = mix(col, frame_color, x * share(sw, sill, sill + wh) + ledge);
+					col = mix(col, balcony_glass, pane_x * pane_y);
+				}
+			}
+		} else if (hotel) {
+			// Each end has one narrow window and a dark vented insert between rows.
+			// Each long-wall bay has two three-pane windows, split by a dark pier.
+			float left = (bay - ww) * 0.5;
+			float mid = bay * 0.5;
+			float right = left + ww;
+			vec3 glass = mix(glass_color, sky_glass, 0.26 + 0.2 * tone(fu, hotel_end ? L : bay, wf + seed * 9.0));
+			if (dorm == 7) {
+				// SUNC canteen, inset storey (bands -7): dark glass in the ribbon windows (review circle 2, 29.12.2026)
+				glass = vec3(0.035, 0.045, 0.05) + sky_glass * 0.04;
+			}
+			if (hotel_end) {
+				float c = L * 0.5;
+				float x = cover(fu, c - 0.52, c + 0.52);
+				float y = share(sw, sill - 0.14, sill + wh + 0.14);
+				float vx = cover(fu, c - 0.46, c - 0.026) + cover(fu, c + 0.026, c + 0.46);
+				float vy = share(sw, sill - 0.08, sill + wh + 0.08);
+				float slot = share(sw, sill + wh + 0.14, fh + sill - 0.14);
+				float rib = lines(fu, c, 0.075, 0.014);
+				col = mix(col, vec3(0.067, 0.043, 0.035) * (1.0 - 0.23 * rib), x * slot);
+				col = mix(col, frame_color, x * y);
+				col = mix(col, glass, vx * vy);
+			} else {
+				float y = share(sw, sill, sill + wh);
+				float x = share(su, left, right);
+				float inside = share(su, left + 0.06, right - 0.06);
+				float mullions = share(su, mid - 0.28, mid + 0.28)
+					+ share(su, mid - 1.30, mid - 1.24) + share(su, mid - 0.80, mid - 0.74)
+					+ share(su, mid + 0.74, mid + 0.80) + share(su, mid + 1.24, mid + 1.30);
+				float pane = share(sw, sill + 0.06, sill + wh - 0.06);
+				float pier = share(su, mid - 0.18, mid + 0.18);
+				float ledge = share(sw, sill - 0.07, sill);
+				col = mix(col, acc, ledge * 0.75);
+				col = mix(col, frame_color, x * y);
+				col = mix(col, glass, max(0.0, inside - mullions) * pane);
+				col = mix(col, vec3(0.045, 0.057, 0.06), pier * y);
+				float vent = share(su, mid - 0.055, mid + 0.055) * cover(fv, top - 1.45, top - 0.96);
+				col = mix(col, vec3(0.06, 0.065, 0.07), vent);
+			}
+		} else if (windows) {
 			const float FW = 0.075;
 			float hb = 0.035 + bold.x;
 			// u: whole window, glass without the mullion, sill
@@ -245,7 +376,7 @@ void fragment() {
 			vec3 a;
 			float gap = bay - w;
 			if (ends) {
-				float off = L * 0.5 - min(L * 0.22, 2.6);
+				float off = ends4 ? L * 0.41 : L * 0.5 - min(L * 0.22, 2.6);
 				float c = u < L * 0.5 ? off : L - off;
 				lx = abs(u - c);
 				bi = clamp(floor((c - margin) / bay), 0.0, max(nb - 1.0, 0.0));
@@ -317,6 +448,9 @@ void fragment() {
 		}
 		float mul = either(lines(fu, 0.75, 1.5, 0.035 + bold.x), lines(fv, y0 - 0.15, fh, 0.12 + bold.y));
 		vec3 frame = style == S_CURTAIN ? acc : frame_color * 0.8;
+		if (no_windows) {
+			gm = 0.0;
+		}
 		col = mix(col, mix(g, frame, mul), gm * cover(fv, blank ? y0 + fh : 0.25, top - 0.15));
 		rough = mix(rough, 0.25, gm);
 		metal = mix(0.0, 0.25, gm);
@@ -343,62 +477,112 @@ void fragment() {
 		// fascia in the accent colour (brand stripe)
 		col = mix(col, acc, cover(fv, sh + 0.2, top - 0.05));
 	} else if (style == S_MODERN) {
-		// bay = panel module. Vertical joints on every module, horizontal joints staggered by strip.
-		float strip = floor(u / bay);
-		float hoff = mod(strip, 2.0) * fh * 0.5;
-		float jh = mix(lines(fv, y0, fh, 0.022 + bold.y), lines(fv, y0 + fh * 0.5, fh, 0.022 + bold.y),
-			share(wrap(fu, 0.0, 2.0 * bay, 1e6), bay, 2.0 * bay));
-		col *= 1.0 - 0.14 * either(lines(fu, 0.0, bay, 0.022 + bold.x), jh);
-		// subtle tone per panel, like natural stone
-		float hp = hash12(vec2(strip + seed * 7.0, floor((v - y0 + hoff) / fh)));
-		col *= 0.97 + 0.06 * mix(hp, 0.5, max(smoothstep(0.1, 0.8, px.x), smoothstep(0.1, 1.2, px.y)));
-		// windows: each floor is split into cells of three modules (shifted per floor); a cell holds
-		// one window 1, 2 or 3 modules wide, or none
-		float cell = 3.0 * bay;
-		// the door's span on this wall (c0.z, c3.a from akadem_world.gd; empty when y <= x): no ground window crosses it
-		vec2 door = vec2(c0.z, c3.a);
-		bool ground_row = street && wf < 0.5;
-		float shift = floor(hash12(vec2(wf + 2.0, seed * 13.0)) * 3.0) * bay;
-		float at = (u + shift) / cell;
-		float ci = floor(at);
-		vec2 a = vec2(0.0);     // window, glass along u: this cell and the nearer neighbour
-		for (int i = 0; i < 2; i++) {
-			float hw = hash12(vec2(ci + seed * 29.0, wf * 1.7 + 3.0));
-			float nmod = hw < 0.12 ? 0.0 : (hw < 0.42 ? 1.0 : (hw < 0.8 ? 2.0 : 3.0));
-			float x0 = ci * cell + floor(hash12(vec2(ci * 1.3 + seed, wf + 7.0)) * (3.0 - nmod + 0.999)) * bay - shift;
-			float x1 = x0 + nmod * bay;
-			if (nmod > 0.5 && x0 > 0.3 && x1 < L - 0.3 && !(ground_row && door.y > door.x && x1 > door.x && x0 < door.y)) {
-				a += vec2(cover(fu, x0 + 0.08, x1 - 0.08), cover(fu, x0 + 0.14, x1 - 0.14));
-				for (float k = 1.0; k < nmod; k++) {
-					a.y -= cover(fu, x0 + k * bay - 0.025 - bold.x, x0 + k * bay + 0.025 + bold.x);
-				}
-			}
-			ci += at - floor(at) < 0.5 ? -1.0 : 1.0;
-			if (px.x < 0.1 && abs(fract(at) - 0.5) < 0.4) {
-				break;          // the neighbour is out of reach
-			}
+		// No. 4 and 4/3 (SUNC), photos 29.12.2026: white panels with a rib on every 0.82 m module. Windows from the
+		// bit masks: dark glass in a thin black frame, white sill ledge, no shadow above the head. The dark base
+		// (below the plinth) has tall windows from 0.3 m, vent grilles and the east entrance (gf 4).
+		// Edges are antialiased by the pixel footprint (px), never mixed to a half value: no dashes.
+		// ww = sill above the floor, wh = window height, bands = pattern offset (metres), see module_on.
+		float x0 = mod(L + bands, MODULE);                       // the module grid, anchored at the far end
+		float fm = mx - floor(mx);                               // place in the module, 0..1 from the far end
+		float dl = fm * MODULE;                                  // distance to the module edge on the far side
+		float dr = (1.0 - fm) * MODULE;                          // and to the near side
+		float pxu = max(px.x, 0.002);
+		float pyv = max(px.y, 0.002);
+		bool base_zone = street && v < plinth;
+		if (base_zone) {
+			col = mix(plc * 0.6, plc * 0.45, lines(fu, 0.35, 0.7, 0.012 + bold.x));   // plates of the dark base
+		} else {
+			col = mix(col, acc, 0.7 * lines(fu, x0, MODULE, 0.02 + bold.x) * in_floors);
+			col = mix(col, acc, 0.5 * lines(fv, y0, fh, 0.02 + bold.y) * in_floors);
 		}
-		// mean over the random widths: 0.3, 0.38 and 0.2 of the cells hold 1, 2 and 3 modules
-		vec2 mean = vec2(0.3 + 0.76 + 0.6 - 0.88 * 0.16 / bay, 0.3 + 0.76 + 0.6 - (0.88 * 0.28 + 0.78 * (0.05 + 2.0 * bold.x)) / bay) / 3.0;
-		a = mix(a, mean, max(smoothstep(0.5, 1.0, px.x / cell), smoothstep((fh - wh) * 0.4, fh - wh, px.y)));
-		a *= vec2(share(sw, sill, sill + wh), share(sw, sill + 0.06, sill + wh - 0.06));
-		float h2 = mix(hash12(vec2(wf * 3.1 + seed * 7.0, strip * 1.7 + 11.0)), 0.5, smoothstep(0.1, 0.8, px.x));
-		col = col * (1.0 - a.x) + acc * (a.x - a.y) + dark_glass(h2, wy, wh, px.y) * a.y;
+		int rw;
+		int mo;
+		float yb;
+		float h;
+		// above the last whole floor (the blank band under the roof): no window row, so no cut slit at the top
+		float beyond = 0.0;
+		if (base_zone) {
+			rw = 1;
+			mo = 11;
+			yb = 0.3;
+			h = 2.6;
+		} else {
+			int f = int(clamp(floor((v - y0) / fh), 0.0, 3.0));
+			beyond = floor((v - y0) / fh) > nf - 0.5 ? 1.0 : 0.0;
+			rw = min(f, 2);
+			mo = f == 3 ? 23 : 0;
+			yb = y0 + float(f) * fh + ww;
+			h = wh;
+		}
+		int mc = mi + mo;
+		float on_c = module_on(rw, mc) ? 1.0 : 0.0;
+		float on_p = module_on(rw, mc - 1) ? 1.0 : 0.0;
+		float on_n = module_on(rw, mc + 1) ? 1.0 : 0.0;
+		float a_l = on_p > 0.5 ? 1.0 : clamp(dl / pxu + 0.5, 0.0, 1.0);
+		float a_r = on_n > 0.5 ? 1.0 : clamp(dr / pxu + 0.5, 0.0, 1.0);
+		float a_u = on_c * min(a_l, a_r);
+		if (no_windows || star_blank(wpos)) {
+			a_u = 0.0;
+		}
+		float yy = v - yb;
+		float a_v = clamp(yy / pyv + 0.5, 0.0, 1.0) * clamp((h - yy) / pyv + 0.5, 0.0, 1.0);
+		float a_w = a_u * a_v * (1.0 - beyond);
+		// black frame on the outer edges of a window run and on its head; the sill is the white ledge below
+		float fb = 0.06;
+		float fe_l = on_p < 0.5 ? 1.0 - smoothstep(fb - 0.5 * pxu, fb + 0.5 * pxu, dl) : 0.0;
+		float fe_r = on_n < 0.5 ? 1.0 - smoothstep(fb - 0.5 * pxu, fb + 0.5 * pxu, dr) : 0.0;
+		float fe_t = 1.0 - smoothstep(fb - 0.5 * pyv, fb + 0.5 * pyv, h - yy);
+		float frame = max(max(fe_l, fe_r), fe_t);
+		float hw = hash12(vec2(float(mc) + seed * 37.0, float(rw) * 3.7 + yb * 1.1));
+		vec3 gl = mix(vec3(0.045, 0.065, 0.075), vec3(0.05, 0.12, 0.1), step(0.7, hw));      // greenish in some
+		gl = mix(gl, vec3(0.06, 0.085, 0.11), step(0.4, hw) * (1.0 - step(0.7, hw)));        // bluish in others
+		gl *= 1.0 - 0.45 * smoothstep(h - 0.45, h, yy);                                       // deep reveal under the head
+		col = mix(col, gl, a_w * (1.0 - frame));
+		col = mix(col, vec3(0.02, 0.022, 0.025), a_w * frame);
+		float ledge = a_u * clamp((yy + 0.1) / pyv + 0.5, 0.0, 1.0) * clamp(-yy / pyv + 0.5, 0.0, 1.0) * (1.0 - beyond);
+		col = mix(col, vec3(0.86, 0.88, 0.9), ledge);
+		if (base_zone && !no_windows && on_c < 0.5 && hash12(vec2(float(mi), 9.0)) > 0.55) {
+			// white vent grille in a niche of the base, 0.2 .. 0.62 m wide, 0.2 .. 0.5 m high, with slats
+			float vm = clamp((dl - 0.2) / pxu + 0.5, 0.0, 1.0) * clamp((0.62 - dl) / pxu + 0.5, 0.0, 1.0)
+				* clamp((v - 0.2) / pyv + 0.5, 0.0, 1.0) * clamp((0.5 - v) / pyv + 0.5, 0.0, 1.0);
+			col = mix(col, mix(vec3(0.9, 0.9, 0.9), vec3(0.35, 0.35, 0.36), lines(fv, 0.2, 0.06, 0.012 + bold.y)), vm);
+		}
+		if (gf == 4 && base_zone && mi >= 45 && mi <= 52) {
+			// No. 4 east entrance: wide dark glass to 3.0 m, mullion at each module edge, a transom at 2.55 m,
+			// two door leaves on modules 48 and 49. No canopy, no collision.
+			float mull = 1.0 - smoothstep(0.025, 0.025 + pxu, min(dl, dr));
+			float tr = 1.0 - smoothstep(0.03, 0.03 + pyv, abs(v - 2.55));
+			float door = (mi == 48 || mi == 49) ? clamp((2.4 - v) / pyv + 0.5, 0.0, 1.0) : 0.0;
+			vec3 eg = vec3(0.03, 0.04, 0.045) + sky_glass * 0.03;
+			col = mix(col, vec3(0.02, 0.022, 0.025), max(mull, tr));
+			col = mix(col, mix(eg, vec3(0.06, 0.07, 0.075), door), 1.0 - max(mull, tr));
+		}
 	} else if (style == S_BRICK) {
 		// running-bond bricks with a tone per brick, faint mortar; detail fades out with distance
 		float fine = 1.0 - smoothstep(0.024, 0.07, max(px.x, px.y));
 		float row = floor(v / 0.078);
 		float bu = floor(u / 0.26 + mod(row, 2.0) * 0.5);
-		if (fine > 0.0) {
+		vec3 seamc = vec3(0.42, 0.36, 0.33);
+		if (dorm >= 4 && dorm <= 6) {
+			// four brick tones (No. 4/1, 4/2 and the new dormitory; photo 29.12.2026: dark red-brown with mixed tones): #6E3A30 50 %,
+			// #4A2622 25 %, #8A4A3A 12 %, #5C5058 13 %, dark seams #2E1F1D
+			float tb = hash12(vec2(bu + seed * 91.0, row));
+			vec3 bk = tb < 0.5 ? vec3(0.155, 0.042, 0.030) : (tb < 0.75 ? vec3(0.069, 0.019, 0.015)
+				: (tb < 0.87 ? vec3(0.251, 0.072, 0.045) : vec3(0.107, 0.082, 0.095)));
+			col = mix(vec3(0.14, 0.05, 0.04), bk, fine);           // far away: the mean of the four
+			seamc = vec3(0.027, 0.012, 0.010);
+		} else if (fine > 0.0) {
 			col = wall * mix(1.0, 0.84 + 0.28 * hash12(vec2(bu + seed * 91.0, row)), fine);
+		}
+		if (fine > 0.0) {
 			// upright joints of the even and odd rows, by their share in the pixel
 			float joints = mix(lines(fu, 0.0, 0.26, 0.005 + bold.x), lines(fu, 0.13, 0.26, 0.005 + bold.x),
 				share(wrap(fv, 0.0, 0.156, 1e6), 0.078, 0.156));
-			col = mix(col, vec3(0.42, 0.36, 0.33), either(lines(fv, 0.0, 0.078, 0.005 + bold.y), joints) * fine * 0.6);
+			col = mix(col, seamc, either(lines(fv, 0.0, 0.078, 0.005 + bold.y), joints) * fine * 0.6);
 		}
-		// decorative columns of lighter bricks on some piers
+		// decorative columns of lighter bricks on some piers (not on the dark No. 4/1 and 4/2)
 		float kp = floor(uu / bay + 0.5);
-		float hp = step(0.68, hash12(vec2(kp + seed * 5.0, 41.0)));
+		float hp = (dorm >= 4 && dorm <= 6) ? 0.0 : step(0.68, hash12(vec2(kp + seed * 5.0, 41.0)));
 		float deco = mix(cover(fu, margin + kp * bay - 0.26, margin + kp * bay + 0.26) * hp, 0.32 * 0.52 / bay, smoothstep(0.5, 1.0, px.x / bay));
 		col = mix(col, mix(wall, vec3(0.86, 0.72, 0.6), 0.4), deco * mix(0.25, mod(bu + row, 2.0), fine) * in_floors);
 		// windows: three sizes, jittered inside the bay; tall ones are French balconies with a black rail
@@ -407,17 +591,33 @@ void fragment() {
 		vec4 b = vec4(share(sw, sill, sill + wh), share(sw, sill + 0.06, sill + wh - 0.06),
 			share(sw, 0.12, 0.12 + tall), share(sw, 0.18, 0.06 + tall));
 		vec4 a = vec4(0.0);     // window, glass, rail, glass of tall windows
+		float rel = 0.0;        // No. 4/1: brick field around each window (relief rim)
 		float k = bi;
 		for (int i = 0; i < 2; i++) {
 			if (k > -0.5 && k < nb - 0.5) {
 				float hw = hash12(vec2(k + seed * 37.0, wf * 2.3 + 1.0));
 				float kind = hw < 0.1 ? 0.0 : (hw < 0.38 ? 1.0 : (hw < 0.78 ? 2.0 : 3.0));
-				if (ground_floor) {
+				if (dorm == 5) {
+					// No. 4/1: the same window on every floor of a bay, wide and narrow alternate (photo 29.12.2026)
+					kind = mod(k, 2.0) < 0.5 ? 2.0 : 1.0;
+				}
+				if (dorm == 6) {
+					// New dormitory: two square windows close together, then one narrow sash.
+					kind = mod(k, 3.0) < 1.5 ? 2.0 : 1.0;
+				}
+				if (ground_floor && dorm != 6) {
 					kind = hw < 0.5 ? 3.0 : 2.0;
 				}
 				float hwid = kind < 1.5 ? 0.425 : (kind < 2.5 ? 0.725 : 0.65);
-				float c = margin + (k + 0.5) * bay
-					+ (hash12(vec2(k * 3.1 + seed, wf + 19.0)) - 0.5) * max(bay - 2.0 * hwid - 0.6, 0.0);
+				// No. 4/1: columns aligned on the bay axis, no jitter
+				float jit = (dorm == 5 || dorm == 6) ? 0.0 : (hash12(vec2(k * 3.1 + seed, wf + 19.0)) - 0.5) * max(bay - 2.0 * hwid - 0.6, 0.0);
+				float c = margin + (k + 0.5) * bay + jit;
+				if (dorm == 6) {
+					c += mod(k, 3.0) < 0.5 ? 0.42 : (mod(k, 3.0) < 1.5 ? -0.42 : 0.0);
+				}
+				if (dorm == 5 && kind > 0.5) {
+					rel = max(rel, cover(fu, c - hwid - 0.1, c + hwid + 0.1) * share(sw, sill - 0.1, sill + wh + 0.1));
+				}
 				vec2 s = vec2(cover(fu, c - hwid, c + hwid), cover(fu, c - hwid + 0.06, c + hwid - 0.06));
 				if (kind > 2.5) {
 					a += vec4(s * b.zw, 0.0, s.y * b.w);
@@ -440,11 +640,30 @@ void fragment() {
 			vec2 high = (ground_floor ? vec2(0.65, 0.59) : vec2(0.286, 0.2596)) / bay * b.zw;
 			a = mix(a, vec4(low + high, ground_floor ? 0.0 : 0.308 / bay * (share(sw, 1.04, 1.1) + 0.2 * share(sw, 0.12, 1.04)), high.y), lost);
 		}
+		if (no_windows) {
+			a = vec4(0.0);
+			rel = 0.0;
+		}
 		float high = a.w / max(a.y, 1e-4);
 		float h2 = mix(hash12(vec2(wf * 3.1 + seed * 7.0, bi * 1.7 + 11.0)), 0.5, max(lost, smoothstep(0.2, 0.6, px.x)));
 		vec3 gc = mix(dark_glass(h2, wy, wh, px.y), dark_glass(h2, wy + sill - 0.12, tall, px.y), high);
+		if (dorm == 6) {
+			vec3 tint = h2 < 0.4 ? vec3(0.022, 0.033, 0.044)
+				: (h2 < 0.72 ? vec3(0.046, 0.072, 0.083) : vec3(0.085, 0.106, 0.119));
+			gc = mix(tint, vec3(0.047, 0.065, 0.076), lost);
+		} else if (dorm == 4 || dorm == 5) {
+			gc = gc * 0.18 + vec3(0.004, 0.006, 0.008);   // No. 4/1, 4/2: dark glass in black frames (photo 29.12.2026)
+			col = mix(col, vec3(0.27, 0.12, 0.09), rel * 0.5 * (1.0 - a.x));   // lighter brick rim round the windows
+		}
 		col = col * (1.0 - a.x) + acc * (a.x - a.y) + gc * a.y;
 		col = mix(col, acc * 0.6, a.z);
+		// No. 4/1: the tall dark glass of the wing (edge 5 has gf 5): from 4 m up to the parapet, 1.2 to 7.2 m
+		if (gf == 5 && dorm >= 4 && dorm <= 6 && v > 4.0 && v < top - 0.6) {
+			float cz = cover(fu, 1.2, 7.2) * cover(fv, 4.0, top - 0.6);
+			vec3 cg = mix(vec3(0.03, 0.04, 0.05), sky_glass * 0.4, 0.3);
+			float cm = either(lines(fu, 1.2, 1.5, 0.03 + bold.x), lines(fv, 4.0, 1.5, 0.03 + bold.y));
+			col = mix(col, mix(cg, acc, cm), cz);
+		}
 	}
 
 	// --- ground floor modes on multi-storey walls
@@ -460,10 +679,19 @@ void fragment() {
 	}
 
 	// --- plinth, parapet / eave, snow on the edge
-	if (street && gf != GF_DARK && style != S_CURTAIN) {
+	if (street && gf != GF_DARK && style != S_CURTAIN && style != S_MODERN) {   // No. 4: the base is in the branch above
 		col = mix(col, plc, cover(fv, 0.0, plinth));
 	}
-	if (style != S_CURTAIN && style != S_PYLON) {
+	if (tower) {
+		float ledge = cover(fv, ytop - 0.09, ytop + 0.04);
+		float mark = min(max(px.x, px.y), 0.2) * 0.5;
+		float radius = length(vec2(u - L * 0.72, v - top + 1.62));
+		float hole = L > 6.0 ? 1.0 - smoothstep(0.29 - mark, 0.36 + mark, radius) : 0.0;
+		col = mix(col, acc, cover(fv, ytop, top));
+		col = mix(col, acc * 0.55, cover(fv, top - 0.18, top));
+		col = mix(col, frame_color * 0.88, ledge);
+		col = mix(col, vec3(0.047, 0.038, 0.034), hole);
+	} else if (style != S_CURTAIN && style != S_PYLON && !hotel) {
 		vec3 pc = pitched ? frame_color * 0.95 : mix(wall, acc, 0.35) * 0.86;
 		if (style == S_MODERN) {
 			pc = wall * 0.95;

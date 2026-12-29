@@ -39,14 +39,21 @@ import style  # noqa: E402
 
 # address profiles by parent OSM id (b['osm']); one id may come from one module only
 FRONTS = {}
+# late profiles (optional, same ids): applied after the random layout, see assign_fronts and the swap in main()
+LATE = {}
 for _mod in (front_tsvetnoy, front_campus, front_ilyich, front_morskoy, front_escape):
     for _osm, _spec in _mod.FRONTS.items():
         if _osm in FRONTS:
             raise ValueError(f'FRONT_DUP {_osm} in {_mod.__name__}')
         FRONTS[_osm] = _spec
+    for _osm, _spec in getattr(_mod, 'LATE', {}).items():
+        if _osm in LATE:
+            raise ValueError(f'FRONT_DUP late {_osm} in {_mod.__name__}')
+        LATE[_osm] = _spec
 
 K_POS = 0.80                    # distance squeeze
 K_SHAPE_STEPS = (0.90, 0.85, 0.80)  # building scale, relaxed on conflicts
+DORM_OSM = 'w1490936878'            # the new dormitory by 4/3: no tags in OSM, added by the late pass
 BACKDROP = 420.0                # real metres of scenery (town and forest) around the play area
 GROUND_PX = 2.0                 # ground texture pixels per metre
 OUT_DIR = ROOT / 'game/data/akadem'
@@ -492,6 +499,86 @@ def open_stadium(data, stadium):
 
 # ---------------------------------------------------------------- main build
 
+LINK_TOP = 3.8   # the one-storey glass link of No. 4/1 between the main block and the south wing, metres
+
+
+def piece_edges(idx, n):
+    """Edges of a piece of an outline, given its vertex indices: piece edge j is outline edge idx[j] when the next
+    vertex follows it, else a chord between two pieces (None)."""
+    return [idx[j] if idx[(j + 1) % len(idx)] == (idx[j] + 1) % n else None for j in range(len(idx))]
+
+
+def piece_spec(spec, idx, n):
+    """A late front spec for a piece: its edge keys (bal, gf_edges) move to the piece's own edge numbers."""
+    where = {e: j for j, e in enumerate(piece_edges(idx, n)) if e is not None}
+    out = {k: v for k, v in spec.items() if k not in ('bal', 'gf_edges')}
+    if 'bal' in spec:
+        out['bal'] = {where[e]: cols for e, cols in spec['bal'].items() if e in where}
+    if 'gf_edges' in spec:
+        out['gf_edges'] = {where[e]: g for e, g in spec['gf_edges'].items() if e in where}
+    return out
+
+
+def link_spec(idx, n):
+    """The glass link: curtain walls on both outer sides, plain stone on the two chords to the blocks."""
+    chords = {j: (0, 0, 0) for j, e in enumerate(piece_edges(idx, n)) if e is None}
+    return {'levels': 1, 'main': style.GLASS_DARK, 'acc': '#C9CED2', 'style': style.S_CURTAIN,
+            'end': style.S_CURTAIN, 'roof': 'flat', 'f': (3.3, 2.3, 1.15, 1.45, 0.0), 'edge_codes': chords}
+
+
+def swap_entries(lst, old, new):
+    """Replace the entries that are the objects in old (by identity) with new, at the place of the first one.
+
+    Entrance lists are edited in place by landmark_signs, so their indices are not kept between steps.
+    """
+    ids = {id(e) for e in old}
+    pos = next((i for i, e in enumerate(lst) if id(e) in ids), None)
+    if pos is None:
+        lst.extend(new)
+        return
+    before = sum(1 for e in lst[:pos] if id(e) not in ids)
+    rest = [e for e in lst if id(e) not in ids]
+    rest[before:before] = new
+    lst[:] = rest
+
+
+def prune_covered(trees, props, boxes, reach=0.5):
+    """Take out the trees and props whose footprint comes within reach metres of a detail box (ring, bottom, top).
+
+    Only removes items and draws no random numbers, so every other item stays where the random layout put it.
+    trees and props are flat lists of 5 numbers per item (x, z, ...). Returns the counts taken out.
+    """
+    rings = [(geom.bbox(ring), ring) for ring, _, _ in boxes]
+
+    def covered(x, z):
+        for (x0, z0, x1, z1), ring in rings:
+            if x < x0 - reach or x > x1 + reach or z < z0 - reach or z > z1 + reach:
+                continue
+            if geom.inside((x, z), ring) or min(geom.seg_dist((x, z), a, c) for a, c in style.edge_list(ring)) <= reach:
+                return True
+        return False
+
+    kept, n_trees = [], 0
+    for i in range(0, len(trees), 5):
+        if covered(trees[i], trees[i + 1]):
+            n_trees += 1
+        else:
+            kept += trees[i:i + 5]
+    trees[:] = kept
+    taken = {}
+    for m in list(props):
+        flat, keep, n = props[m], [], 0
+        for i in range(0, len(flat), 5):
+            if covered(flat[i], flat[i + 1]):
+                n += 1
+            else:
+                keep += flat[i:i + 5]
+        if n:
+            taken[m] = n
+            props[m] = keep
+    return {'trees': n_trees, 'props': taken}
+
+
 def assign_fronts(solids):
     """Give each solid its address spec (s['spec']) and apply a spec's levels to heights.
 
@@ -505,22 +592,111 @@ def assign_fronts(solids):
     for group in groups.values():
         osm = group[0]['parent']['osm']
         spec = FRONTS.get(osm)
-        if spec is None:
+        if spec is None and osm not in LATE:
             continue
         used.add(osm)
         if len(group) == 1:
             s = group[0]
             s['spec'] = spec
-            if 'levels' in spec and num(s['tags'].get('height')) is None:
+            if osm in LATE:
+                late = {**(spec or {}), **LATE[osm]}
+                s['plate'] = late.pop('plate', None)
+                s['late'] = late
+            # the outline's height comes from the base profile only: the late step never moves geometry
+            if spec and 'levels' in spec and num(s['tags'].get('height')) is None:
                 s['hb'] = heights({**s['tags'], 'building:levels': str(spec['levels'])}, s['area'])
+        elif spec is None:
+            continue
         else:
             ground = [p for p in group if p['hb'][0] < 0.2]
             if ground:
-                max(ground, key=lambda p: p['hb'][1])['spec'] = {k: v for k, v in spec.items() if k != 'levels'}
+                # composite (tall block + annex): the late profile goes to the tall ground part only
+                tall = max(ground, key=lambda p: p['hb'][1])
+                tall['spec'] = {k: v for k, v in spec.items() if k != 'levels'}
+                if osm in LATE:
+                    late = {**tall['spec'], **LATE[osm]}
+                    tall['plate'] = late.pop('plate', None)
+                    tall['late'] = late
                 composite.append(osm)
     print(f'FRONTS used {len(used)} of {len(FRONTS)}; composite, levels dropped: {composite}')
     for osm in sorted(set(FRONTS) - used):
         print(f'FRONT_UNUSED {osm}')
+
+
+# ---------------------------------------------------------- SUNC: two heights, window pattern offsets
+
+SUNC_CUT_Z = -391.5                 # game metres: the north block (18.6 m) ends here on the west wing (photo ~-394)
+SUNC_TOPS = {'high': 18.6, 'low': 15.2}   # heights of the two pieces (photo 29.12.2026, 4 and 3 rows)
+SUNC_DOOR = (-299.6, -397.0)        # glass entrance on the east wall of the north block (facade.gdshader, gf 4)
+MODULE = 0.82                       # facade.gdshader window modules
+PERIOD = 60 * MODULE                # its bit-mask pattern repeats every 60 modules (49.2 m)
+
+
+def clip_half(ring, z0, north):
+    """The part of ring with z <= z0 (north) or z >= z0 (south): Sutherland-Hodgman against one line."""
+    def inside(p):
+        return p[1] <= z0 if north else p[1] >= z0
+
+    def cut(p, q):
+        t = (z0 - p[1]) / (q[1] - p[1])
+        return (p[0] + (q[0] - p[0]) * t, z0)
+
+    out = []
+    for i in range(len(ring)):
+        cur, prev = ring[i], ring[i - 1]
+        if inside(cur):
+            if not inside(prev):
+                out.append(cut(prev, cur))
+            out.append(cur)
+        elif inside(prev):
+            out.append(cut(prev, cur))
+    return out
+
+
+def on_segment(p, a, b):
+    """Is p on the segment a-b, within 2 cm?"""
+    ab = (b[0] - a[0], b[1] - a[1])
+    n = math.hypot(*ab)
+    if n < 1e-9:
+        return False
+    t = ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (n * n)
+    if t < -1e-4 or t > 1 + 1e-4:
+        return False
+    return abs((p[0] - a[0]) * ab[1] - (p[1] - a[1]) * ab[0]) / n < 0.02
+
+
+def sunc_walls(full, piece, shifts):
+    """For each edge of piece: (window pattern offset in metres, ground mode overrides, plain edges).
+
+    facade.gdshader counts the modules from the end of the wall it is given. A piece that ends at a cut point
+    therefore starts its count at the gap to the end of the full outline edge, and each facade has its own shift
+    (shifts: modules for east, west, north, south, from the photos). full is the outline in game metres.
+    """
+    sgn = 1.0 if geom.signed_area(full) > 0 else -1.0    # CCW: outward normal of (dx, dz) is (dz, -dx)
+    offs, gfs, plain = {}, {}, []
+    for i in range(len(piece)):
+        a, b = piece[i], piece[(i + 1) % len(piece)]
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dz)
+        nx, nz = dz / n * sgn, -dx / n * sgn
+        for j in range(len(full)):
+            p, q = full[j], full[(j + 1) % len(full)]
+            if on_segment(a, p, q) and on_segment(b, p, q):
+                gap = math.dist(b, q)
+                break
+        else:
+            plain.append(i)                              # the cut face: plain stone, no pattern
+            continue
+        if abs(nx) >= abs(nz):
+            shift = shifts[0] if nx > 0 else shifts[1]
+        else:
+            shift = shifts[2] if nz < 0 else shifts[3]
+        offs[i] = round((gap + shift * MODULE) % PERIOD, 4)
+        # the door: the east wall of the north block, where the photo has the glass entrance
+        dist = abs((SUNC_DOOR[0] - a[0]) * dz - (SUNC_DOOR[1] - a[1]) * dx) / n
+        if nx > 0.7 and dist < 1.2:
+            gfs[i] = 4
+    return offs, gfs, plain
 
 
 def main():
@@ -601,6 +777,17 @@ def main():
         if p['host'] is None:
             p['parent'] = p
             solids.append(p)
+    # SUNC No. 4 is one solid in the random layout, as committed. The late pass cuts it at SUNC_CUT_Z into the
+    # north block (18.6 m) and the west wing (15.2 m); see the late pass below.
+    srcs = [s for s in solids if s['osm'] == 'w1023545310']
+    if len(srcs) != 1:
+        raise SystemExit(f'SUNC No. 4 is in the solids {len(srcs)} times, expected once')
+    srcs[0]['split'] = 'cut'
+    # No. 4/1 is one solid in the layout too; the late pass makes the main block, the south wing and the glass link
+    srcs = [s for s in solids if s['osm'] == 'w1071823874']
+    if len(srcs) != 1:
+        raise SystemExit(f'No. 4/1 is in the solids {len(srcs)} times, expected once')
+    srcs[0]['split'] = 'link'
 
     # landmarks: tag the outline (parent) and inherit to its parts
     for o in outlines + [p for p in parts if p['host'] is None]:
@@ -615,9 +802,9 @@ def main():
     # ---------------------------------------------------------- heights; nothing may hang in the air
     for s in solids:
         s['hb'] = heights(s['tags'], s['area'])
-        ov = style.override(s['parent']['tags'])
+        ov = style.override(s['parent']['tags'])   # the committed profile: the random layout reads it
         if ov and not s['part']:
-            s['hb'] = (0.0, round(ov['levels'] * style.OVERRIDE_FLOOR[ov['look']] + 0.8, 2))
+            s['hb'] = (0.0, round(ov['levels'] * ov['floor'] + 0.8, 2))
 
     assign_fronts(solids)
     grounded = ground_floating(solids)
@@ -712,7 +899,6 @@ def main():
 
     for i, s in enumerate(solids):
         s['gi'] = find(i)
-
     def raster_group(g, k):
         """Local mask of a group's footprint: (x0, y0, bool array)."""
         polys = [place(solids[i], k) for i in gmembers[g]]
@@ -824,9 +1010,23 @@ def main():
     rng_b = random.Random(1961)
     stat = dict.fromkeys(('auto', 'auto_skip', 'hip', 'pitched', 'gabled', 'lost'), 0)
     lost_play = []
-    for s in solids:
+    def build_part(s, spec, seed, count, placed_ring=None):
+        """One solid's look, roof and details: (b, bw, ents, balcs, rps). spec: the front spec to use (base for
+        the random layout, late after it); count: whether this call writes the stats and the residential list."""
+        st = stat if count else defaultdict(int)
         k = gk[s['gi']]
-        o, hs = place(s, k)
+        if placed_ring is not None:
+            o, hs = placed_ring, []
+            full_o = o
+        elif s.get('cut'):   # SUNC piece: the whole outline is placed, then clipped, so both pieces meet exactly
+            full_o = place(s['cut']['src'], k)[0]
+            o, hs = clip_half(full_o, SUNC_CUT_Z, s['cut']['half'] == 'high'), []
+        elif s.get('ring'):   # No. 4/1 piece: the vertices of the placed outline that it takes (swap_link)
+            full_o = place(s['ring']['src'], k)[0]
+            o, hs = [full_o[i] for i in s['ring']['idx']], []
+        else:
+            o, hs = place(s, k)
+            full_o = o
         verts, tris = geom.triangulate(o, hs)
         n_outer = len(o)
         rings = [list(range(n_outer))]
@@ -839,7 +1039,6 @@ def main():
         ring_out = [verts[i] for i in rings[0]]
         holes_out = [[verts[i] for i in r] for r in rings[1:]]
         area_sq = abs(geom.signed_area(ring_out)) - sum(abs(geom.signed_area(h)) for h in holes_out)
-        spec = s['spec']
         lv = spec['levels'] if spec and 'levels' in spec else num(s['tags'].get('building:levels'))
         lv = int(lv) if lv else max(1, int(round((top - base - 0.8) / 3.0)))
         part = {'base': base, 'top': top, 'area': area_sq, 'n': len(ring_out), 'levels': lv,
@@ -855,28 +1054,35 @@ def main():
             # the OSM storey count sets the window rows and balconies; out-of-band floors stay as they were
             if style.floors_fit(look, part, int(n_tag)):
                 style.apply_front(look, {'levels': int(n_tag)}, part)
-                stat['auto'] += 1
+                st['auto'] += 1
             else:
-                stat['auto_skip'] += 1
+                st['auto_skip'] += 1
         if s['key'] == 'yarche':
             top = max(top, 5.0)
+        if look.get('shifts') is not None:   # SUNC: pattern offsets per wall, the door, plain cut faces
+            offs, gfs, plain = sunc_walls(full_o, ring_out, look['shifts'])
+            look['wall_d'] = offs
+            look['gf_edges'] = {**look.get('gf_edges', {}), **gfs}
+            look['edge_codes'] = {**look.get('edge_codes', {}), **{i: (0, 0, 0) for i in plain}}
         ws = style.wall_styles(ring_out, holes_out, look)
         roof, rv, rt = look['roof'], None, None
         if roof == 'hip':
-            gabled = (s['tags'].get('roof:shape') or pt.get('roof:shape')) == 'gabled'
+            # the address profile may pick the shape (gabled) and the slope; OSM tags are the default
+            gabled = look.get('gabled', (s['tags'].get('roof:shape') or pt.get('roof:shape')) == 'gabled')
+            pitch = look.get('pitch', 24.0)
             if gabled:
-                hr, kind = pitched.roof(ring_out, top, True, holes_out), 'gabled'
+                hr, kind = pitched.roof(ring_out, top, True, holes_out, pitch), 'gabled'
             else:
-                hr, kind = style.hip_roof(ring_out, top), 'hip'
+                hr, kind = style.hip_roof(ring_out, top, pitch), 'hip'
                 if hr is None:
-                    hr, kind = pitched.roof(ring_out, top, False, holes_out), 'pitched'
+                    hr, kind = pitched.roof(ring_out, top, False, holes_out, pitch), 'pitched'
             if hr:
                 rv, rt, _ = hr
-                stat[kind] += 1
+                st[kind] += 1
             else:
                 roof = 'flat'
-                stat['lost'] += 1
-                if s['play']:
+                st['lost'] += 1
+                if s['play'] and count:
                     lost_play.append(f"{s['parent']['osm']} {pt.get('addr:street', '')} {pt.get('addr:housenumber', '')}".strip())
         if roof == 'dome':
             c = geom.centroid(ring_out)
@@ -894,24 +1100,41 @@ def main():
              'cat': category(pt), 'key': s['key'], 'play': s['play'], 'name': pt.get('name', ''), 'addr': addr,
              'osm': s['parent']['osm'], 'kind': pt.get('building', 'yes'), 'a': look['arch'],
              'c': look['main'], 'c2': look['acc'], 'c3': look['plinth'], 'ws': ws,
-             'f': [round(x, 2) for x in look['f']], 'roof': roof, 'seed': round(rng_b.random(), 3)}
+             'f': [round(x, 2) for x in look['f']], 'roof': roof, 'seed': seed}
         if rv:
             b['rv'], b['rt'] = rv, rt
+        if 'gable' in look:   # gable ends in this colour (akadem_world._gables)
+            b['gc'] = look['gable']
         if 'bands' in look:  # written only when a profile sets it; otherwise the game keeps the arch default
             b['bands'] = look['bands']
-        out_b.append(b)
         bw = {'ring': ring_out, 'edges': style.edge_list(ring_out),
               'lens': [math.dist(a, c) for a, c in style.edge_list(ring_out)], 'look': look, 'b': b, 'solid': s}
-        bwalls.append(bw)
-        if s['play'] or s['key']:
+        ents, balcs, rps = [], [], []
+        if (s['play'] or s['key']) and not s.get('quiet'):   # the glass link has no doors, balconies or props
             ents, balcs, rps = style.facade_details(b, look, ring_out, street_dist,
                                                     style.stable_rng(part['osm'] + 'details'))
-            entrances += ents
-            balconies += balcs
-            roofprops += rps
+            if s.get('cut') and s['cut'].get('half') == 'low':
+                ents = []   # the wing had no door before the cut: the random door of the whole wall stays on the north part
             bw['ents'] = ents
-            if look['arch'] in dress.RESIDENTIAL_ARCH and base < 0.5:
+            if count and look['arch'] in dress.RESIDENTIAL_ARCH and base < 0.5:
                 residential.append({'ring': ring_out, 'ents': ents, 'arch': look['arch']})
+        return b, bw, ents, balcs, rps
+
+    # Every solid is first built from its base spec: the random layout (yards, trees, props, plates) reads these
+    # entrances, balconies and colours, as the committed build did. A late solid is built again after the layout.
+    late_slots = []
+    for s in solids:
+        seed = round(rng_b.random(), 3)           # one draw per committed solid, as in HEAD
+        b, bw, ents, balcs, rps = build_part(s, s['spec'], seed, True)
+        out_b.append(b)
+        bwalls.append(bw)
+        if s.get('late') is not None or s.get('split') or s['osm'] == DORM_OSM:
+            late_slots.append({'s': s, 'b': b, 'bw': bw, 'old_e': ents, 'e0': len(entrances), 'ne': len(ents),
+                               'b0': len(balconies), 'nb': len(balcs), 'r0': len(roofprops), 'nr': len(rps),
+                               'dorm': s['osm'] == DORM_OSM})
+        entrances += ents
+        balconies += balcs
+        roofprops += rps
     print(f"FRONT_AUTO levels={stat['auto']} skipped_band={stat['auto_skip']}")
     print(f"ROOFS hip={stat['hip']} pitched={stat['pitched']} gabled={stat['gabled']} lost={stat['lost']} "
           f"lost_play={lost_play}")
@@ -930,6 +1153,7 @@ def main():
 
     stops = []
     seen_stops = []
+    ilyicha_stop = None
     for nid, t in osm.ntags.items():
         if not (t.get('highway') == 'bus_stop' or t.get('public_transport') == 'platform'):
             continue
@@ -956,6 +1180,8 @@ def main():
             yaw = math.degrees(math.atan2(nx * side, nz * side))
         stops.append({'p': r2(p), 'yaw': round(yaw, 1), 'name': name, 'key': name.startswith(KEY_STOP),
                       'play': geom.inside(p, sboundary)})
+        if nid == '582920634':  # the photographed platform, across the road from the hotel
+            ilyicha_stop = stops[-1]
 
     road_data = [{'cls': r['cls'], 'w': r['w'], 'pts': [r2(p) for p in r['pts']], 'name': r['name'],
                   'oneway': r['oneway'], 'mark': r['cls'] in MARKED and not r['oneway']} for r in roads]
@@ -1117,7 +1343,7 @@ def main():
                         add_tree(p, kd, rng.uniform(*SCALE[kd]))
                 t += 9.0
             acc = t - L
-    # bushes under the windows
+    # bushes under the windows: the committed walls (the late geometry comes after the layout)
     for bw in bwalls:
         if not bw['b']['play'] or bw['look']['arch'] in ('garage', 'utility', 'kiosk') or bw['b']['base'] > 0.5:
             continue
@@ -1134,6 +1360,213 @@ def main():
                                                          or bld_mask[iy, ix]) and rng.random() < 0.35:
                     trees.extend([round(p[0], 2), round(p[1], 2), 4, round(rng.uniform(0.7, 1.2), 2), 0])
                 t += rng.uniform(4.5, 8)
+
+    # ---------------------------------------------------------- late fronts (LATE profiles)
+    # The random layout is done (it read the committed look, see style.OVERRIDES_BASE). Now the late pass builds the
+    # new geometry: the new look and heights of the late solids, SUNC No. 4 cut into two pieces, and the new
+    # dormitory as a solid of its own. Each record is swapped with its entrances, balconies and roof props, and the
+    # plates are placed. Then the trees and props that the new porches, balconies and door approaches cover are
+    # taken out. No random numbers here: the late seeds are the committed ones.
+    style.set_late_pass(True)
+    for L in late_slots:
+        s = L['s']
+        ov = style.override(s['parent']['tags'])
+        if ov and not s['part'] and s.get('split') != 'cut':   # SUNC's pieces set their own tops
+            s['hb'] = (0.0, round(ov['levels'] * ov['floor'] + 0.8, 2))
+
+    late_new = set()   # osm ids of the records that the late pass adds or cuts
+
+    def swap_dorm(L):
+        """The dormitory next to 4/3 (OSM w1490936878, no tags). The committed block of the same outline (6.8 m) is
+        replaced by it, not added beside it: one solid, one record, its own doors, balconies and roof props."""
+        src = L['s']
+        tags = {**src['tags'], 'nsu:block': 'dorm_brick'}   # no building tag in OSM: the look is style.OVERRIDES
+        dorm = {**src, 'tags': tags, 'part': False, 'split': False, 'late': None}
+        dorm['parent'] = dorm
+        ov = style.override(tags)
+        dorm['hb'] = (0.0, round(ov['levels'] * ov['floor'] + 0.8, 2))
+        seed = round(random.Random(1490936878).random(), 3)
+        _, _, ents, balcs, rps = build_part(dorm, None, seed, False)
+        ring, holes = place(dorm, gk[dorm['gi']])
+        assert len(ring) == 8 and not holes
+        # The court face runs from v7 to v6. Insert the three new exterior walls in place of part of that face.
+        a, d = ring[7], geom.direction(ring[7], ring[6])
+        wing = [geom.along(a, d, 74), geom.along(a, d, 74, 7),
+                geom.along(a, d, 52, 7), geom.along(a, d, 52)]
+        b, bw, _, _, _ = build_part({**dorm, 'quiet': True}, None, seed, False,
+                                    placed_ring=ring[:7] + wing + ring[7:])
+        bw['ents'] = ents
+        b['dorm_wing_edge'] = 8   # new entrance on this face; the old west wall remains at edge 10
+        i = next(i for i, x in enumerate(out_b) if x is L['b'])   # the three lists are kept in step
+        assert solids[i] is src and bwalls[i] is L['bw']
+        solids[i] = dorm
+        L['b'].clear()
+        L['b'].update(b)
+        L['bw'].clear()
+        L['bw'].update(bw)
+        swap_entries(entrances, L['old_e'], ents)
+        balconies[L['b0']:L['b0'] + L['nb']] = balcs
+        roofprops[L['r0']:L['r0'] + L['nr']] = rps
+        late_new.add(DORM_OSM)
+        print(f"LATE dorm {DORM_OSM} top={dorm['hb'][1]} ents={len(ents)} balconies={len(balcs)}")
+
+    def swap_sunc(L):
+        """SUNC No. 4: the committed solid becomes the north block and the west wing, both as in the late look."""
+        src = L['s']
+        pieces = [{**src, 'cut': {'half': h, 'src': src, 'lead': h == 'high'}, 'hb': (0.0, SUNC_TOPS[h]),
+                   'split': False} for h in ('high', 'low')]
+        res = [build_part(p, None, L['b']['seed'], False) for p in pieces]
+        i = next(i for i, x in enumerate(out_b) if x is L['b'])   # the three lists are kept in step
+        assert solids[i] is src and bwalls[i] is L['bw']
+        solids[i:i + 1] = pieces
+        out_b[i:i + 1] = [r[0] for r in res]
+        bwalls[i:i + 1] = [r[1] for r in res]
+        swap_entries(entrances, L['old_e'], [e for r in res for e in r[2]])
+        balconies[L['b0']:L['b0'] + L['nb']] = [x for r in res for x in r[3]]
+        roofprops[L['r0']:L['r0'] + L['nr']] = [x for r in res for x in r[4]]
+        late_new.add(src['osm'])
+
+    def swap_link(L):
+        """No. 4/1: the main block, the south wing and the one-storey glass link between them. The main block keeps
+        the record of the committed solid (L['b']) and the base wall (L['bw'], for the plate)."""
+        src = L['s']
+        n = len(src['outer'])
+        assert n == 34, n   # the outline as the photos were read: the link is v11, v12, v19, v20
+        main_i = list(range(20, n)) + list(range(0, 12))
+        wing_i = list(range(12, 20))
+        link_i = [11, 12, 19, 20]
+        late = src['late']
+        extras = [{'ring': {'src': src, 'idx': main_i}, 'hb': src['hb']},
+                  {'ring': {'src': src, 'idx': wing_i}, 'hb': src['hb']},
+                  {'ring': {'src': src, 'idx': link_i}, 'hb': (0.0, LINK_TOP), 'quiet': True}]
+        specs = [piece_spec(late, main_i, n), piece_spec(late, wing_i, n), link_spec(link_i, n)]
+        pieces = [{**src, **x, 'split': False} for x in extras]
+        # the doors and balconies are drawn for the whole block, as accepted, and then handed to the piece whose wall
+        # they stand on; the glass link takes none
+        whole = build_part(src, late, L['b']['seed'], False)
+        res = [build_part(p, sp, L['b']['seed'], False) for p, sp in zip(pieces, specs)]
+        i = next(i for i, x in enumerate(out_b) if x is L['b'])   # the three lists are kept in step
+        assert solids[i] is src and bwalls[i] is L['bw']
+
+        def owner(q):
+            return min(range(3), key=lambda k: min(geom.seg_dist(q, a, c) for a, c in res[k][1]['edges']))
+
+        ents_by, balc_by = [[], [], []], [[], [], []]
+        for e in whole[2]:
+            ents_by[owner((e[0], e[1]))].append(e)
+        flat = whole[3]
+        for j in range(0, len(flat), 5):
+            balc_by[owner((flat[j], flat[j + 2]))] += flat[j:j + 5]
+        ents_by[2], balc_by[2] = [], []
+        for k in range(3):
+            res[k][1]['ents'] = ents_by[k]
+        L['b'].clear()
+        L['b'].update(res[0][0])
+        solids[i:i + 1] = pieces
+        out_b[i:i + 1] = [L['b'], res[1][0], res[2][0]]
+        bwalls[i:i + 1] = [res[0][1], res[1][1], res[2][1]]
+        # sign requests name their walls by the outline's edges: each one moves to the piece that owns its first
+        # edge with the same edge number (the piece edge starts at the same vertex); requests on the link are dropped
+        maps = [{e: j for j, e in enumerate(piece_edges(idx, n)) if e is not None} for idx in (main_i, wing_i, link_i)]
+        recs = [L['b'], res[1][0], res[2][0]]
+        kept = []
+        for r in dr.sign_requests:
+            if r[0] is not L['b']:
+                kept.append(r)
+                continue
+            k = next((k for ei, _ in r[1] for k in range(3) if ei in maps[k]), None)
+            if k is None or k == 2:
+                continue
+            kept.append((recs[k], [(maps[k][ei], u) for ei, u in r[1] if ei in maps[k]]) + tuple(r[2:]))
+        dr.sign_requests = kept
+        ents = [e for g in ents_by for e in g] + [e for e in L['old_e'] if fake_door(e)]
+        swap_entries(entrances, L['old_e'], ents)
+        balconies[L['b0']:L['b0'] + L['nb']] = [x for g in balc_by for x in g]
+        pipes = [[x, pipe_y(L['b'], x, z), z, 0.0, 3] for x, z, _ in late.get('pipes', [])]
+        roofprops[L['r0']:L['r0'] + L['nr']] = list(whole[4]) + pipes
+        late_new.add(src['osm'])
+
+    def place_plate(s, L):
+        """The address plate of a late solid: it takes the place of the request on its edge (see below)."""
+        if s.get('plate'):
+            pl = s['plate']
+            pt = s['parent']['tags']
+            text = f"{pt['addr:housenumber']}\n{short_street(pt['addr:street'])}"
+            # two address plates per house (one per street side). The late plate takes the place of the request
+            # that starts on its edge (else the second one); the other plate keeps its place, off that edge.
+            mine = [r for r in dr.sign_requests if r[0] is L['b'] and r[-1] == 'plate']
+            gone = next((r for r in mine if r[1] and r[1][0][0] == pl['edge']), mine[-1] if mine else None)
+            dr.sign_requests = [r for r in dr.sign_requests if r is not gone]
+            dr.sign_requests = [(r[0], [c for c in r[1] if c[0] != pl['edge']]) + r[2:]
+                                if (r[0] is L['b'] and r[-1] == 'plate') else r
+                                for r in dr.sign_requests]
+            # h: optional, a plate between two rows of a brick wall is shorter than the default 0.55 m
+            dr.add_sign(L['bw']['edges'][pl['edge']], pl['u'], pl['y'], 0.95, pl.get('h', 0.55), text, '#1F4E8C', '#FFFFFF', 'plate')
+
+    upper_parts = []
+    for L in reversed(late_slots):   # last first: the earlier list indices stay valid
+        s = L['s']
+        if L['dorm']:
+            swap_dorm(L)
+            continue
+        if s.get('split') == 'cut':
+            swap_sunc(L)
+            continue
+        if s.get('split') == 'link':
+            place_plate(s, L)   # first: it finds its request by the committed record, then swap_link moves the rest
+            swap_link(L)
+            continue
+        late = s['late']
+        keep = bool(late.pop('keep', False))   # the layout's doors, balconies and props stay
+        top = late.pop('top', s['hb'][1])
+        upper = late.pop('upper', None)
+        drawn = {**s, 'hb': (s['hb'][0], top)}
+        b2, bw2, ents2, balcs2, rps2 = build_part(drawn, late, L['b']['seed'], False)
+        # the three fake doors of the random layout stay until dorm_annexes drops them: their granny spawn spots stay
+        ents2 = list(ents2) + [e for e in L['old_e'] if fake_door(e)]
+        if keep:
+            ents2 = list(L['old_e'])
+            balcs2 = balconies[L['b0']:L['b0'] + L['nb']]
+            rps2 = roofprops[L['r0']:L['r0'] + L['nr']]
+        L['b'].clear()
+        L['b'].update(b2)
+        L['bw']['look'] = bw2['look']
+        L['bw']['ents'] = ents2
+        swap_entries(entrances, L['old_e'], ents2)   # by identity: landmark_signs has moved the list since
+        balconies[L['b0']:L['b0'] + L['nb']] = balcs2
+        # roof pipes (kind 3, roof_3 in akadem_kit.gd): exact points from the photos, see front_campus.LATE
+        rps2 = list(rps2) + [[x, pipe_y(b2, x, z), z, 0.0, 3] for x, z, _ in s['late'].get('pipes', [])]
+        roofprops[L['r0']:L['r0'] + L['nr']] = rps2
+        place_plate(s, L)
+        if upper:
+            # The canteen's rectangular roof storey is inset from the already squeezed footprint.
+            inset, height = upper['inset'], upper['height']
+            x0, z0, x1, z1 = geom.bbox(bw2['ring'])
+            ring = [(x1 - inset, z0 + inset), (x1 - inset, z1 - inset),
+                    (x0 + inset, z1 - inset), (x0 + inset, z0 + inset)]
+            upper_solid = {**drawn, 'hb': (top, top + height), 'quiet': True}
+            upper_spec = {k: v for k, v in upper.items() if k not in ('inset', 'height')}
+            b_upper, _, _, _, _ = build_part(upper_solid, upper_spec, b2['seed'], False, placed_ring=ring)
+            upper_parts.append(b_upper)
+    # blue stars (kit roof_4, yaw = the wall's normal): on the east wall of the SUNC north block and on the north
+    # wall of 4/3 (owner's photos, 29.12.2026)
+    # centre 0.35 m out along the normal of each wall (yaw 86.7: +X; yaw -161.4: -Z): the star stands in front
+    roofprops += [[-298.72, 16.3, -403.18, 86.7, 4], [-234.16, 8.5, -438.83, -161.4, 4]]
+    # the same two points as facade.gdshader STAR_1 and STAR_2 (the wall under a star has no windows)
+    walls_now = dress.DetailWalls(out_b)
+    late_osm = {L['b']['osm'] for L in late_slots} | late_new
+    cover = []
+    for e in entrances:
+        w = walls_now.wall_at(e[:2], e[2], e[3], e[3] + 0.09)
+        if w and w[0]['osm'] in late_osm and not fake_door(e):
+            cover.append(dress.canopy_box(e, include_porch=True))
+    for j in range(0, len(balconies), 5):
+        bal = balconies[j:j + 5]
+        w = walls_now.wall_at((bal[0], bal[2]), bal[3], bal[1] - 0.14, bal[1] + 2.2)
+        if w and w[0]['osm'] in late_osm:
+            cover.append(dress.balcony_box(bal))
+    taken = prune_covered(trees, dr.props, cover)
+    print(f"LATE solids={len(late_slots)} boxes={len(cover)} trees_taken={taken['trees']} props_taken={taken['props']}")
 
     # ---------------------------------------------------------- labels (debug overlay, L key)
     labels = []
@@ -1184,8 +1617,11 @@ def main():
                 acc = (acc + seg) % 40.0 if seg < 40 else 0.0
     labels += street_labels
     # construction sites: OSM may lag behind (e.g. NSU campus buildings opened in 2026)
+    built = [b for b in out_b if b['osm'] == 'w1490936878']   # the dormitory on the site is built: no label
     for o, _ in area_polys.get('construction', []):
         c = geom.centroid(o)
+        if any(geom.inside(b['v'][i], o) for b in built for i in b['rings'][0][:3]):
+            continue   # the site around a finished building: its label is a lie now
         if geom.inside(c, sboundary) and abs(geom.signed_area(o)) > 800:
             labels.append({'p': r2(c), 'y': 6.0, 'text': 'Стройплощадка по OSM\n(уточнить, что там сейчас)',
                            'kind': 'building'})
@@ -1357,9 +1793,30 @@ def main():
     # ---------------------------------------------------------- game: route, spawn spots, store, car, escape road
     taken = bpad | dr.occ
     game = game_layout(keypoints, fronts, entrances, dr.props, trees, roads, out_b, sboundary,
-                       srect, lambda q: not look_up(taken, q), lambda q: not look_up(bld_mask, q), centre_of)
+                        srect, lambda q: not look_up(taken, q), lambda q: not look_up(bld_mask, q), centre_of)
     print(f"GAME route={[w['id'] for w in game['route']]} spots={len(game['spots']) // 4} "
           f"escape={len(game['escape'])} pts, {game['escape_len']:.0f} m, car={game['car']}")
+
+    # The dormitory extension is built after layout. Only its footprint and 1.5 m from its three exposed walls
+    # are cleared; this does not feed back into route/spot generation.
+    for b in out_b:
+        if 'dorm_wing_edge' not in b:
+            continue
+        edge = b['dorm_wing_edge']
+        wing = b['v'][edge - 1:edge + 3]
+        trees = clear_dorm_wing(trees, wing)
+
+    # Replace the visuals of surviving lamps only. The original positions are used for all layout decisions.
+    if dr.ilyicha_lamps:
+        lamps, other, yellow = dr.props['street_lamp'], [], []
+        for i in range(0, len(lamps), 5):
+            target = yellow if tuple(lamps[i:i + 2]) in dr.ilyicha_lamps else other
+            target.extend(lamps[i:i + 5])
+        dr.props['street_lamp'] = other
+        dr.props['kit:lamp_ilyicha'] = yellow
+    if ilyicha_stop is not None:
+        ilyicha_stop['shelter'] = 'ilyicha'
+    out_b.extend(upper_parts)
 
     # ---------------------------------------------------------- write
     data = {
@@ -1399,6 +1856,7 @@ def main():
     detail_walls = dress.DetailWalls(out_b)
     dress.filter_facade_details(data, detail_walls)
     dr.place_signs(data, detail_walls)
+    drainage_details(data)
     check_details(data)
     check_crossings(data)
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
@@ -1424,6 +1882,7 @@ def main():
 NGU_YARD = (-421.0, -239.0)        # middle of the new NSU building's inner courtyard (open to the east)
 DORM4_DOOR = (-308.2, -518.2)      # mission anchor on the side wall of the No. 4 entrance annex
 DORM4_OUT = (-0.558, 0.829)        # out of that side wall; block A's long wall runs along its left side
+DORM5_TREES = ((-312.94, -586.39), (-317.3, -591.82))   # trees in front of the No. 5 portal (dorm_annexes)
 
 
 def dorm4_at(u, v):
@@ -1499,10 +1958,18 @@ def scientists_house(data, proj, cache):
     wp.update(pos=center, door=door, radius=4, clear=[center + [10], door + [18]])
 
 
+def fake_door(e):
+    """One of the generated doors on the dormitory walls that the photos do not show (front_campus.DORM_FAKE_DOORS)."""
+    return any(math.dist(e[:2], p) < 0.15 for p in front_campus.DORM_FAKE_DOORS)
+
+
 def dorm_annexes(data, dr):
     """Replace the generic entrances after the mission layout has used the original ones."""
-    data['entrances'] = [e for e in data['entrances'] if not any(
-        math.dist(e[:2], p) < 0.15 for p in front_campus.DORM_FAKE_DOORS)]
+    data['entrances'] = [e for e in data['entrances'] if not fake_door(e)]
+    # Two trees stand right in front of the No. 5 portal (photo p11_1). Taken out by hand: no rng, no other tree.
+    trees = data['trees']
+    data['trees'] = [x for i in range(0, len(trees), 5) if not any(
+        math.dist((trees[i], trees[i + 1]), p) < 0.5 for p in DORM5_TREES) for x in trees[i:i + 5]]
     for b in data['buildings']:
         if b['key'] not in ('dorm4', 'dorm5') or b['top'] >= 5:
             continue
@@ -1521,15 +1988,107 @@ def dorm_annexes(data, dr):
         p = geom.along(a, d, u, -0.05)
         yaw = math.degrees(math.atan2(d[1], -d[0]))
         data['entrances'].append([*r2(p), round(yaw, 1), b['base'], 5])
-        dr.add_sign((a, end), u, b['base'] + 3.04, 3.0, 0.48,
-                    'Общежитие №4' if four else 'Общежитие №5', '#172B46', '#F5F5EA', 'dorm_canopy')
+        if four:   # No. 5 has no sign on its annex door (photo p11_1)
+            dr.add_sign((a, end), u, b['base'] + 3.04, 3.0, 0.48, 'Общежитие №4', '#172B46', '#F5F5EA', 'dorm_canopy')
+
+
+def roof_y(b, x, z):
+    """Height of the roof surface under (x, z): the triangles of a pitched or hipped roof (rv, rt, world metres),
+    or the top of a flat roof. None when (x, z) is off the roof."""
+    rv, rt = b.get('rv'), b.get('rt')
+    if not rv:
+        return b['top']
+    for i in range(0, len(rt), 3):
+        (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = rv[rt[i]], rv[rt[i + 1]], rv[rt[i + 2]]
+        den = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2)
+        if abs(den) < 1e-9:
+            continue
+        l0 = ((z1 - z2) * (x - x2) + (x2 - x1) * (z - z2)) / den
+        l1 = ((z2 - z0) * (x - x2) + (x0 - x2) * (z - z2)) / den
+        l2 = 1 - l0 - l1
+        if min(l0, l1, l2) >= -1e-6:
+            return l0 * y0 + l1 * y1 + l2 * y2
+    return None
+
+
+def pipe_y(b, x, z):
+    """Base height of a roof pipe: 5 cm into the roof surface under it (the pipe's box starts at its origin)."""
+    h = roof_y(b, x, z)
+    if h is None:
+        raise ValueError(f"roof pipe at {x}, {z} is off the roof of {b.get('osm')}")
+    return round(h - 0.05, 2)
+
+
+def clear_dorm_wing(trees, wing):
+    xmin, zmin, xmax, zmax = geom.bbox(wing)
+    walls = list(zip(wing, wing[1:]))
+    kept, removed = [], []
+    for i in range(0, len(trees), 5):
+        tree = trees[i:i + 5]
+        x, z = p = tree[:2]
+        if (xmin - 1.5 <= x <= xmax + 1.5 and zmin - 1.5 <= z <= zmax + 1.5
+                and (geom.inside(p, wing) or any(geom.seg_dist(p, a, b) < 1.5 for a, b in walls))):
+            removed.append(tree[:3])
+        else:
+            kept.extend(tree)
+    print(f"DORM wing removed {len(removed)} trees (x, z, kind): {removed}")
+    return kept
+
+
+# Downpipes at the corners seen on the owner's photos (29.12.2026): osm -> [(outline edge, its ends: 'a' start, 'c' end)].
+DRAINS = {
+    'w44691761': [(1, 'ac')], 'w44691760': [(0, 'c'), (2, 'a')], 'w44691759': [(1, 'ac')], 'w44691758': [(1, 'ac')],
+    'w44691757': [(1, 'a'), (6, 'ac')], 'w48666370': [(1, 'ac')],
+}
+CORNICES = {'w44691761': 1}   # osm -> outline edge
+
+
+def drainage_details(data):
+    """Downpipes and the Tsvetnoy 23 cornice as data (flat lists in the export), after the random layout.
+
+    A pipe stands at the corner; it moves in along the wall until it clears balconies, sign plates and doors.
+    Entries: downpipes [x, y_base, z, yaw, height], cornices [x, y, z, yaw, length] (yaw as in entrances)."""
+    bal = data['balconies']
+    bal_xz = [(bal[i], bal[i + 2]) for i in range(0, len(bal), 5)]
+
+    def clear(p):
+        return (all(math.dist(p, q) >= 1.45 for q in bal_xz)
+                and all(math.dist(p, s['p'][:2]) >= s['w'] / 2 + 0.2 for s in data.get('signs', []))
+                and all(math.dist(p, e[:2]) >= 2.0 for e in data['entrances']))
+
+    data['downpipes'], data['cornices'] = [], []
+    for b in data['buildings']:
+        if b['osm'] not in DRAINS:
+            continue
+        ring = [b['v'][i] for i in b['rings'][0]]
+
+        def wall(edge):
+            a, c = ring[edge], ring[(edge + 1) % len(ring)]
+            length = math.dist(a, c)
+            u = ((c[0] - a[0]) / length, (c[1] - a[1]) / length)
+            return a, c, u, length, round(math.degrees(math.atan2(u[1], -u[0])), 1)   # outward normal (uz, -ux)
+
+        for edge, ends in DRAINS[b['osm']]:
+            a, c, u, length, yaw = wall(edge)
+            for end in ends:
+                q, sign = (a, 1) if end == 'a' else (c, -1)
+                spots = ((q[0] + sign * u[0] * k / 10, q[1] + sign * u[1] * k / 10) for k in range(1, 41))
+                p = next((p for p in spots if clear(p)), None)
+                if p is None:
+                    print(f"DRAIN {b['addr']}: no clear place on edge {edge} at '{end}'")
+                    continue
+                data['downpipes'] += [round(p[0], 2), b['base'], round(p[1], 2), yaw, round(b['top'] - 0.45 - b['base'], 2)]
+        if b['osm'] in CORNICES:
+            a, c, u, length, yaw = wall(CORNICES[b['osm']])
+            data['cornices'] += [round(c[0], 2), round(b['top'] - 0.3, 2), round(c[1], 2), yaw, round(length, 2)]   # from c to a: local +X
 
 
 def check_details(data):
     """Audit the serialized facade geometry, without using sign requests or accepted slots."""
     walls = dress.DetailWalls(data['buildings'])
     canopies, over_doors, balconies, signs = (dress.DetailGrid() for _ in range(4))
-    bad = {key: [] for key in ('SIGNS', 'BALCONIES', 'ENTRANCES')}
+    balconies_near = dress.DetailGrid()   # balconies grown by 0.5 m: a sign may not come that close
+    bad = {key: [] for key in ('SIGNS', 'BALCONIES', 'ENTRANCES', 'BALCONY_OVERLAP', 'FOOTPRINT', 'ROOF_PROP')}
 
     def address(b):
         return (b['addr'] or b['name'] or b['osm']) if b else '?'
@@ -1548,13 +2107,19 @@ def check_details(data):
             bad['ENTRANCES'].append(f'{address(owner)} {e[:2]}: inside {address(other)}')
 
     flat = data['balconies']
+    bal_pairs = dress.DetailGrid()   # every balcony with every other: two boxes of one floor may not share a plan
     for j in range(0, len(flat), 5):
         bal = flat[j:j + 5]
         x, y, z, yaw, _ = bal
         box = dress.balcony_box(bal)
         balconies.add(box[0], box)
+        balconies_near.add(box[0], dress.balcony_box(bal, grow=0.5))
         wall = walls.wall_at((x, z), yaw, y - 0.14, y + 2.2)
         owner = wall[0] if wall else None
+        for (obal, obox) in bal_pairs.near(box[0]):
+            if dress.box_overlap(box, obox):
+                bad['BALCONY_OVERLAP'].append(f'{address(owner)} {[x, z]} y={y} and {[obal[0], obal[2]]} y={obal[1]}')
+        bal_pairs.add(box[0], (bal, box))
         if owner and owner['osm'] in dress.ILYICH_MALL:
             continue
         other = walls.hit(box, owner)
@@ -1600,12 +2165,63 @@ def check_details(data):
                 reasons.append('below 2.7 m over doorway')
         if any(e is not mount for e in canopy_hits):
             reasons.append('entrance canopy')
-        for label, grid in (('balcony', balconies), ('other sign', signs)):
+        # balconies 0.5 m off count only on the houses whose front is drawn (LATE); the rest of the city keeps
+        # its committed signs, some of which are that close already
+        near_grid = balconies_near if owner and owner['osm'] in LATE else balconies
+        for label, grid in (('balcony', near_grid), ('other sign', signs)):
             if any(dress.box_overlap(box, ob) for ob in grid.near(box[0])):
                 reasons.append(label)
         if reasons:
             bad['SIGNS'].append(f"{address(owner)} {s['p']} {s['text']!r}: {', '.join(reasons)}")
         signs.add(box[0], box)
+
+    # footprints: two solids on one outline (or one inside the other) whose heights overlap. The same way twice is
+    # a double draw; a near-coincident pair is the same building drawn twice.
+    outers = []
+    for b in data['buildings']:
+        ring = [tuple(b['v'][i]) for i in b['rings'][0]]
+        if len(ring) >= 3:
+            outers.append((b, ring, geom.bbox(ring)))
+
+    def share_inside(a, ring):
+        """Fraction of the outline a (vertices and edge midpoints) that lies inside ring."""
+        pts = []
+        for p, q in style.edge_list(a):
+            pts += [p, ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)]
+        return sum(1 for p in pts if geom.inside(p, ring)) / max(1, len(pts))
+
+    for i, (bi, ri, (ax0, az0, ax1, az1)) in enumerate(outers):
+        for bj, rj, (bx0, bz0, bx1, bz1) in outers[i + 1:]:
+            if bx0 > ax1 or ax0 > bx1 or bz0 > az1 or az0 > bz1:
+                continue
+            if min(bi['top'], bj['top']) - max(bi['base'], bj['base']) < 0.5:
+                continue
+            fi, fj = share_inside(ri, rj), share_inside(rj, ri)
+            if fi >= 0.9 and fj >= 0.9:
+                kind = 'same outline'
+            elif fi >= 0.95 or fj >= 0.95:
+                kind = 'one inside the other'
+            else:
+                continue
+            bad['FOOTPRINT'].append(f"{kind}: {bi['osm']} {address(bi)} top {bi['top']} / {bj['osm']} "
+                                    f"{address(bj)} top {bj['top']}")
+
+    # roof furniture on a pitched or flat roof: the base of a roof pipe, box or aerial sits on the roof surface under
+    # it (gap -0.3 .. +0.25 m); a flat roof's top is the surface
+    for r in data['roofprops']:
+        x, y, z, kind = r[0], r[1], r[2], r[4]
+        if kind not in (0, 2, 3):
+            continue
+        cands = [(b, ring) for b, ring, (x0, z0, x1, z1) in outers
+                 if x0 <= x <= x1 and z0 <= z <= z1 and geom.inside((x, z), ring) and b['base'] <= y + 0.5]
+        if not cands:
+            continue
+        b, _ = min(cands, key=lambda c: abs(c[0]['top'] - y))
+        surf = roof_y(b, x, z)
+        if surf is None:
+            bad['ROOF_PROP'].append(f"{address(b)} {[x, z]} kind {kind}: off the roof")
+        elif not (-0.3 <= y - surf <= 0.25):
+            bad['ROOF_PROP'].append(f"{address(b)} {[x, z]} kind {kind}: base {y} vs roof {round(surf, 2)}")
 
     for key, issues in bad.items():
         print(f'{key} bad={len(issues)}')

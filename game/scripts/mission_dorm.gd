@@ -49,7 +49,7 @@ const ARM_L_SHOULDER := Vector3(-0.205, 0.62, 0.21)
 const ARM_L_HAND := Vector3(-0.37, 0.04, -0.09)
 
 const GUN_AT := Vector2(5.5, 1.0)        # u, v
-const ILDAR_AT := Vector2(0.38, -4.2)
+const ILDAR_AT := Vector2(0.42, 2.3)     # left of the handrails, between the pilasters at v 1.52 and 4.18 (the minigun is at v 1.0)
 # [model, u, v, yaw (deg, 0 = facing out of the door, + = turned left), lift, tilt x (deg), tilt z (deg)]
 const FORTS := [
 	# the wall on the right, from the dormitory forward; the first sofa closes the gap at the corner of the
@@ -246,7 +246,7 @@ static func _add_blood_pool(man: Node3D) -> void:
 	for i in n:
 		var a := TAU * i / n
 		var r := 0.78 + 0.14 * sin(a * 3.0 + 0.7) + 0.05 * sin(a * 7.0 + 2.1)
-		pts.append(Vector3(cos(a) * r * 1.15, 0.0, sin(a) * r))
+		pts.append(Vector3(cos(a) * r * 0.8, 0.0, sin(a) * r))   # narrower across: clears the pilaster at v 1.52
 	for i in n:
 		st.add_vertex(Vector3.ZERO)
 		st.add_vertex(pts[(i + 1) % n])
@@ -264,7 +264,7 @@ static func _add_blood_pool(man: Node3D) -> void:
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = Vector3(0.04, 0.078, -0.22)   # over the paving and roads (AkademWorld.ROAD_Y, up to 0.07)
+	mi.position = Vector3(0.04, 0.078, -0.52)   # over the paving and roads (AkademWorld.ROAD_Y, up to 0.07), 0.5 m off the wall
 	man.add_child(mi)
 	var drop := mi.duplicate() as MeshInstance3D   # a smaller one where he crawled to the wall
 	drop.scale = Vector3(0.35, 1.0, 0.3)
@@ -752,8 +752,9 @@ func _pick_crawler() -> Granny:
 		var d := minf(_flat(g.global_position, minigun.global_position), _flat(g.global_position, ildar_pos))
 		if d > CRAWL_R or d >= best_d:
 			continue
-		# from his shoulder, not the hand on the snow: the ground would hide everyone
-		var q := PhysicsRayQueryParameters3D.create(_arm.global_position, _aim_point(g), Game.LAYER_WORLD, skip)
+		# from his shoulder, not the hand on the snow: the ground would hide everyone;
+		# 0.3 m higher so the ray clears the porch edge
+		var q := PhysicsRayQueryParameters3D.create(_arm.global_position + Vector3.UP * 0.3, _aim_point(g), Game.LAYER_WORLD, skip)
 		if not space.intersect_ray(q).is_empty():
 			continue   # behind the barricade
 		best = g

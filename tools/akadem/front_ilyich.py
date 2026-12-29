@@ -10,7 +10,30 @@ Not here: Морской, 40 / Ильича, 2 (w44691574) has no profile; its l
 # shader codes, must match style.py (S_MASONRY and the GF_* codes are used as ints)
 S_PLAIN, S_PANEL, S_BLANK_PANEL, S_RIBBON = 0, 1, 2, 3
 S_MASONRY, S_TILED = 14, 15  # S_MASONRY: ordinary brick; S_TILED: windows on a 0.3 m tile grid (facade.gdshader)
-GF_NORMAL, GF_SHOP = 0, 1
+GF_NORMAL, GF_SHOP, GF_BLANK = 0, 1, 3
+
+HOTEL_ANNEX = dict(main='#D8BB88', acc='#D8BB88', plinth='#776858',
+                   style=S_MASONRY, end=S_MASONRY, gf=GF_BLANK, keep=True)
+
+# Late profiles: applied after the random layout (build_akadem, late pass). FRONTS above stay as committed, so the
+# trees and props of the layout do not move. 'keep': the committed doors, balconies and props stay as they are.
+LATE = {
+	# Ильича, 23: brick and a tall crown. In this profile RIBBON and PLAIN are wide loggia faces;
+	# TILED and PANEL continue the loggias across the bevels. RIBBON and TILED have open bays.
+	# circle 2 (29.12.2026): the crown and the notch walls read as beige-brown brick, the main brick a little more orange
+	'w44691750': dict(main='#B8623F', acc='#A8917D', plinth='#686568', style=S_MASONRY, end=S_MASONRY, bands=4,
+	                  f=(2.79, 3.0, 1.8, 1.5, 1.0), keep=True,
+	                  edge_codes={25: (S_PLAIN, 0, 0), 26: (S_PANEL, 0, 0),
+	                              35: (S_TILED, 0, 0), 36: (S_RIBBON, 0, 0),
+	                              37: (S_PANEL, 0, 0), 46: (S_PANEL, 0, 0), 47: (S_PLAIN, 0, 0)}),
+	# Ильича, 10: seven upper rows above the 4.65 m belt, one axis on the brick ends (edges 1 and 3).
+	# Ground glazing on the terrace comes from ilyicha_8_10.gd; the base facade here is brick.
+	'w44691752': dict(main='#E0C18B', acc='#DFDAD0', plinth='#716457', style=S_MASONRY, end=S_MASONRY,
+	                  bands=3, levels=7, f=(2.6, 5.14, 3.7, 1.52, 0.55), gf=GF_BLANK, keep=True),
+	'w176437541': HOTEL_ANNEX,
+	'w176437550': HOTEL_ANNEX,
+	'w176437548': HOTEL_ANNEX,
+}
 
 FRONTS = {
 	# Ильича 3, 7: five-storey panel houses under hipped roofs. OSM 5 (hipped), 2GIS 5 (panel).

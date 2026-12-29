@@ -150,32 +150,72 @@ def _pirogova(*numbers):
 
 # The first stage of the new NSU campus opened in 2024 (see REFERENCES.md). OSM has the outlines but tags
 # them as plain "school"/"commercial" boxes. levels = storeys above ground.
-OVERRIDES = [
-    # SESC NSU academic building and leisure centre: light grey stone panels in vertical strips,
-    # dark-framed windows 1-3 panels wide, staggered from floor to floor, dark base
-    (_pirogova('4'), {'look': 'sunc', 'levels': 4}),
-    (_pirogova('4/3'), {'look': 'sunc', 'levels': 3}),
-    # NSU dorms No. 3 and No. 2: dark red brick, scattered windows of three sizes, French balconies
-    (_pirogova('4/1'), {'look': 'campus_brick', 'levels': 7}),
-    (_pirogova('4/2'), {'look': 'campus_brick', 'levels': 6}),
+def _tagged(key, value):
+    return lambda t: t.get(key) == value
+
+
+# The committed look (HEAD). The random layout (trees, props, balconies, bushes) reads only this, so build_akadem
+# runs it with LATE_PASS False; the new look (OVERRIDES) is built afterwards by the late pass.
+OVERRIDES_BASE = [
+    (_pirogova('4'), {'look': 'sunc', 'levels': 4, 'floor': 3.6, 'base': True}),
+    (_pirogova('4/3'), {'look': 'sunc', 'levels': 3, 'floor': 3.6, 'base': True}),
+    (_pirogova('4/1'), {'look': 'campus_brick', 'levels': 7, 'floor': 3.0, 'base': True}),
+    (_pirogova('4/2'), {'look': 'campus_brick', 'levels': 6, 'floor': 3.0, 'base': True}),
 ]
-OVERRIDE_FLOOR = {'sunc': 3.6, 'campus_brick': 3.0}
+LATE_PASS = False   # True while build_akadem builds the late geometry, after the random layout
+
+
+def set_late_pass(on):
+    global LATE_PASS
+    LATE_PASS = on
+
+
+OVERRIDES = [
+    # SESC NSU academic building (No. 4): white panels with vertical ribs, windows from bit masks of 0.82 m
+    # modules, dark stone base 3.05 m. The north block is 18.6 m, the wing 15.2 m: build_akadem.py cuts it.
+    # shifts: the window pattern's start per facade, in modules (east, west, north, south), see build_akadem.
+    # fh 3.4: the shader draws no window above the last whole floor (facade.gdshader, beyond), so the band under
+    # the roof stays blank instead of a cut row of slits
+    (_pirogova('4'), {'look': 'sunc', 'levels': 4, 'floor': 3.6, 'f': (3.4, 0.82, 1.55, 2.2, 3.05),
+                      'plinth': '#41464B', 'shifts': (0, 17, 31, 7)}),
+    # SESC NSU leisure centre (No. 4/3): the same facade, dark base 3.0 m and two white rows of windows, then the
+    # blank band under the roof (photos 29.12.2026: "two white rows and a tall blank band above")
+    (_pirogova('4/3'), {'look': 'sunc', 'levels': 3, 'floor': 3.6, 'f': (3.4, 0.82, 0.65, 2.0, 3.0),
+                        'plinth': '#41464B', 'shifts': (51, 23, 11, 37)}),
+    # NSU dorms No. 3 and No. 2: four-tone brick with dark seams, black frames, six rows of windows
+    (_pirogova('4/1'), {'look': 'campus_brick41', 'levels': 6, 'floor': 3.4}),
+    (_pirogova('4/2'), {'look': 'campus_brick', 'levels': 6, 'floor': 3.4}),
+    # Dormitory on the site next to 4/3 (OSM w1490936878 has no tags; build_akadem adds nsu:block)
+    (_tagged('nsu:block', 'dorm_brick'), {'look': 'campus_brick_sunc', 'levels': 6, 'floor': 3.4}),
+]
 
 
 def override(tags):
-    for test, ov in OVERRIDES:
+    for test, ov in (OVERRIDES if LATE_PASS else OVERRIDES_BASE):
         if test(tags):
             return ov
     return None
 
 
 def override_look(ov, part, look):
+    if ov.get('base'):   # the committed look, for the random layout
+        if ov['look'] == 'sunc':
+            look.update(arch='school', main='#E6E7E4', acc='#34393E', plinth='#4A4D50', style=S_MODERN,
+                        end=S_MODERN, gf=GF_NORMAL, roof='flat', f=(3.6, 1.25, 1.25, 2.1, 0.6))
+        else:
+            look.update(arch='dorm', main='#6C3327', acc='#2A2A2C', plinth='#3E3634', style=S_BRICK,
+                        end=S_BRICK, gf=GF_NORMAL, roof='flat', f=(3.0, 2.8, 1.45, 1.65, 0.45))
+        return
     if ov['look'] == 'sunc':
-        look.update(arch='school', main='#E6E7E4', acc='#34393E', plinth='#4A4D50', style=S_MODERN, end=S_MODERN,
-                    gf=GF_NORMAL, roof='flat', f=(3.6, 1.25, 1.25, 2.1, 0.6))
-    elif ov['look'] == 'campus_brick':
-        look.update(arch='dorm', main='#6C3327', acc='#2A2A2C', plinth='#3E3634', style=S_BRICK, end=S_BRICK,
-                    gf=GF_NORMAL, roof='flat', f=(3.0, 2.8, 1.45, 1.65, 0.45))
+        look.update(arch='school', main='#E4E6E4', acc='#B9BFC2', plinth=ov['plinth'], style=S_MODERN, end=S_MODERN,
+                    gf=GF_NORMAL, roof='flat', f=ov['f'], shifts=ov['shifts'])
+    elif ov['look'] in ('campus_brick', 'campus_brick41', 'campus_brick_sunc'):
+        # bands -4: the dormitory variant of the brick style (facade.gdshader, dorm == 4); bands is free here
+        # bands -5 (dorm == 5): No. 4/1 alone, own window order; bands -6 (dorm == 6): the new dormitory,
+        # windows in pairs and no French rails (review circle 1, 29.12.2026). 4/2 keeps -4.
+        bands = {'campus_brick': -4, 'campus_brick41': -5, 'campus_brick_sunc': -6}[ov['look']]
+        look.update(arch='dorm', main='#8A564A', acc='#24282A', plinth='#5C3B36', style=S_BRICK, end=S_BRICK,
+                    gf=GF_NORMAL, roof='flat', f=(3.05, 2.8, 0.78, 1.65, 0.45), bands=bands)
 
 
 # ---------------------------------------------------------------- landmark overrides
@@ -206,8 +246,8 @@ def key_look(key, part, look):
             # The street end uses the accent colour; the other walls are brick.
             look.update(main='#A4583F', acc='#D8D4CA', plinth='#845642', style=S_MASONRY, end=S_MASONRY,
                         gf=GF_NORMAL, roof='flat', f=(2.6, 2.6, 1.3, 1.25, 0.45))
-        elif part['top'] < 5:
-            look.update(main='#1A87A3', acc='#146A80', style=S_BLANK, end=S_BLANK, gf=GF_BLANK, roof='flat')
+        elif part['top'] < 5:   # No. 5 annex: green-teal profiled sheet (photo 29.12.2026), was blue
+            look.update(main='#0E807C', acc='#0B6A66', style=S_BLANK, end=S_BLANK, gf=GF_BLANK, roof='flat')
         else:
             look.update(main='#E4E3DE', acc='#C8705A', style=S_PANEL, end=S_BLANK_PANEL, roof='flat',
                         f=(2.9, 2.7, 1.35, 1.45, 0.9), plinth='#7C746C')
@@ -281,8 +321,16 @@ def building_look(tags, ptags, key, part):
 
 # ---------------------------------------------------------------- per-address spec
 
+HOTEL_BANDS = 3
+ILYICHA_TOWER_BANDS = 4
+
+
 def shader_band(look, base):
     """(y0, para) as facade.gdshader: floors start at y0, the roof band takes para under the top."""
+    if look.get('bands') == HOTEL_BANDS:
+        return 4.65, 1.95
+    if look.get('bands') == ILYICHA_TOWER_BANDS:
+        return look['f'][4], 2.95
     return (look['f'][4] if base < 0.2 else base), (0.3 if look['roof'] == 'hip' else 0.55)
 
 
@@ -290,6 +338,24 @@ def floors_fit(look, part, n, lo=2.4, hi=4.8):
     """Is the raw floor height for n storeys, from the real top, within lo..hi metres?"""
     y0, para = shader_band(look, part['base'])
     return lo <= (part['top'] - y0 - para) / n <= hi
+
+
+# keys a front profile may set (front_*.py); anything else is an error, not a silent no-op
+FRONT_KEYS = {'main', 'acc', 'plinth', 'roof', 'arch', 'f', 'style', 'end', 'gf', 'levels', 'balcony_step',
+              'bands', 'gabled', 'pitch', 'gable', 'edge_codes', 'ent_edges', 'ent_kind', 'stair_edges', 'bal', 'bal_alt',
+              'pipes', 'gf_edges'}
+
+# Dormitories: bands < 0 picks the variant (1 No. 5, 2 No. 4, 3 No. 6). Their windows come in pairs, a wide one
+# (DORM_WIDE x the narrow width) on bays 0 and 1 of every four, except bay 1 for No. 5 and No. 6. facade.gdshader
+# does the same by bay index, so keep both in step.
+DORM_WIDE = 1.7
+
+
+def dorm_wide(bands, i):
+    """True if bay i (counted from the edge start) has a wide window in a dormitory with this bands value."""
+    if bands >= 0 or i % 4 >= 2:
+        return False
+    return not (i == 1 and bands != -2)
 
 
 def apply_front(look, spec, part):
@@ -303,6 +369,9 @@ def apply_front(look, spec, part):
     """
     if not spec:
         return look
+    bad = set(spec) - FRONT_KEYS
+    if bad:
+        raise ValueError('unknown front keys %s' % sorted(bad))
     for k in ('main', 'acc', 'plinth', 'roof', 'arch'):
         if k in spec:
             look[k] = spec[k]
@@ -319,10 +388,13 @@ def apply_front(look, spec, part):
         look['balcony_step'] = int(spec['balcony_step'])
         if look['balcony_step'] < 0:
             raise ValueError('balcony_step must be >= 0')
-    if 'bands' in spec:  # 0 none, 1 pale bands as stalin, 2 first floor in acc; the shader reads it
+    if 'bands' in spec:  # 0 none, 1 pale bands, 2 first floor in acc, 3 hotel, 4 tower; -1..-3 dormitory variants;
+        # -7 the SUNC canteen's inset storey (dark glass, facade.gdshader dorm == 7)
         look['bands'] = int(spec['bands'])
-        if look['bands'] not in (0, 1, 2):
-            raise ValueError('bands must be 0, 1 or 2')
+        if not -7 <= look['bands'] <= 4:
+            raise ValueError('bands must be -7..4')
+    if 'ent_kind' in spec:  # kit kind of the entrances that ent_edges gives (default 0)
+        look['ent_kind'] = int(spec['ent_kind'])
     if 'levels' in spec:
         n = int(spec['levels'])
         _, bay, ww, wh, plinth_h = look['f']
@@ -336,6 +408,28 @@ def apply_front(look, spec, part):
             raise ValueError('no room for windows: floor %.2f m' % fh)
         look['f'] = (fh, bay, ww, round(wh, 2), plinth_h)
         look['nf'] = nf  # facade_details takes the balcony floors from this
+    # roof and wall options, read by build_akadem and wall_styles / facade_details
+    if 'gabled' in spec:
+        look['gabled'] = bool(spec['gabled'])
+    if 'pitch' in spec:
+        look['pitch'] = float(spec['pitch'])
+    if 'gable' in spec:
+        look['gable'] = spec['gable']                       # colour of the gable ends (_gables)
+    if 'edge_codes' in spec:                                # {edge: (style, acc, ends4)}, outer ring
+        look['edge_codes'] = {int(i): (int(v[0]), int(v[1]), int(v[2])) for i, v in spec['edge_codes'].items()}
+    if 'ent_edges' in spec:                                 # {edge: (t, ...)}: entrances at fractions of the edge
+        look['ent_edges'] = {int(i): tuple(float(t) for t in ts) for i, ts in spec['ent_edges'].items()}
+    if 'stair_edges' in spec:                               # {edge: t}: a side stair (entrance kind 6) at t of the edge
+        look['stair_edges'] = {int(i): float(t) for i, t in spec['stair_edges'].items()}
+    if 'bal_alt' in spec:                                   # variant for every third balcony (see the end of balcony code)
+        look['bal_alt'] = int(spec['bal_alt'])
+    if 'bal' in spec:                                       # {edge: [(u, (floor 2, floor 3, ...)), ...]}
+        look['bal'] = {int(i): [(float(u), tuple(int(v) for v in vs)) for u, vs in cols]
+                       for i, cols in spec['bal'].items()}
+    if 'gf_edges' in spec:                                  # {edge: gf}: ground mode of single walls (SUNC door, 4/1 curtain)
+        look['gf_edges'] = {int(i): int(g) for i, g in spec['gf_edges'].items()}
+        if any(not 0 <= g <= 15 for g in look['gf_edges'].values()):
+            raise ValueError('gf_edges out of range')
     return look
 
 
@@ -364,6 +458,17 @@ def wall_styles(outer, holes, look):
             col = 1 if is_end and style in (S_BLANK_PANEL,) else 0
             codes.append(style + 16 * look['gf'] + 256 * col)
         out.append(codes)
+    # profile overrides for the outer ring: 512 = four panels, windows at 0.39 L (blank-panel ends only)
+    for i, (st, acc, ends4) in (look.get('edge_codes') or {}).items():
+        if ends4 and st != S_BLANK_PANEL:
+            raise ValueError('ends4 needs S_BLANK_PANEL, edge %d' % i)
+        out[0][i] = st + 16 * look['gf'] + 256 * acc + 512 * ends4
+    # per-wall codes (build_akadem sets them for the SUNC walls): a ground mode, and the window pattern's start
+    # offset in centimetres above 1024 (akadem_world.gd reads it back as c3.a for S_MODERN)
+    for i, g in (look.get('gf_edges') or {}).items():
+        out[0][i] += 16 * (g - look['gf'])
+    for i, d in (look.get('wall_d') or {}).items():
+        out[0][i] += 1024 * int(round(d * 100))
     return out
 
 
@@ -382,10 +487,19 @@ def wall_glazing(b, L, code):
     s, gf = code % 16, code // 16 % 16
     y0, ytop, fh, nf, sill, bay, ww, wh = facade_rows(b)
     street = b['base'] < 0.2
-    g0 = int(street and gf != GF_NORMAL)
-    nb = math.floor(L / bay)
+    hotel = s == S_MASONRY and b.get('bands') == HOTEL_BANDS
+    hotel_end = hotel and L < 14.0
+    tower = b.get('bands') == ILYICHA_TOWER_BANDS
+    g0 = int(street and gf != GF_NORMAL and not hotel)
+    if hotel and not hotel_end:
+        bay = L / 9
+    nb = 9 if hotel and not hotel_end else math.floor(L / bay)
     margin = (L - nb * bay) * 0.5
-    spans = [(margin + (i + 0.5) * bay - ww / 2, margin + (i + 0.5) * bay + ww / 2) for i in range(nb)]
+    spans = []
+    for i in range(nb):
+        c = margin + (i + 0.5) * bay
+        half = ww * (DORM_WIDE if dorm_wide(b.get('bands', 0), i) and s == S_PANEL else 1.0) / 2
+        spans.append((c - half, c + half))
     if s == S_SHOP:
         yield 0.5, L - 0.5, 0.45, min(b['top'] - 1.3, 3.1), 0, True
     elif street and gf == GF_SHOP:
@@ -409,17 +523,31 @@ def wall_glazing(b, L, code):
             yield left, right, 0.05, wh, 0, False
     if s not in (*ROW_STYLES, S_BLANK_PANEL, S_MODERN, S_BRICK) or s == S_STRIPS:
         return
-    if s == S_RIBBON:
+    if tower and s != S_MASONRY:
+        if s in (S_PANEL, S_TILED):  # glass wraps around the short bevel
+            loggias, spans = [(0.0, L)], []
+        else:
+            loggias = [(0.0, 2.9), (L - 2.9, L)]
+            spans = [(L * t - ww / 2, L * t + ww / 2) for t in (0.355, 0.645)]
+        for i in range(g0, nf):
+            for left, right in loggias:
+                yield left, right, y0 + i * fh + 0.66, y0 + i * fh + 2.38, i, False
+    elif hotel_end:
+        spans = [(L * 0.5 - 0.52, L * 0.5 + 0.52)]
+    elif s == S_RIBBON:
         spans = [(0.6, L - 0.6)]
     elif s == S_BLANK_PANEL:
-        off = L * 0.5 - min(L * 0.22, 2.6)
-        half = ww * 0.85 * 0.5
+        ends4 = bool(code & 512)   # four-panel ends: windows at 0.41 L, 0.72 of the window width (facade.gdshader)
+        off = L * 0.41 if ends4 else L * 0.5 - min(L * 0.22, 2.6)
+        half = ww * (0.72 if ends4 else 0.85) * 0.5
         spans = [(c - half, c + half) for c in (off, L - off)] if L > 7.5 else []
     elif s in (S_MODERN, S_BRICK):
         # Windows are randomized in the shader. Reserve the whole row.
         spans = [(0.0, L)]
     for i in range(g0, nf):
         bottom, top = sill, sill + wh
+        if hotel_end:
+            bottom, top = bottom - 0.14, top + 0.14
         if s == S_BRICK:
             bottom, top = min(bottom, 0.12), max(top, fh - 0.43)
         for left, right in spans:
@@ -638,4 +766,47 @@ def facade_details(b, look, ring, dist_main, rng):
                 p = (c[0] + rng.uniform(-6, 6), c[1] + rng.uniform(-6, 6))
                 if geom.inside(p, ring):
                     roofp.append([round(p[0], 2), round(top, 2), round(p[1], 2), round(rng.uniform(0, 90), 0), 0])
+    # profile positions replace the generated ones (only houses whose front profile sets them)
+    if look.get('ent_edges') is not None:
+        ents = []
+        for i, ts in sorted(look['ent_edges'].items()):
+            a, c = edges[i]
+            n = normal(a, c)
+            for t in ts:
+                p = (a[0] + (c[0] - a[0]) * t + n[0] * 0.05, a[1] + (c[1] - a[1]) * t + n[1] * 0.05)
+                ents.append([round(p[0], 2), round(p[1], 2), round(math.degrees(math.atan2(n[0], n[1])), 1),
+                             round(base, 2), look.get('ent_kind', 0)])
+    for i, t in sorted((look.get('stair_edges') or {}).items()):   # side stair, kind 6: steps only, see akadem_kit
+        a, c = edges[i]
+        n = normal(a, c)
+        p = (a[0] + (c[0] - a[0]) * t + n[0] * 0.05, a[1] + (c[1] - a[1]) * t + n[1] * 0.05)
+        ents.append([round(p[0], 2), round(p[1], 2), round(math.degrees(math.atan2(n[0], n[1])), 1),
+                     round(base, 2), 6])
+    if look.get('bal') is not None and nfl >= 2:
+        balcs = []
+        for i, cols in sorted(look['bal'].items()):
+            a, c = edges[i]
+            L = lens[i]
+            n = normal(a, c)
+            nb = int(L // bay)
+            margin = (L - nb * bay) / 2
+            yaw = round(math.degrees(math.atan2(n[0], n[1])), 1)
+            for u, vs in cols:
+                k = min(max(round((u - margin) / bay - 0.5), 0), nb - 1)   # column centre on the bay grid
+                uc = margin + (k + 0.5) * bay
+                p = (a[0] + (c[0] - a[0]) * uc / L, a[1] + (c[1] - a[1]) * uc / L)
+                for fl in range(1, nfl):
+                    v = vs[fl - 1] if fl - 1 < len(vs) else -1
+                    if v >= 0:   # -1: no balcony on this floor
+                        balcs += [round(p[0], 2), round(base + plinth + fl * fh, 2), round(p[1], 2), yaw, v]
+    # bal_alt (LATE profiles only, no rng): about every third balcony of the house takes that variant. The list runs
+    # floor by floor within a column, so a plain k % 3 with three floors took the lowest floor only; the shift k // 3
+    # moves the pick to the other floors too. Variants 4 (green rails) and 5 (dark brown screen): akadem_kit.gd.
+    if look.get('bal_alt') is not None:
+        k = 0
+        for i in range(4, len(balcs), 5):
+            if balcs[i] >= 0:
+                if (k + k // 3) % 3 == 0:
+                    balcs[i] = look['bal_alt']
+                k += 1
     return ents, balcs, roofp

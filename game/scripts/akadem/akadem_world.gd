@@ -30,7 +30,8 @@ const MAIN_ROADS := ["trunk", "primary", "secondary", "tertiary"]
 const ARCH_BANDS := {"stalin": 1.0, "school": 0.8, "institute": 0.35}
 ## how far each kind of thing is drawn (metres)
 const PROP_RANGE := {
-	"street_lamp": 330.0, "kit:lamp_mushroom": 230.0, "bench": 130.0, "trash_container": 160.0, "fence_section": 140.0,
+	"street_lamp": 330.0, "kit:lamp_ilyicha": 330.0, "kit:lamp_mushroom": 230.0, "bench": 130.0,
+	"trash_container": 160.0, "fence_section": 140.0,
 	"kit:road_fence": 170.0, "kit:sign_crossing": 170.0, "kit:container_fence": 160.0, "laundry_pole": 150.0,
 	"snowman": 140.0, "swing": 200.0, "slide": 200.0, "climber": 200.0, "carousel": 200.0, "sandbox": 170.0,
 	"snowdrift_1": 220.0, "snowdrift_2": 220.0, "snowdrift_3": 220.0,
@@ -83,7 +84,9 @@ const S_MODERN := 12  # style number, as in facade.gdshader
 const S_BLANK := 10   # plain wall, no windows: gable ends (_gables)
 const NGU_BLANK_SHELL := ["w463266525"] # old NGU front: ngu_fronts.gd draws the windows, see _blank_codes
 const ENT_DEPTH := 3.6  # how far an entrance reaches out of the wall with its porch, m
-const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75, 5: 1.55}   # half width of each entrance kit's canopy, m
+const ENT_HALF := {0: 1.2, 1: 2.4, 2: 1.3, 3: 4.2, 4: 5.75, 5: 1.55, 6: 1.2, 7: 4.75}   # half width of each entrance kit's canopy, m; 6: side stair, the platform only
+## Balcony variants with glazing (a closed shell with collision). Others are open. New closed variants go here.
+const BALCONY_ENCLOSED := [1, 2, 5]
 
 
 func build() -> void:
@@ -746,7 +749,12 @@ func _new_facade_tool() -> SurfaceTool:
 ## source) and roofs with the undersides of raised parts.
 func _build_buildings() -> void:
 	preload("res://scripts/akadem/lecture_hall.gd").prepare(self)   # splits the NSU lecture block before its walls are built
+	preload("res://scripts/akadem/campus_small.gd").prepare(self)   # ski base flag, booth and base trees, before the walls
 	preload("res://scripts/akadem/mall.gd").prepare(self)
+	preload("res://scripts/akadem/mall_6a.gd").prepare(self)
+	preload("res://scripts/akadem/ilyicha_8_10.gd").prepare(self)
+	preload("res://scripts/akadem/dorm4.gd").prepare(self)
+	preload("res://scripts/akadem/campus_details.gd").prepare(self)
 	preload("res://scripts/akadem/stop_tsvetnoy.gd").prepare(self)
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
@@ -770,7 +778,7 @@ func _build_buildings() -> void:
 		var pts := _pts(b.get("v", []))
 		if b.get("tsvetnoy_shell", false):
 			continue
-		if b.get("mall", false):
+		if b.get("mall", false) or b.get("mall6a", false) or b.get("hut", false) or b.get("ilyicha8", false) or b.get("campus_small", false):
 			if game_mode and b.get("osm") != "w72016475":
 				_add_footprint(b, pts)
 			continue  # The mall draws and collides with its own shell.
@@ -888,34 +896,73 @@ func _facade(st: SurfaceTool, b: Dictionary, pts: PackedVector2Array, o: Vector3
 			var code := int(codes[i]) if i < codes.size() else 0
 			var style := code % 16
 			var gf := (code / 16) % 16
-			var wall := acc if code / 256 == 1 else main
+			var ends4 := (code & 512) != 0   # four-panel blank end, see facade.gdshader
+			var offset := float(code / 1024) / 100.0   # MODERN window pattern offset, centimetres above 1024
+			var wall := acc if (code / 256) % 2 == 1 else main
 			var nrm := Vector3(d.y, 0, -d.x).normalized()
 			var col := Color(wall.r, wall.g, wall.b, seed)
 			# street walls are cut into pieces with their own ground floor mode (see _wall_pieces)
-			var pieces: Array = _wall_pieces(a, e, L, style, gf, f) if base < 0.2 else [[0.0, L, gf, 0.0, 0.0]]
+			var pieces: Array = _wall_pieces(a, e, L, style, gf, f, ends4) if base < 0.2 else [[0.0, L, gf, 0.0, 0.0]]
+			var masks: Array = b.get("window_masks", {}).get(i, []) if ri == 0 else []
 			for pc: Array in pieces:
-				var u0: float = pc[0]
-				var u1: float = pc[1]
-				var c1 := Color(style, float(f[4]), int(pc[2]), base)
-				# MODERN reads neither the window width (c0.z) nor the bands (c3.a): they carry its door span
-				var c0p := Color(c0.r, c0.g, float(pc[3]), c0.a) if style == S_MODERN else c0
-				var c3p := Color(c3.r, c3.g, c3.b, float(pc[4])) if style == S_MODERN else c3
-				var p0 := _at(a, e, L, u0)
-				var p1 := _at(a, e, L, u1)
-				var corners := [[Vector3(p0.x, base, p0.y) - o, u0], [Vector3(p1.x, base, p1.y) - o, u1],
-					[Vector3(p1.x, top, p1.y) - o, u1], [Vector3(p0.x, top, p0.y) - o, u0]]
-				for k in [0, 1, 2, 0, 2, 3]:
-					var cp: Array = corners[k]
-					var pos: Vector3 = cp[0]
-					st.set_color(col)
-					st.set_uv(Vector2(cp[1], pos.y))
-					st.set_uv2(Vector2(L, top))
-					st.set_custom(0, c0p)
-					st.set_custom(1, c1)
-					st.set_custom(2, c2)
-					st.set_custom(3, c3p)
-					st.set_normal(nrm)
-					st.add_vertex(pos)
+				var c3p := Color(c3.r, c3.g, c3.b, offset) if style == S_MODERN else c3
+				for face: Array in _facade_sections(pc[0], pc[1], base, top, masks):
+					var u0: float = face[0]
+					var u1: float = face[1]
+					var y0: float = face[2]
+					var y1: float = face[3]
+					var c1 := Color(float(style + (16 if face[4] else 0)) + (0.5 if ends4 else 0.0),
+						float(f[4]), int(pc[2]), base)
+					var p0 := _at(a, e, L, u0)
+					var p1 := _at(a, e, L, u1)
+					var corners := [[Vector3(p0.x, y0, p0.y) - o, u0], [Vector3(p1.x, y0, p1.y) - o, u1],
+						[Vector3(p1.x, y1, p1.y) - o, u1], [Vector3(p0.x, y1, p0.y) - o, u0]]
+					for k in [0, 1, 2, 0, 2, 3]:
+						var cp: Array = corners[k]
+						var pos: Vector3 = cp[0]
+						st.set_color(col)
+						st.set_uv(Vector2(cp[1], pos.y))
+						st.set_uv2(Vector2(L, top))
+						st.set_custom(0, c0)
+						st.set_custom(1, c1)
+						st.set_custom(2, c2)
+						st.set_custom(3, c3p)
+						st.set_normal(nrm)
+						st.add_vertex(pos)
+
+
+## Tile a wall piece around windowless regions. Keep the original UV origin and dimensions on every tile.
+static func _facade_sections(u0: float, u1: float, base: float, top: float, masks: Array) -> Array:
+	if masks.is_empty():
+		return [[u0, u1, base, top, false]]
+	var heights := [base, top]
+	for region: Rect2 in masks:
+		heights.append(clampf(region.position.y, base, top))
+		heights.append(clampf(region.end.y, base, top))
+	heights.sort()
+	var sections := []
+	for row in range(heights.size() - 1):
+		var y0: float = heights[row]
+		var y1: float = heights[row + 1]
+		if y1 <= y0:
+			continue
+		var y := (y0 + y1) * 0.5
+		var cuts := [u0, u1]
+		var active: Array[Rect2] = []
+		for region: Rect2 in masks:
+			if y >= region.position.y and y < region.end.y:
+				active.append(region)
+				cuts.append(clampf(region.position.x, u0, u1))
+				cuts.append(clampf(region.end.x, u0, u1))
+		cuts.sort()
+		for j in range(cuts.size() - 1):
+			var left: float = cuts[j]
+			var right: float = cuts[j + 1]
+			if right <= left:
+				continue
+			var mid := Vector2((left + right) * 0.5, y)
+			sections.append([left, right, y0, y1, active.any(func(r: Rect2) -> bool: return r.has_point(mid))])
+	return sections
 
 
 ## Vertical gable ends of a pitched or hipped roof (rv/rt, |n.y| <= 0.1) go into the facade tool in the wall colour:
@@ -935,7 +982,8 @@ func _gables(st: SurfaceTool, b: Dictionary, o: Vector3) -> void:
 	var c1 := Color(float(S_BLANK), 0.0, 0.0, maxf(float(b.get("base", 0.0)), 0.3))   # base > 0.2: not a street wall
 	var c2 := Color(acc.r, acc.g, acc.b, 0.0)   # not pitched: no eave paint, no snow
 	var c3 := Color(plc.r, plc.g, plc.b, 0.0)   # no bands
-	var cw := Color(main.r, main.g, main.b, seed)
+	var gcol: Color = _lin(String(b["gc"])) if b.has("gc") else main   # gable colour (roof profile)
+	var cw := Color(gcol.r, gcol.g, gcol.b, seed)
 	for i in range(0, rt.size() - 2, 3):
 		var q: Array[Vector3] = [
 			Vector3(rv[rt[i]][0], rv[rt[i]][1], rv[rt[i]][2]),
@@ -1001,7 +1049,7 @@ func _entrances_on(a: Vector2, e: Vector2, L: float) -> Array:
 ## - a shop front (GF_SHOP) gets GF_BLANK under the canopy of an entrance of kind 0 or 1 (kind 2 is a real shop);
 ## - a wall with gf 0 gets GF_BLANK where _blank_ranges says so (bays, ribbon, curtain, pylon, stained panel);
 ## - MODERN keeps its ground row: its door span goes to the shader, which skips the windows that cross it.
-func _wall_pieces(a: Vector2, e: Vector2, L: float, style: int, gf: int, f: Array) -> Array:
+func _wall_pieces(a: Vector2, e: Vector2, L: float, style: int, gf: int, f: Array, ends4 := false) -> Array:
 	var spans := _entrances_on(a, e, L)
 	var blank := []
 	var doors := []
@@ -1016,7 +1064,7 @@ func _wall_pieces(a: Vector2, e: Vector2, L: float, style: int, gf: int, f: Arra
 				if door.y - door.x > 0.01:
 					doors.append(door)
 		else:
-			blank = _blank_ranges(style, L, f, spans)
+			blank = _blank_ranges(style, L, f, spans, ends4)
 	doors.sort_custom(func(p: Vector2, q: Vector2) -> bool: return p.x < q.x)
 	var cuts := [0.0, L]
 	for r: Vector2 in blank:
@@ -1046,7 +1094,7 @@ func _wall_pieces(a: Vector2, e: Vector2, L: float, style: int, gf: int, f: Arra
 
 
 ## Ground floor ranges (u-metres) of a gf 0 wall to draw with GF_BLANK, for the spans of the entrances on it.
-func _blank_ranges(style: int, L: float, f: Array, spans: Array) -> Array:
+func _blank_ranges(style: int, L: float, f: Array, spans: Array, ends4 := false) -> Array:
 	if spans.is_empty():
 		return []
 	var out := []
@@ -1067,8 +1115,8 @@ func _blank_ranges(style: int, L: float, f: Array, spans: Array) -> Array:
 					out.append(Vector2(L * 0.5 - pw, L * 0.5 + pw))
 		2:   # BLANK_PANEL: two windows, one in each half of the wall
 			if L > 7.5:
-				var off := L * 0.5 - minf(L * 0.22, 2.6)
-				var hw2 := ww * 0.85 * 0.5 + 0.1
+				var off := L * 0.41 if ends4 else L * 0.5 - minf(L * 0.22, 2.6)
+				var hw2 := ww * (0.72 if ends4 else 0.85) * 0.5 + 0.1
 				if _hits(spans, off - hw2, off + hw2):
 					out.append(Vector2(0.0, L * 0.5))
 				if _hits(spans, L - off - hw2, L - off + hw2):
@@ -1208,7 +1256,7 @@ func _build_domes() -> void:
 
 ## Thousands of balconies: one outer shell for glazing, a floor and three thin rails for open ones.
 static func _balcony_faces(kind: int) -> PackedVector3Array:
-	var enclosed := kind == 1 or kind == 2
+	var enclosed := BALCONY_ENCLOSED.has(kind)
 	var top := 2.145 if enclosed else 0.04
 	var width := 1.35
 	var front := 1.0
@@ -1240,7 +1288,12 @@ func _build_details() -> void:
 	preload("res://scripts/akadem/ngu_fronts.gd").new().build(self)
 	preload("res://scripts/akadem/ngu_square.gd").build(self)
 	preload("res://scripts/akadem/lecture_hall.gd").build(self)
+	preload("res://scripts/akadem/campus_small.gd").new().build(self)
 	preload("res://scripts/akadem/mall.gd").new().build(self)
+	preload("res://scripts/akadem/mall_6a.gd").new().build(self)
+	preload("res://scripts/akadem/ilyicha_8_10.gd").new().build(self)
+	preload("res://scripts/akadem/dorm4.gd").new().build(self)
+	preload("res://scripts/akadem/campus_details.gd").new().build(self)
 	preload("res://scripts/akadem/stop_tsvetnoy.gd").new().build(self)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
@@ -1260,14 +1313,26 @@ func _build_details() -> void:
 		if not groups.has(name):
 			groups[name] = []
 		groups[name].append(xf)
+		if kind == 6:   # the rails of the side stair: drawn, no collision (see the loop below)
+			if not groups.has("entrance_6_rail"):
+				groups["entrance_6_rail"] = []
+			groups["entrance_6_rail"].append(xf)
+		if kind == 7:   # the posts of the No. 5 portal: WORLD collision only (see the loop below)
+			if not groups.has("entrance_7_post"):
+				groups["entrance_7_post"] = []
+			groups["entrance_7_post"].append(xf)
 		if kind == 3:
 			_remember_solid(xf, AABB(Vector3(-4, 0, 0), Vector3(8, 4, 5)))
 	for name in groups:
 		var far := 260.0 if name != "entrance_3" and name != "entrance_4" else 900.0
 		var mesh := AkademKit.mesh(name)
 		_instances(mesh, groups[name], 120.0, 0.0, far, true, name)
-		if name == "entrance_5":
-			continue   # No collider over the dorm mission's approach; the wall behind the door stays solid.
+		if name.ends_with("_post"):   # posts: WORLD collision only, kept out of the nav bake
+			for xf: Transform3D in groups[name]:
+				high.append_array(xf * mesh.get_faces())
+			continue
+		if name == "entrance_5" or name.ends_with("_rail"):
+			continue   # No collider over the dorm mission's approach; the wall behind the door stays solid. Rails: none.
 		# Split the kit once per model. Only steps, walls and pillars go into the nav bake.
 		var faces := mesh.get_faces()
 		var porch := PackedVector3Array()
@@ -1292,7 +1357,7 @@ func _build_details() -> void:
 		var shell := _balcony_faces(kind)
 		for xf: Transform3D in groups[name]:
 			high.append_array(xf * shell)
-			if kind == 1 or kind == 2:
+			if BALCONY_ENCLOSED.has(kind):
 				_remember_solid(xf, AABB(Vector3(-1.35, -0.14, 0), Vector3(2.7, 2.285, 1)))
 	groups.clear()
 	for r in data.get("roofprops", []):
@@ -1319,12 +1384,17 @@ func _build_stops() -> void:
 	var poles: Array = []
 	var tsvetnoy := preload("res://scripts/akadem/stop_tsvetnoy.gd")
 	for s in data.get("stops", []):
-		if tsvetnoy.stop_kind(s) != tsvetnoy.GENERIC_STOP:
+		var kind: int = tsvetnoy.stop_kind(s)
+		if kind != tsvetnoy.GENERIC_STOP:
 			continue   # built by stop_tsvetnoy.gd
 		var p := Vector3(s["p"][0], 0, s["p"][1])
 		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(s.get("yaw", 0.0)))), p)
 		var key := bool(s.get("key", false))
 		var play := bool(s.get("play", false))
+		if s.get("shelter", "") == "ilyicha":
+			_build_ilyicha_shelter(xf, play)
+			poles.append(xf * Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(-3.35, 0, -1.2)))
+			continue
 		var n := Models.instance("bus_stop")
 		n.transform = xf
 		details_root.add_child(n)
@@ -1346,6 +1416,45 @@ func _build_stops() -> void:
 		signs_root.add_child(l)
 		breakables.add_stop(n, [board, l] as Array[Node3D])   # the car smashes the pavilion to pieces
 	breakables.add("sign_bus", sign_mesh, poles, false, 200.0)
+
+
+func _build_ilyicha_shelter(xf: Transform3D, play: bool) -> void:
+	var root := Node3D.new()
+	root.name = "IlyichaShelter"
+	root.transform = xf
+	details_root.add_child(root)
+	var mesh := AkademKit.mesh("shelter_ilyicha")
+	if mesh.surface_get_material(1) == null:
+		mesh.surface_set_material(1, _glow_mat(Color("#9DAFB8"), 0.22))
+	_add_mesh(mesh, "Canopy", false, root)
+	var roof: StaticBody3D
+	if play:
+		for part in [
+			["PavilionBack", Vector3(0, 1.20, 0.76), Vector3(3.68, 2.4, 0.16)],
+			["PavilionRoof", Vector3(0, 2.57, 0), Vector3(4.15, 0.30, 2.0)],
+			["PavilionSeat", Vector3(0, 0.24, 0.46), Vector3(3.1, 0.48, 0.4)],
+			["PavilionBin", Vector3(-2.3, 0.24, 0.56), Vector3(0.36, 0.48, 0.32)],
+		]:
+			var body := StaticBody3D.new()
+			body.name = part[0]
+			body.position = part[1]
+			body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
+			body.collision_mask = 0
+			var collider := CollisionShape3D.new()
+			var shape := BoxShape3D.new()
+			shape.size = part[2]
+			collider.shape = shape
+			body.add_child(collider)
+			root.add_child(body)
+			if body.name == "PavilionRoof":
+				roof = body
+	var label := _sign_label('Гостиница "Золотая Долина"', 0.21, 3.25, Color("#F1F3F1"), 1, 0.002)
+	label.transform = xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 2.24, -0.925))
+	label.visibility_range_end = 120.0
+	signs_root.add_child(label)
+	breakables.add_stop(root, [label] as Array[Node3D])
+	if roof != null:
+		roof.collision_layer &= ~Game.LAYER_NAV
 
 
 # ------------------------------------------------------------ props (game models + kit)

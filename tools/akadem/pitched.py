@@ -26,8 +26,10 @@ GRID = 0.25        # sample step of the coverage check
 LINE_TOL = 0.3     # edge lines closer than this count as one line
 
 
-def roof(ring, top, gabled=False, holes=()):
-    """Roof for the outline, or None when it is not a reliable set of wings. holes: inner rings (courtyards)."""
+def roof(ring, top, gabled=False, holes=(), pitch=24.0):
+    """Roof for the outline, or None when it is not a reliable set of wings. holes: inner rings (courtyards).
+
+    pitch: roof slope in degrees (24 as style.hip_roof by default)."""
     outer = geom.clean_ring([tuple(p) for p in ring])
     inner = [geom.clean_ring([tuple(p) for p in h]) for h in holes]
     if len(outer) < 4 or abs(geom.signed_area(outer)) < 20 or not _simple(outer):
@@ -58,7 +60,7 @@ def roof(ring, top, gabled=False, holes=()):
     wings = _wings(loc, holes_l)
     if wings is None or not _covers(loc, holes_l, wings):
         return None
-    return _build(wings, loc, holes_l, top, gabled, to_world)
+    return _build(wings, loc, holes_l, top, gabled, to_world, math.tan(math.radians(pitch)))
 
 
 # ---------------------------------------------------------------- outline
@@ -226,14 +228,15 @@ def _front(idx, verts, centre):
     return list(idx) if _dot(n, want) > 0 else [idx[0], idx[2], idx[1]]
 
 
-def _wing_mesh(a, b, top, gabled, exposed):
+def _wing_mesh(a, b, top, gabled, exposed, slope=PITCH):
     """One wing in (s, t, y): s along the ridge (half length a), t across (half width b). Returns (pts, tris, rise).
 
-    Hip: eaves at all four sides, ridge height top + b * PITCH (same as style.hip_roof). Gable: eaves on the long
+    Hip: eaves at all four sides, ridge height top + b * slope (same as style.hip_roof). Gable: eaves on the long
     sides only; a gable end (its triangle from the wall top to the ridge) is drawn only where it is exposed.
+    slope = tan(pitch).
     """
-    ye = top - EAVE * PITCH
-    yr = top + b * PITCH
+    ye = top - EAVE * slope
+    yr = top + b * slope
     if gabled:
         e = b + EAVE
         pts = [(-a, -e, ye), (a, -e, ye), (a, e, ye), (-a, e, ye), (-a, 0, yr), (a, 0, yr)]
@@ -246,7 +249,7 @@ def _wing_mesh(a, b, top, gabled, exposed):
             k = len(pts)
             pts += [(-a, -b, top), (-a, b, top)]
             tris.append((k, k + 1, 4))
-        return pts, tris, (b + EAVE) * PITCH
+        return pts, tris, (b + EAVE) * slope
     hu, hv = a + EAVE, b + EAVE
     ridge = hu - hv
     if ridge < 0.05:                                   # square wing: pyramid
@@ -255,10 +258,10 @@ def _wing_mesh(a, b, top, gabled, exposed):
     else:
         pts = [(-hu, -hv, ye), (hu, -hv, ye), (hu, hv, ye), (-hu, hv, ye), (-ridge, 0, yr), (ridge, 0, yr)]
         tris = [(0, 1, 5), (0, 5, 4), (1, 2, 5), (2, 3, 4), (2, 4, 5), (3, 0, 4)]
-    return pts, tris, hv * PITCH
+    return pts, tris, hv * slope
 
 
-def _build(wings, outer, holes, top, gabled, to_world):
+def _build(wings, outer, holes, top, gabled, to_world, slope=math.tan(math.radians(24.0))):
     verts, tris, rise = [], [], 0.0
     for k, (x0, x1, z0, z1) in enumerate(wings):      # largest first; wing k sits k * STEP lower
         cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
@@ -270,7 +273,7 @@ def _build(wings, outer, holes, top, gabled, to_world):
             return (cx + s, cz + t) if long_x else (cx + t, cz + s)
 
         exposed = (not _solid(at(a + 0.3, 0), outer, holes), not _solid(at(-a - 0.3, 0), outer, holes))
-        pts, ts, r = _wing_mesh(a, b, top - STEP * k, gabled, exposed)
+        pts, ts, r = _wing_mesh(a, b, top - STEP * k, gabled, exposed, slope)
         rise = max(rise, r)
         centre = to_world((cx, cz))
         base = len(verts)

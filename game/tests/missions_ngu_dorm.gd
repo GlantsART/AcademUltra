@@ -228,7 +228,7 @@ func _run() -> void:
 		return
 
 	# --- 3. общага
-	_put(md.ildar_pos + face * 5.0 - face.cross(Vector3.UP) * 1.0)
+	_put(md.ildar_pos + face * 5.0 + face.cross(Vector3.UP) * 1.0)
 	await _step(3)
 	_check(md.state == MissionDorm.St.TALK and Game.hud.subtitle_text() != "", "Ildar talks when Anton comes")
 	await _skip_dialogue(md)

@@ -23,7 +23,10 @@ ILYICH_MALL = {'w72016473', 'w72016474', 'w72016475', 'w72016477', 'w44691769'}
 
 # Entrance canopy bounds from AkademKit and ENT_HALF in AkademWorld: half, depth, underside, top.
 CANOPIES = ((1.2, 1.45, 2.65, 2.84), (2.4, 2.3, 3.02, 3.27), (1.3, 1.0, 2.64, 2.82),
-            (4.4, 7.1, 3.99, 7.0), (5.75, 4.4, 3.24, 3.94), (1.55, 2.0, 2.75, 2.96))
+            (4.4, 7.1, 3.99, 7.0), (5.75, 4.4, 3.24, 3.94), (1.55, 2.0, 2.75, 2.96),
+            (2.42, 1.45, 0.0, 1.5),   # 6: side stair, platform and flight (entrance_6 in akadem_kit.gd)
+            (4.75, 2.8, 3.35, 4.25))  # 7: No. 5 portal, hexagonal canopy and wide steps (entrance_7)
+STAIR_SHIFT = 1.26   # kind 6: the box centre lies this far along the flight (local +X), see canopy_box
 SIGN_OUT = {'canopy': 3.32, 'dorm_canopy': 1.98}  # AkademWorld._build_signs
 
 
@@ -125,14 +128,19 @@ def box_overlap(a, b):
     return overlaps(*a[1:], *b[1:]) and convex_overlap(a[0], b[0])
 
 
-def balcony_box(bal):
+def balcony_box(bal, grow=0.0):
+    """Footprint and height of a balcony; grow widens it on every side (check_details keeps signs 0.5 m off)."""
     x, y, z, yaw, _ = bal
-    return detail_box((x, z), yaw, 1.4, 0, 1.1, y - 0.14, y + 2.2)
+    return detail_box((x, z), yaw, 1.4 + grow, -grow, 1.1 + grow, y - 0.14 - grow, y + 2.2 + grow)
 
 
 def canopy_box(e, include_porch=False, above=0.0):
     half, depth, underside, top = CANOPIES[e[4]]
-    return detail_box(e[:2], e[2], half, 0.01, depth, e[3] + (0 if include_porch else underside),
+    p = e[:2]
+    if e[4] == 6:   # the side stair reaches along its flight: local +X is (cos yaw, -sin yaw)
+        rad = math.radians(e[2])
+        p = (e[0] + STAIR_SHIFT * math.cos(rad), e[1] - STAIR_SHIFT * math.sin(rad))
+    return detail_box(p, e[2], half, 0.01, depth, e[3] + (0 if include_porch else underside),
                       e[3] + top + above)
 
 
@@ -288,6 +296,7 @@ class Dresser:
         self.c = ctx
         self.rng = ctx.rng
         self.props = defaultdict(list)
+        self.ilyicha_lamps = set()
         self.signs = []
         self.sign_requests = []
         self.rinks = []
@@ -537,6 +546,8 @@ class Dresser:
                         p = (p0[0] + n[0] * off * side, p0[1] + n[1] * off * side)
                         if not self.blocked(p, 0.5):
                             self.put('street_lamp', p, yaw_facing(-n[0] * side, -n[1] * side), 1.0, 1, 0.4)
+                            if r['name'] == 'улица Ильича':
+                                self.ilyicha_lamps.add(tuple(self.props['street_lamp'][-5:-3]))
                             if r['cls'] in ('primary', 'secondary', 'tertiary'):
                                 side = -side
                     t += spacing
@@ -686,6 +697,8 @@ class Dresser:
                 continue
             if bw['b']['key'] in LANDMARK_KEYS:
                 continue  # landmarks carry their own lettering (build_akadem.landmark_signs)
+            if bw['b']['osm'] in NO_POI_SIGN:
+                continue  # No. 4/1: the big name sign is not confirmed by the photos (review 29.12.2026); the plate stays
             if placed_text[(bi, text)] >= 1:
                 continue
             walls = []
@@ -830,7 +843,7 @@ class Dresser:
                     continue
                 code = b['ws'][0][ei]
                 s = code % 16
-                if kind == 'shop' and b['base'] < 0.2 and nf > 1 and s not in (
+                if kind == 'shop' and b.get('bands') != style.HOTEL_BANDS and b['base'] < 0.2 and nf > 1 and s not in (
                         style.S_SHOP, style.S_CURTAIN, style.S_PYLON, style.S_STAINED, style.S_STRIPS):
                     code = s + 16 * style.GF_SHOP + 256 * (code // 256)
                 low, high = style.sign_band(b, code)
@@ -875,6 +888,7 @@ class Dresser:
 # ---------------------------------------------------------------- sign colours
 
 LANDMARK_KEYS = ('dom_uchenyh', 'ngu_new', 'ngu_main', 'yarche')
+NO_POI_SIGN = ('w1071823874',)   # No. 4/1: no big POI sign on the north wall
 
 BRANDS = {
     'ярче': ('Ярче!', '#FFD200', '#A3122A'),

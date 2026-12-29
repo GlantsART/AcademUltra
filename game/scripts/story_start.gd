@@ -24,11 +24,11 @@ static func at_mission(d: Director, idx: int) -> bool:
 ## on the carriageway of the nearest street, except tsvetnoy, ngu_new and ilyich.
 const SPOTS := {
 	"tsvetnoy_stop": [-570.17, 83.55, -2.497, -2.684],
-	"tsvetnoy": [-230.42, 215.94, -1.2357, 2.1423],
-	"ngu_new": [-416.1, -192.3, 0.2069, -1.1898],
-	"dorm4": [-337.7, -479.0, -0.6702, -2.1483],   # past the stop of the raid's bus (hidden there from the start)
-	"comein": [-219.54, -193.84, -1.6097, 1.9606],
-	"ilyich": [-241.99, -171.41, 1.8389, -2.1332],
+	"tsvetnoy": [-230.42, 215.94, -1.2357, 0.4578],
+	"ngu_new": [-416.1, -192.3, 0.1986, -1.1898],
+	"dorm4": [-337.7, -479.0, -0.6903, -2.1159],   # past the stop of the raid's bus (hidden there from the start)
+	"comein": [-219.54, -193.84, -1.4667, 2.1782],
+	"ilyich": [-241.99, -171.41, 1.8389, -2.8042],
 	"dom_uchenyh": [115.91, 372.85, -2.3669, -1.5815],
 	"yarche": [569.13, -171.56, -0.504, -0.504],   # the last point has no next one
 }

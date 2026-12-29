@@ -141,13 +141,13 @@ void fragment() {
 			tint -= 0.12 * dirt * detail;
 		}
 		color *= tint;
-	} else if (kind == 5 || kind == 6 || kind == 10) {
+	} else if (kind == 5 || kind == 6 || kind == 10 || kind == 11 || kind == 13) {
 		vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, NORMAL);
 		float facing = clamp(dot(VIEW, NORMAL), 0.0, 1.0);
 		float fresnel = pow(1.0 - facing, 2.4);
 		float key = hash(vec2(finish.y, finish.y * 2.3));
 		vec3 reflection = glass_reflection(ray);
-		float interior = kind == 5 ? 0.60 : (kind == 10 ? 0.49 : 0.025);
+		float interior = kind == 5 ? 0.60 : (kind == 10 ? 0.49 : ((kind == 11 || kind == 13) ? 0.02 : 0.025));
 		// Off-angle reflections cover the dim backs, ceiling lights and display shelves.
 		vec2 p = UV + vec2(VIEW.x * 0.17, VIEW.y * 0.13);
 		float lit = smoothstep(0.25, 0.80, key);
@@ -161,13 +161,66 @@ void fragment() {
 		vec3 room = mix(vec3(0.043, 0.048, 0.047), vec3(0.148, 0.104, 0.063), key);
 		room *= 0.48 + 0.63 * blocks + 0.36 * displays + 0.48 * shelves;
 		room += vec3(0.74, 0.52, 0.27) * lamp * lit * detail * 0.48;
-		float reflection_strength = kind == 6 ? 0.17 : (kind == 10 ? 0.56 : 0.87);
+		float reflection_strength = kind == 6 ? 0.17 : (kind == 10 ? 0.56 : ((kind == 11 || kind == 13) ? 0.11 : 0.87));
 		color = mix(room, reflection * reflection_strength * (0.72 + 0.46 * key), mix(1.0 - interior, 0.99, fresnel));
 		color *= 0.82 + 0.18 * pow(COLOR.rgb, vec3(0.85));
 		EMISSION = color * (0.20 + 0.38 * interior);
+		if (kind == 11 || kind == 13) {
+			// Impost lines in metres from the panel's bottom-left corner. Grid 11: 0.52 m bays, 1.29 m rows,
+			// dark frames. Ribbon 13: 1.0 m bays, 2.1 m rows, white frames. line_coverage puts lines at
+			// half-integers, so the +0.5 moves them onto the bay edges.
+			float bay = kind == 13 ? 1.0 : 0.52;
+			float row = kind == 13 ? 2.1 : 1.29;
+			float bar = max(line_coverage(UV.x / bay + 0.5, 0.026 / bay, footprint.x / bay),
+				line_coverage(UV.y / row + 0.5, 0.02 / row, footprint.y / row));
+			vec3 frame = kind == 13 ? vec3(0.78, 0.80, 0.79) : vec3(0.30, 0.33, 0.35);
+			color = mix(color, frame, bar);
+			EMISSION *= 1.0 - bar;
+		}
 		METALLIC = 0.13;
 		SPECULAR = kind == 6 ? 0.14 : 0.24;
 		ROUGHNESS = 0.26 + 0.12 * key;
+	} else if (kind == 12) {
+		// Running-bond brick in metres: 0.25 x 0.075 m courses, 10 mm mortar, tone varies per brick.
+		float course = floor(UV.y / 0.075);
+		float offset = 0.5 * mod(course, 2.0);
+		float mortar_h = line_coverage(UV.y / 0.075 + 0.5, 0.067, footprint.y / 0.075);
+		float mortar_v = line_coverage(UV.x / 0.25 + offset + 0.5, 0.02, footprint.x / 0.25);
+		float seam = max(mortar_h, mortar_v);
+		float tone = hash(vec2(floor(UV.x / 0.25 + offset), course));
+		color *= 0.82 + 0.30 * tone;
+		color = mix(color, vec3(0.42, 0.40, 0.38), seam * 0.75);
+		ROUGHNESS = 0.9;
+	} else if (kind == 14) {
+		// Small beige tiles with subdued joints.
+		vec2 p = UV / 0.29;
+		vec2 f = footprint / 0.29;
+		float joint = max(line_coverage(p.x, 0.027, f.x), line_coverage(p.y, 0.027, f.y));
+		color *= 0.93 + 0.14 * hash(floor(p));
+		color = mix(color, color * 0.57, joint);
+		ROUGHNESS = 0.8;
+	} else if (kind == 15) {
+		// Framed window in metres: green glass (COLOR), brown mullions every 1.0 m, transoms every 1.4 m.
+		float bar = max(line_coverage(UV.x + 0.5, 0.035, footprint.x),
+			line_coverage(UV.y / 1.4 + 0.5, 0.035 / 1.4, footprint.y / 1.4));
+		color = mix(color * (0.92 + 0.12 * aa_noise(UV * 2.0, footprint * 2.0)),
+			pow(vec3(0.30, 0.19, 0.12), vec3(2.2)), bar);
+		SPECULAR = 0.4;
+		ROUGHNESS = 0.25;
+	} else if (kind == 16) {
+		vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-VIEW, NORMAL);
+		float fresnel = pow(1.0 - clamp(dot(VIEW, NORMAL), 0.0, 1.0), 2.0);
+		color = mix(color * 0.72, glass_reflection(ray), 0.10 + 0.32 * fresnel);
+		EMISSION = color * 0.12;
+		ROUGHNESS = 0.29;
+		SPECULAR = 0.32;
+	} else if (kind == 17) {
+		float seam = line_coverage(UV.x / 0.16, 0.045, footprint.x / 0.16);
+		color *= 0.96 - seam * 0.34;
+		ROUGHNESS = 0.76;
+	} else if (kind == 18) {
+		EMISSION = color * 1.3;
+		ROUGHNESS = 0.58;
 	} else if (kind == 7) {
 		float snow = smoothstep(0.22, 0.52, aa_noise(UV * 0.32, footprint * 0.32) * 0.7 +
 			aa_noise(UV * 1.1, footprint * 1.1) * 0.3);

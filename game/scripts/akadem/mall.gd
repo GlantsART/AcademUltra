@@ -7,7 +7,7 @@ const MARKET := "w44691769"
 const LINK := "w72016473"
 const ROUND := "w72016475"
 const BOOKS := "w72016477"
-const HEIGHTS := {HALL: 10.4, MARKET: 9.7, LINK: 6.7, ROUND: 7.95, BOOKS: 6.25}
+const HEIGHTS := {HALL: 10.4, MARKET: 9.7, LINK: 6.7, ROUND: 7.95, BOOKS: 8.1}
 const NAMES := {HALL: "MallHall", MARKET: "MallMarket", LINK: "MallLink", ROUND: "MallRound", BOOKS: "MallBooks"}
 const FRONT_ORIGIN := Vector2(-134.52, 85.06)
 const AXIS := Vector2(0.606228, 0.795291)
@@ -18,13 +18,14 @@ const DECK_Y := 1.55
 const DECK_D := 2.82
 const COURT_ROOF := 8.25
 
-enum { PLAIN, METAL, STONE, PAVERS, TILE, GLASS, DARK_GLASS, SNOW, SLATS, BLACK_SHEET, ROUND_GLASS }
+enum { PLAIN, METAL, STONE, PAVERS, TILE, GLASS, DARK_GLASS, SNOW, SLATS, BLACK_SHEET, ROUND_GLASS, GRID_GLASS, BRICK, WHITE_GRID, SEAM_TILE, FRAMED_GLASS, TINTED_GLASS, VERTICAL_SLATS, WARM_LAMP }
 
 const SILVER := Color("969da3")
 const ALUMINIUM := Color("b0b6b6")
 const WHITE := Color("e1e1d9")
 const CREAM := Color("bcb09a")
 const REAR := Color("dbd2bb")
+const TILE_BEIGE := Color("a79c84")
 const STONE_GREY := Color("495054")
 const STONE_BROWN := Color("534941")
 const PAVING := Color("96999b")
@@ -43,6 +44,9 @@ var high: AkademKit.Builder
 
 
 static func prepare(map: AkademWorld) -> void:
+	# One spruce stood on the loading apron between the bookstore and the service hut (photo: parking there).
+	# A point circle in the world's clear list, so no other tree is touched and nothing slows down.
+	map._clear.append(Vector3(-211.01, 66.99, 1.6))
 	var outlines: Array[PackedVector2Array] = []
 	for record: Dictionary in map.data.buildings:
 		var id: String = record.get("osm", "")
@@ -127,6 +131,12 @@ func _block(record: Dictionary) -> void:
 			_round(top)
 		BOOKS:
 			_books(pts, top)
+	_commit_parts()
+
+
+## Commits the builders of the current root: shell and fixtures meshes, walkable and roof colliders.
+## Shared with the other blocks that extend this script (ilyicha_8_10.gd).
+func _commit_parts() -> void:
 	var reserve := 6.0
 	for b in [skin, trim]:
 		if b.count == 0:
@@ -152,6 +162,14 @@ static func _plan(u: float, v: float) -> Vector2:
 
 func _point(p: Vector2, y: float) -> Vector3:
 	return Vector3(p.x, y, p.y) - root.position
+
+
+## Outward unit normal of the edge a-q of the outline poly (x, z plane), in either order of its ends: a point just
+## off the middle of the edge tells the sides apart. The outlines are not convex, so their centre is no guide.
+static func outward(a: Vector2, q: Vector2, poly: PackedVector2Array) -> Vector2:
+	var d := (q - a).normalized()
+	var n := Vector2(d.y, -d.x)
+	return -n if Geometry2D.is_point_in_polygon((a + q) * 0.5 + n * 0.05, poly) else n
 
 
 func _u(p: Vector2) -> float:
@@ -305,6 +323,8 @@ func _sign(t: Transform3D, at: Vector3, text: String, w: float, h: float, color:
 		_box(t, at + Vector3(0, 0, 0.037), Vector3(w, h, 0.074), backing)
 		depth = 0.096
 	label.transform = _shift(t, at + Vector3.BACK * depth)
+	if t.basis.determinant() < 0.0:
+		label.transform.basis.x = -t.basis.x
 	root.add_child(label)
 
 
@@ -391,9 +411,36 @@ func _frame_bar(t: Transform3D, c: Vector3, s: Vector3, color: Color) -> void:
 	_box(t, c, s, color, PLAIN, trim)
 
 
+## Straight sloping surface, solid sides, and a footprint for placement and rescue checks.
+func _ramp(t: Transform3D, w: float, run: float, rise: float, color: Color) -> void:
+	var half := w * 0.5
+	var a := t * Vector3(-half, rise, 0)
+	var b := t * Vector3(half, rise, 0)
+	var c := t * Vector3(half, -0.04, run)
+	var d := t * Vector3(-half, -0.04, run)
+	var normal := t.basis * Vector3(0, run, rise + 0.04).normalized()
+	_surface(skin, a, b, c, d, normal, color, PAVERS, Vector2(w, run))
+	walk.quad(a, b, c, d, normal, WHITE)
+	for side: float in [-1.0, 1.0]:
+		var x := half * side
+		var n := t.basis.x * side
+		var heel := t * Vector3(x, rise, 0)
+		var toe := t * Vector3(x, -0.04, run)
+		var base := t * Vector3(x, -0.04, 0)
+		skin.st.set_uv2(Vector2(STONE, 0))
+		skin.st.set_uv(Vector2.ZERO)
+		skin.tri(base, heel, toe, n, color)
+		walk.tri(base, heel, toe, n, WHITE)
+	var outline := _rect_outline(t, Rect2(-half, 0, w, run))
+	if world.game_mode:
+		world._add_footprint({"base": t.origin.y - 0.04, "top": t.origin.y + rise,
+			"walk_plane": Plane(normal, a + root.position)}, outline)
+	_clear_outline(outline)
+
+
 ## Shared mullions sit in front of the panes. Rows carry their own tint and heights.
 func _curtain(t: Transform3D, x0: float, x1: float, z: float, pitch: float, rows: Array,
-		frame_color := ALUMINIUM, narrow := 0.055) -> void:
+		frame_color := ALUMINIUM, narrow := 0.055, glass_color := WINDOW) -> void:
 	var n := maxi(1, roundi((x1 - x0) / pitch))
 	var bay := (x1 - x0) / n
 	var y0: float = rows[0][0]
@@ -401,7 +448,7 @@ func _curtain(t: Transform3D, x0: float, x1: float, z: float, pitch: float, rows
 	for i in n:
 		var x := x0 + i * bay
 		for row: Array in rows:
-			_panel(t, x, x + bay, row[0], row[1], z, WINDOW, int(row[2]))
+			_panel(t, x, x + bay, row[0], row[1], z, glass_color, int(row[2]))
 	for i in n + 1:
 		_frame_bar(t, Vector3(x0 + i * bay, (y0 + top) * 0.5, z + 0.024),
 			Vector3(narrow, top - y0, 0.056), frame_color)
@@ -583,7 +630,7 @@ func _market(pts: PackedVector2Array, top: float) -> void:
 				var side := _edge(a, cut)
 				_service(side, a.distance_to(cut), COURT_ROOF, 7)
 				var street := _edge(cut, q)
-				_service(street, cut.distance_to(q), top, 8)
+				_storefront(street, cut.distance_to(q), top)
 	var seam := _edge(pts[2], cut)
 	var half := pts[2].distance_to(cut) * 0.5
 	_panel(seam, -half, half, COURT_ROOF, top, 0, REAR, TILE)
@@ -593,22 +640,42 @@ func _market(pts: PackedVector2Array, top: float) -> void:
 	_vents(tall, top, 5)
 	_vents(low, COURT_ROOF, 8)
 	_roof(PackedVector2Array([_plan(-37.34, -24.49), _plan(-0.02, -24.49), _plan(0, 5.67),
-		_plan(-37.34, 5.67)]), 0.041, Color("8d8882"), PAVERS, false)
+		_plan(-37.34, 5.67)]), 0.041, Color("c9ccce"), PAVERS, false)
 	_fountain()
+	_spruce(Vector2(-150.9, 73.5))
+
+
+## Large spruce on the square (photo p04_4). Collision is a box on the trunk only, not the crown.
+func _spruce(at: Vector2) -> void:
+	var n := Models.instance("spruce")
+	n.position = Vector3(at.x, 0, at.y)
+	n.scale = Vector3.ONE * 1.1
+	world.details_root.add_child(n)
+	if not world.game_mode:
+		return
+	var body := StaticBody3D.new()
+	body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.7, 3.0, 0.7)
+	shape.shape = box
+	shape.position = Vector3(0, 1.5, 0)
+	body.add_child(shape)
+	body.position = n.position
+	world.details_root.add_child(body)
 
 
 func _market_glass(t: Transform3D, w: float, top: float, court: bool) -> void:
 	var half := w * 0.5
-	var rows := [[3.15, 4.44, DARK_GLASS], [4.44, 5.73, DARK_GLASS], [5.73, 7.02, DARK_GLASS],
-		[7.02, 8.31, DARK_GLASS], [8.31, top - 0.075, DARK_GLASS]]
-	_curtain(t, -half, half, 0, 1.02, rows, ALUMINIUM, 0.077)
+	# Upper glazing: one panel, impost lines drawn by mall.gdshader (1.02 m bays, 1.29 m rows).
+	_panel(t, -half, half, 3.15, top - 0.075, 0.0, Color("1d282a"), GRID_GLASS)
 	_panel(t, -half, half, 0, 0.115, 0.018, STONE_GREY, STONE)
-	_curtain(t, -half, half, 0.011, 1.27, [[0.115, 2.55, GLASS], [2.55, 2.79, GLASS]])
-	_box(t, Vector3(0, 2.99, 0.075), Vector3(w, 0.39, 0.21), SILVER)
+	_curtain(t, -half, half, 0.011, 1.27, [[0.115, 2.26, TINTED_GLASS], [2.26, 2.86, TINTED_GLASS]],
+		ALUMINIUM, 0.055, Color("587572"))
+	_box(t, Vector3(-0.10, 3.20, 0.27), Vector3(w + 0.20, 0.68, 0.56), SILVER, METAL)
 	_cap(t, -half, half, top, 0.044, Color("85888a"))
 	_wall(t, -half, half, 0, top, 0.023)
 	if not court:
-		_door(t, 4.25, 0.04, 0.075, 1.82, 2.30, ALUMINIUM)
 		return
 	var x := -half + 5.03
 	var v := _shift(t, Vector3(x, 0, 1.46))
@@ -630,6 +697,49 @@ func _market_glass(t: Transform3D, w: float, top: float, court: bool) -> void:
 	_stairs(_shift(v, Vector3(0, 0, 0.31)), 6.78, 0.71, 0.165, 2, 0.31, PAVING, false, false)
 
 
+## Passage face towards the bookstore and 6A: glass to the ground, a light metal belt, dark glazing above,
+## and a glass tambour with a short ramp at the bookstore end (local +x is the cut corner).
+func _storefront(t: Transform3D, w: float, top: float) -> void:
+	var half := w * 0.5
+	_panel(t, -half, half, 0, 0.115, 0.018, STONE_GREY, STONE)
+	_curtain(t, -half, half, 0.011, 1.27, [[0.115, 2.26, TINTED_GLASS], [2.26, 2.86, TINTED_GLASS]],
+		ALUMINIUM, 0.077, Color("5d827d"))
+	_box(t, Vector3(0, 3.20, 0.32), Vector3(w + 0.2, 0.68, 0.64), SILVER, METAL)
+	_box(t, Vector3(0, 3.55, 0.32), Vector3(w + 0.22, 0.02, 0.66), ROOF_SNOW, SNOW)
+	_panel(t, -half, half, 3.3, top - 0.075, 0.02, Color("1d282a"), GRID_GLASS)
+	_cap(t, -half, half, top, 0.044, Color("85888a"))
+	_wall(t, -half, half, 0, top, 0.023)
+	var v := _shift(t, Vector3(half - 3.4, 0.40, 0))
+	_box(v, Vector3(0, -0.20, 0.8), Vector3(5.2, 0.40, 1.6), STONE_GREY, STONE)
+	_solid_box(v, Vector3(0, 1.23, 0.8), Vector3(5.2, 3.26, 1.6))
+	_box_footprint(v, Vector3(0, 1.23, 0.8), Vector3(5.2, 3.26, 1.6))
+	_box(v, Vector3(0, 1.42, 0.8), Vector3(5.2, 2.84, 1.6), WINDOW, GLASS)
+	_box(v, Vector3(0, 2.99, 0.85), Vector3(5.38, 0.33, 1.76), SILVER, METAL)
+	_panel(v, -2.28, 2.28, 3.15, 3.71, 0.04, WHITE, VERTICAL_SLATS)
+	_curtain(v, -2.6, 2.6, 1.612, 1.30, [[0.0, 2.12, TINTED_GLASS], [2.12, 2.82, TINTED_GLASS]],
+		WHITE, 0.055, Color("5d7878"))
+	var end := _shift(v, Vector3(-2.60, 0, 0.80), -PI * 0.5)
+	_curtain(end, -0.80, 0.0, 0.015, 0.80, [[0.0, 2.12, TINTED_GLASS], [2.12, 2.82, TINTED_GLASS]],
+		WHITE, 0.055, Color("6c8b85"))
+	_curtain(end, 0.0, 0.80, 0.015, 0.80, [[2.17, 2.82, TINTED_GLASS]], WHITE, 0.055, Color("5d7878"))
+	_door(end, 0.40, 0, 0.045, 0.76, 2.12, WHITE)
+	var access := _shift(end, Vector3(0.19, -0.40, 0))
+	var landing := Vector3(0, 0.20, 0.48)
+	var slab := Vector3(1.32, 0.40, 1.02)
+	_box(access, landing, slab, STONE_GREY, STONE)
+	_solid_box(access, landing, slab)
+	_box_footprint(access, landing, slab, true)
+	_ramp(_shift(access, Vector3(0, 0, 0.97)), 1.32, 2.7, 0.40, PAVING)
+	for x: float in [-0.65, 0.65]:
+		_rail(access, Vector3(x, 0.4, 0.2), Vector3(x, 0.4, 0.97), true)
+		_rail(access, Vector3(x, 0.4, 0.97), Vector3(x, 0, 3.67), true)
+	# Small amber strokes in an original display behind the corner pane.
+	for j in 3:
+		var x := -half + 0.65 + j * 0.32
+		_panel(t, x, x + 0.035, 1.56, 2.09, 0.027, Color("dcaa62"), WARM_LAMP)
+		_panel(t, x, x + 0.21, 2.05, 2.09, 0.028, Color("dcaa62"), WARM_LAMP)
+
+
 func _court(t: Transform3D, w: float, top: float) -> void:
 	var half := w * 0.5
 	_panel(t, -half, half, 0, 0.56, 0, STONE_BROWN, STONE)
@@ -647,6 +757,13 @@ func _court(t: Transform3D, w: float, top: float) -> void:
 		_rail(t, Vector3(x, 0.55, 0.42), Vector3(x, 0.0, 1.84), true)
 	for x: float in [main_door, -half + 2.22, half - 8.0]:
 		_door(t, x, 0.55, 0.077, 1.92, 2.23, ALUMINIUM)
+	# Red marching stair along the wall towards the grocery end, rising about 2 m, with a blind top landing (p04_4).
+	var xr := half - 2.5
+	var stair := Transform3D(Basis(t.basis.z, Vector3.UP, -t.basis.x), t * Vector3(xr, 0, 0.85))
+	_stairs(stair, 1.2, 3.4, 2.0, 8, 0.9, Color("602930"), false, true)
+	# Sign centred between SHURUBOR (ends at x 13.55) and the corner glass, above the stair top.
+	_sign(t, Vector3(15.0, 3.55, 0.065), "АПТЕКА", 3.0, 0.45, WHITE, Color("b3262e"))
+	_sign(t, Vector3(15.0, 6.96, 0.070), "2 ЭТАЖ", 1.5, 0.25, BLACK)
 	# Separate slots across the 0.95 m sign band, including the one over the entrance.
 	_sign(t, Vector3(-15.59, 3.55, 0.065), "ХАН БУЗ", 5.14, 0.76, WHITE, Color("512422"))
 	_sign(t, Vector3(-10.10, 3.55, 0.065), "Новомир оптика", 5.19, 0.69, Color("7d2049"))
@@ -727,14 +844,19 @@ func _fountain() -> void:
 
 func _service(t: Transform3D, w: float, top: float, section: int) -> void:
 	var half := w * 0.5
-	_panel(t, -half, half, 0, top, 0, REAR, TILE)
+	# The hall's rear wall to Tsvetnoy takes the same seam tile as the bookstore, not whitewash.
+	# The loading wall (section 6) takes the same seam tile, with brick insets as in the photo.
+	if section == 2 or section == 6:
+		_panel(t, -half, half, 0, top, 0, TILE_BEIGE, SEAM_TILE)
+	else:
+		_panel(t, -half, half, 0, top, 0, REAR, TILE)
 	_panel(t, -half, half, 0, 0.42, 0.012, Color("8e8b81"), STONE)
 	_cap(t, -half, half, top, 0.032, Color("767573"))
 	_wall(t, -half, half, 0, top)
 	_parapet_slots(t, half, top, 0.43, 0.009)
 	if w < 5.0:
 		return
-	var tower := w * 0.10
+	var tower := -half + 1.25 if section == 6 else w * 0.10
 	var tower2 := -w * 0.28
 	var towers: Array[float] = []
 	if w > 19.0:
@@ -752,9 +874,13 @@ func _service(t: Transform3D, w: float, top: float, section: int) -> void:
 			continue
 		var ochre := Color("ba9e75") if i % 6 < 4 else Color("bf9990")
 		var width := pitch * (0.78 if i % 4 != 1 else 0.59)
-		_panel(t, x - pitch * 0.5, x + pitch * 0.5, top - 2.12, top - 0.59, 0.009, ochre)
+		if section == 6 and i % 3 == 1:
+			# Red brick inset between the window pairs, as on the loading wall in the photo.
+			_panel(t, x - pitch * 0.5, x + pitch * 0.5, top - 2.12, top - 0.59, 0.012, Color("a4482e"), BRICK)
+		else:
+			_panel(t, x - pitch * 0.5, x + pitch * 0.5, top - 2.12, top - 0.59, 0.009, ochre)
 		_window(t, x, top - 2.04, width, 1.28, 3 if i % 3 == 0 else 2)
-		if i % 8 != 0:
+		if section not in [6, 7] and i % 8 != 0:
 			var mw := pitch * (0.92 if i % 5 != 1 else 0.58)
 			_panel(t, x - pitch * 0.5, x + pitch * 0.5, top - 5.01, top - 3.52, 0.01, ochre.lightened(0.12))
 			_window(t, x, top - 4.95, mw, 1.36, 3 if mw > 1.85 else 2)
@@ -766,19 +892,70 @@ func _service(t: Transform3D, w: float, top: float, section: int) -> void:
 			_window(t, x, 0.64, width, 1.43 if i % 3 == 1 else 1.15, 2)
 		if (i + 2 * section) % 4 == 0:
 			_ac(t, Vector3(x + 0.32, top - 2.26, 0.21))
-		if (i + section) % 3 == 0:
+		if section not in [6, 7] and (i + section) % 3 == 0:
 			_ac(t, Vector3(x - 0.35, top - 5.05, 0.21))
+	# The towers stand 0.72 m above the roof, on the loading wall (section 6) only 0.2 m.
+	var rise := 0.2 if section == 6 else 0.72
 	for x in towers:
-		var size := Vector3(2.02, top + 0.72, 1.04)
+		var size := Vector3(2.02, top + rise, 1.04)
 		var c := Vector3(x, size.y * 0.5, 0.44)
 		_box(t, c, size, REAR, TILE)
-		_panel(t, x - 0.73, x + 0.73, 0.35, top + 0.42, 0.968, WHITE)
-		_cap(t, x - 1.04, x + 1.04, top + 0.72, 0.985)
-		_box(t, Vector3(x, top + 0.744, 0.44), Vector3(2.0, 0.05, 1.04), ROOF_SNOW, SNOW)
-		_window(t, x, top - 3.05, 1.09, 0.66, 2, 0.98)
+		_panel(t, x - 0.73, x + 0.73, 0.35, top + rise - 0.30, 0.968,
+			Color("a4482e") if section == 6 else WHITE, BRICK if section == 6 else PLAIN)
+		_cap(t, x - 1.04, x + 1.04, top + rise, 0.985)
+		_box(t, Vector3(x, top + rise + 0.024, 0.44), Vector3(2.0, 0.05, 1.04), ROOF_SNOW, SNOW)
+		if section == 6:
+			_window(t, x, top - 2.20, 1.32, 1.25, 2, 0.98)
+			_window(t, x, top - 4.44, 1.02, 0.63, 3, 0.98)
+		else:
+			_window(t, x, top - 3.05, 1.09, 0.66, 2, 0.98)
 		_solid_box(t, c, size)
 		_clear_outline(_rect_outline(t, Rect2(x - 1.01, -0.08, 2.02, 1.04).grow(0.34)))
 	_service_lines(t, w, top, towers)
+	if section == 6:   # the 26.6 m loading wall (vertices 7-6 in the OSM plan), facing the driveway
+		_box(t, Vector3(half - 5.65, top + 0.36, -0.99), Vector3(10.9, 0.72, 2.0), TILE_BEIGE, SEAM_TILE)
+		_box(t, Vector3(half - 5.65, top + 0.74, -0.99), Vector3(10.94, 0.04, 2.04), ROOF_SNOW, SNOW)
+		_solid_box(t, Vector3(half - 5.65, top + 0.36, -0.99), Vector3(10.9, 0.72, 2.0), high)
+		_long_canopy(t, w)
+		_loading_entry(t, -half + 1.7, false)
+
+
+## Long canopy over the loading bay on dark posts; no collision, the bay below stays open.
+func _long_canopy(t: Transform3D, w: float) -> void:
+	var half := w * 0.5
+	var x0 := -half + 4.0
+	var x1 := half - 0.55
+	_box(t, Vector3((x0 + x1) * 0.5, 3.55, 0.78), Vector3(x1 - x0, 0.16, 1.56), Color("2e3336"), SLATS)
+	_box(t, Vector3((x0 + x1) * 0.5, 3.66, 0.78), Vector3(x1 - x0 + 0.04, 0.03, 1.6), ROOF_SNOW, SNOW)
+	# Posts stand between the openings: the first one on the joint of the gates (2.87-5.10 and 5.54-7.77 m).
+	for x: float in [-half + 5.32, -half + 12.8, half * 0.63, x1 - 0.1]:
+		var post := Vector3(x, 1.74, 1.45)
+		var size := Vector3(0.12, 3.48, 0.12)
+		_frame_bar(t, post, size, Color("323739"))
+		_solid_box(t, post, size)
+	# Above the canopy: brick insets between the window pairs, three air units and a large fan unit.
+	for x: float in [-half + 8.0, -half + 15.0]:
+		_panel(t, x, x + 1.4, 4.2, 5.4, 0.012, Color("a4482e"), BRICK)
+	for x: float in [-half + 3.0, -half + 11.6, -half + 19.5]:
+		_ac(t, Vector3(x, 4.6, 0.2))
+	var unit := Vector3(-half + 23.0, 4.8, 0.45)
+	_box(t, unit, Vector3(1.9, 1.0, 0.9), Color("c9c3b6"), PLAIN, trim)
+	for dx: float in [-0.45, 0.45]:
+		_pipe(t * Vector3(unit.x + dx, unit.y, 0.92), t * Vector3(unit.x + dx, unit.y, 0.97), 0.28,
+			Color("3c4247"), trim)
+
+
+## Two shallow annexes on the service wall, a dark sheet one and a brick one, with an exhaust pipe.
+## Depth stays at 1.1–1.4 m so the driveway keeps its width; both have walk collision.
+func _loading_entry(t: Transform3D, x: float, gate: bool) -> void:
+	var size := Vector3(4.0, 2.45, 1.0) if gate else Vector3(2.6, 2.20, 1.12)
+	var centre := Vector3(x, size.y * 0.5, size.z * 0.5)
+	_box(t, centre, size, Color("4a3a31") if gate else Color("a65e3e"), PLAIN if gate else BRICK)
+	_solid_box(t, centre, size)
+	_box_footprint(t, centre, size)
+	_box(t, Vector3(x, size.y + 0.054, centre.z), Vector3(size.x + 0.18, 0.11, size.z + 0.18), ROOF_SNOW, SNOW)
+	var half_door := 1.4 if gate else 0.47
+	_panel(t, x - half_door, x + half_door, 0.03, size.y - 0.16, size.z + 0.01, Color("2c2521"), VERTICAL_SLATS)
 
 
 func _service_lines(t: Transform3D, w: float, top: float, towers: Array[float]) -> void:
@@ -1030,21 +1207,71 @@ func _books(pts: PackedVector2Array, top: float) -> void:
 		var q := pts[(i + 1) % pts.size()]
 		var t := _edge(a, q)
 		var half := a.distance_to(q) * 0.5
-		_panel(t, -half, half, 0, top, 0, CREAM, TILE)
+		# Edge 1 faces Tsvetnoy in beige seam tile, edge 2 is a plain white end wall.
+		if i == 1:
+			_panel(t, -half, half, 0, top, 0, TILE_BEIGE, SEAM_TILE)
+		elif i == 2:
+			_panel(t, -half, half, 0, top, 0, Color("dfe3e1"), PLAIN)
+		else:
+			_panel(t, -half, half, 0, top, 0, CREAM, TILE)
 		_panel(t, -half, half, 0, 0.35, 0.016, STONE_GREY, STONE)
 		_cap(t, -half, half, top, 0.035)
 		_wall(t, -half, half, 0, top, 0.02)
 		if i == 0:
 			continue
-		var n := maxi(1, roundi(2.0 * half / 2.51))
-		for j in n:
-			var x := lerpf(-half, half, (j + 0.5) / n)
-			_window(t, x, 4.39, 1.46, 1.06, 2)
-		if i == 3:
-			_curtain(t, -half + 0.48, half - 0.48, 0.024, 1.28, [[0.31, 2.98, GLASS]])
-			_door(t, -0.67, 0.05, 0.086, 1.72, 2.24, ALUMINIUM)
-			_sign(t, Vector3(0, 3.38, 0.035), "ЧИТАЙ-ГОРОД", 6.36, 0.71, WHITE, Color("943723"))
-		else:
-			_dock(t, 0, 1.75, 0)
+		if i == 1:
+			_books_street(t, half, top)
+		elif i == 2:
+			# Three narrow dark doors at the ground, no windows and no loading dock on this end.
+			for x: float in [-half + 1.75, half - 3.7, half - 2.1]:
+				_panel(t, x - 0.47, x + 0.47, 0.05, 2.25, 0.03, Color("1d1f22"))
+		elif i == 3:
+			# Front with the sign: glass to the ground, a white sign band, then a nearly full-height upper glass tier.
+			var frame := Color("293738")
+			var door := minf(3.45, half - 1.25)
+			_curtain(t, -half + 0.48, door - 0.86, 0.024, 1.28,
+				[[0.31, 2.98, TINTED_GLASS]], frame, 0.055, Color("506c66"))
+			_curtain(t, -half + 0.48, half - 0.48, 0.024, 1.28,
+				[[3.84, 5.95, TINTED_GLASS]], frame, 0.055, Color("628680"))
+			_panel(t, door - 0.86, half - 0.48, 0.35, 2.98, 0.025, frame)
+			_door(t, door, 0.05, 0.086, 1.72, 2.86, frame)
+			_box(t, Vector3(0, 3.40, 0.09), Vector3(2.0 * half - 0.90, 0.82, 0.18), Color("e8ebee"))
+			_sign(t, Vector3(0, 3.40, 0.19), "ЧИТАЙ-ГОРОД", 3.40, 0.35, Color("1f4f9a"))
+			_panel(t, half - 0.48, half, 0, 3.0, 0.033, STONE_GREY, STONE)
 	_roof(pts, top)
 	_vents(pts, top, 2)
+
+
+## Street side of the bookstore (edge 1). Local +half is the vertex next to the grocery.
+func _books_street(t: Transform3D, half: float, top: float) -> void:
+	# Beige pylon with two vent pipes and a box at the junction with the grocery.
+	var pylon := Vector3(half - 0.8, top * 0.5, 0.3)
+	_box(t, pylon, Vector3(1.6, top, 0.6), TILE_BEIGE, SEAM_TILE)
+	_solid_box(t, pylon, Vector3(1.6, top, 0.6))
+	_box(t, Vector3(half - 0.8, 2.6, 0.85), Vector3(1.1, 1.1, 0.5), Color("96918b"), PLAIN)
+	# Upper band below the cornice: two window groups with brown frames and green glass, brick pier between.
+	# The right group runs up to the pylon.
+	var groups := [[-half + 0.32, -0.34], [0.34, half - 1.7]]
+	for g: Array in groups:
+		_panel(t, g[0] - 0.05, g[1] + 0.05, 4.45, 4.58, 0.05, Color("c9c4b8"))
+		_panel(t, g[0], g[1], 4.6, 7.1, 0.03, Color("4a7062"), TINTED_GLASS)
+		for i in 6:
+			var x := lerpf(g[0], g[1], float(i) / 5)
+			_frame_bar(t, Vector3(x, 5.85, 0.045), Vector3(0.055, 2.5, 0.06), BLACK)
+		_frame_bar(t, Vector3((g[0] + g[1]) * 0.5, 6.52, 0.045), Vector3(g[1] - g[0], 0.06, 0.06), BLACK)
+	_panel(t, -0.34, 0.34, 4.6, 7.1, 0.02, Color("854334"), BRICK)
+	var pipe := t * Vector3(0, 0.6, 0.24)
+	var elbow := t * Vector3(0, top + 0.53, 0.24)
+	_pipe(pipe, elbow, 0.103, Color("494743"))
+	_pipe(elbow, t * Vector3(0, top + 0.80, 0.44), 0.103, Color("494743"))
+	_pipe(t * Vector3(0, top + 0.80, 0.44), t * Vector3(0, top + 0.80, 0.62), 0.103, Color("494743"))
+	_loading_entry(t, half - 5.05, true)
+	# Row of small dark vents under the cornice.
+	for k in 15:
+		var x := -half + 0.45 + k * 0.42
+		_panel(t, x, x + 0.22, 7.45, 7.7, 0.03, Color("1b2326"))
+	# Ground floor by the corner: white poster with a blue band, a cabinet, a dark window.
+	_panel(t, -half + 0.4, -half + 1.7, 1.0, 2.4, 0.03, Color("eef0f0"))
+	_panel(t, -half + 0.5, -half + 1.6, 1.9, 2.05, 0.035, Color("1f4f9a"))
+	_panel(t, -half + 1.9, -half + 2.7, 0.4, 2.3, 0.03, Color("5b4a3e"))
+	_panel(t, -half + 3.0, -half + 4.6, 0.9, 2.6, 0.03, Color("1d282a"), FRAMED_GLASS)
