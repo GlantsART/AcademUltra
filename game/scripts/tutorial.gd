@@ -18,11 +18,10 @@ const UNDER := 14.0             # below the objective
 const STEPS: Array[Dictionary] = [
 	{"id": "reload", "fight": true, "rows": [["{reload}", "перезарядка"]], "note": "Патроны бесконечные"},
 	{"id": "switch", "fight": true, "rows": [["{weapon_1}", "дробовик"], ["{weapon_2}", "АК-74"]], "note": "Можно и колесом мыши"},
-	{"id": "piss", "fight": true, "rows": [["{piss}", "держать: струя"]], "note": "Попади бабке в лицо, и она ослепнет"},
 	{"id": "move", "rows": [["{move_forward} {move_left} {move_back} {move_right}", "ходьба"], ["Мышь", "обзор"]]},
 	{"id": "jump", "rows": [["{jump}", "прыжок"]], "note": "В воздухе у стены — отскок от неё"},
 	{"id": "dash", "rows": [["{dash}", "рывок"]], "note": "Пока летишь, бабка не схватит"},
-	{"id": "blast", "rows": [["{fire}", "выстрел дробовиком под себя"]], "note": "Смотри вниз: отдача подбросит вверх,\nа наискосок ещё и разгонит"},
+	{"id": "blast", "rows": [["{fire}", "буст дробовиком"]], "note": "Выстрел под себя: отдача подбросит вверх,\nа наискосок ещё и разгонит"},
 	{"id": "slide", "rows": [["{slide}", "на бегу: скольжение"]], "note": "В воздухе — резко вниз"},
 	{"id": "super", "rows": [["{jump} + {dash}", "суперрывок"]], "note": "Нажми вместе. Тратит два заряда"},
 ]
@@ -33,7 +32,6 @@ var _t := 0.0
 var _gap := 1.0
 var _won := -1.0              # seconds since the shown step was done
 var _walked := 0.0
-var _streamed := 0.0
 var _look_t := 0.0
 var _near := false            # a granny within DANGER_DIST
 var _card: PanelContainer
@@ -184,7 +182,7 @@ func _physics_process(delta: float) -> void:
 			var step := _next()
 			if not step.is_empty():
 				_show(step)
-	if seen.size() >= STEPS.size() and current.is_empty():
+	if current.is_empty() and STEPS.all(func(step: Dictionary) -> bool: return seen.has(step.id)):   # (the file may know old cards)
 		_finish()
 	_place(delta)
 
@@ -214,8 +212,6 @@ func _ready_for(id: String) -> bool:
 			return _near and w.current < 2 and w.mags[w.current] * 2 <= int(w.def()["mag"])
 		"switch":
 			return _near and Game.kills >= 2
-		"piss":
-			return _near and Game.kills >= 4
 		"super":
 			return seen.has("dash") and seen.has("slide")
 		"blast":
@@ -232,8 +228,6 @@ func _watch(delta: float) -> void:
 		_look_t = 0.25
 		_near = Game.state == Game.State.PLAY and not Game.director.nearby_grannies(p.global_position, DANGER_DIST).is_empty()
 	_walked += Vector2(p.velocity.x, p.velocity.z).length() * delta
-	if Input.is_action_pressed("piss"):
-		_streamed += delta
 	for step in STEPS:
 		if not seen.has(step.id) and _did(step.id, p, w):
 			_learn(step.id)
@@ -255,8 +249,6 @@ func _did(id: String, p: Player, w: Weapons) -> bool:
 			return w._reload_t >= 0.0
 		"switch":
 			return w.current != 0
-		"piss":
-			return _streamed > 0.4
 		"blast":
 			return p.blast_air
 	return false

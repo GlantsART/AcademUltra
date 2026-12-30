@@ -151,6 +151,17 @@ func run() -> void:
 	await snap("tutorial_off")
 	await phys(260)
 	check(not t._card.visible, "and the card is gone")
+	# the cards of older versions in the file do not count as the ones there are now
+	Prefs.change("hints", 1)
+	t.seen = ["fire", "piss"]
+	for step in Tutorial.STEPS.slice(0, -1):
+		t.seen.append(step.id)
+	await phys(3)
+	check(Prefs.values.hints == 1, "one card is left: not the end yet")
+	t.seen.append(Tutorial.STEPS[-1].id)
+	t._hide()
+	await phys(3)
+	check(Prefs.values.hints == 0, "all the cards are known: the end")
 	Prefs.change("hints", 1)
 	t.seen = ["move"]
 	Prefs.save_hints_seen(t.seen)
