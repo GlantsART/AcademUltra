@@ -134,9 +134,9 @@ Enter пропускает текущую реплику. Выйти из кру
 
 | Предмет | Как использовать | Запас |
 |---|---|---|
-| Огнемёт | Удерживай ЛКМ и веди огнём по группе вблизи | 15 секунд |
-| Барабанный гранатомёт | Щёлкни ЛКМ, целясь под ноги толпе | 6 гранат |
-| Лазерные очки | Зажми ЛКМ и проведи взглядом по строю. Лучи проходят сквозь врагов до преграды | 5 секунд |
+| Огнемёт | Удерживай ЛКМ и веди огнём по группе вблизи | 12 секунд |
+| Барабанный гранатомёт | Щёлкни ЛКМ, целясь под ноги толпе | 4 гранаты |
+| Лазерные очки | Зажми ЛКМ и проведи взглядом по строю. Лучи проходят сквозь врагов до преграды | 4 секунды |
 
 ## Управление
 
@@ -397,7 +397,11 @@ D:\programs\Godot\Godot_v4.7.2-stable_win64_console.exe --headless --path game -
 
 ### Отладочные запуски
 
-Проверки из корня репозитория после первого импорта ресурсов:
+Проверки из корня репозитория после первого импорта ресурсов. Тесты пишут в папку данных игры, поэтому сначала дайте им свою, иначе они перезапишут ваши сохранения (`achievements`, `controls`, `tutorial` и `dev_mode` без этого не запускаются):
+
+```powershell
+$env:APPDATA = "$env:TEMP\academ_test"; mkdir $env:APPDATA -Force | Out-Null
+```
 
 ```powershell
 godot --headless --fixed-fps 60 --path game res://tests/movement_regression.tscn
@@ -409,6 +413,7 @@ godot --headless --fixed-fps 60 --path game res://tests/controls.tscn           
 godot --headless --fixed-fps 60 --path game res://tests/tutorial.tscn                   # подсказки обучения, снимки так же
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
+godot --headless --fixed-fps 60 --path game res://tests/review_fixes.tscn               # мелкие исправления: рейды, пауза, миниган, толпа
 godot --headless --fixed-fps 60 --path game res://tests/door_spots.tscn                 # бабки не появляются внутри крылец
 godot --headless --max-fps 120 --path game res://tests/missions_ngu_dorm.tscn -- --test
 godot --headless --path game res://tests/playthrough.tscn -- --from=0 --to=6            # бот проходит маршрут пешком: застревания, спавн, бои

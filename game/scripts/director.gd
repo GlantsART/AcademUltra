@@ -29,6 +29,7 @@ const AVENUE_GROUP_DISTANCE := 24.0
 const AVENUE_DEPTH := Vector2(28.0, 52.0)   # they come from behind the houses this far up the road
 const AVENUE_WAY := 0.75         # her run out onto his way, at most this share of its distance from him
 const CROWD_SIZE := 12           # waiting outside when the player leaves the store
+const TRICKLE_R := 60.0         # the crowd at the car: those within this
 const CROWD_MORE := 4            # reinforcements stop at CROWD_SIZE + this
 # the drive out: groups come out on the road ahead of the car, to be run over
 const DRIVE_FIRST := 60.0        # the first group, metres along the road
@@ -730,7 +731,10 @@ func _show_waypoint() -> void:
 		Game.hud.set_objective("Отбейте «Ярче!»")
 		Game.hud.set_objective_sub("")
 	else:
-		_marker.global_position = MapBuilder.v3(wp["pos"], 40.0)
+		var at := objective_position()   # a stage may have its own place: the door of the bar
+		if at == Vector3.INF:
+			at = MapBuilder.v3(wp["pos"])
+		_marker.global_position = Vector3(at.x, 40.0, at.z)
 		Game.hud.set_objective(String(wp.get("hint", "Иди к отметке")))
 	Audio.play("hint", -4.0, 0.0)
 
@@ -1637,7 +1641,6 @@ func _spawn_escape_crowd() -> void:
 			g.aggro_radius = 8.0
 			g.wake_delay = randf_range(1.8, 4.0)
 			g.look_at(Vector3(car_p.x, g.global_position.y, car_p.z), Vector3.UP)
-			g.rotate_y(PI)
 	for attempt in size * 3:
 		if n >= size:
 			break
@@ -1653,7 +1656,6 @@ func _spawn_escape_crowd() -> void:
 		g.aggro_radius = 8.0
 		g.wake_delay = randf_range(1.8, 4.0)
 		g.look_at(Vector3(car_p.x, g.global_position.y, car_p.z), Vector3.UP)
-		g.rotate_y(PI)
 		n += 1
 
 
@@ -1663,9 +1665,10 @@ func _escape_trickle(delta: float) -> void:
 	if _spawn_t > 0.0:
 		return
 	_spawn_t = randf_range(3.5, 4.5)
-	if alive_count() >= Game.crowd(CROWD_SIZE + CROWD_MORE):
-		return
 	var car_p := car.global_position
+	# only those about the car: the ones he has left behind on the avenue are still alive somewhere
+	if nearby_grannies(car_p, TRICKLE_R).size() >= Game.crowd(CROWD_SIZE + CROWD_MORE):
+		return
 	var near := _spots_near(car_p, 26.0, 55.0).filter(func(i: int) -> bool: return fair_spot(map.spots[i][0]))
 	if not near.is_empty():
 		var first := grannies.size()

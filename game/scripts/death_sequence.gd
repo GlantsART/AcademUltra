@@ -90,7 +90,9 @@ func _start(player: Player, cause: String, attacker: Node3D) -> void:
 	Game.set_state(Game.State.DEAD)
 	if Game.hud:
 		Game.hud.show_death(caption, 2.8)
-	get_tree().create_timer(2.8).timeout.connect(func(): Audio.play("music_death", -7.0 if blast else -2.0, 0.0))
+	var tw := create_tween()   # dies with the scene: no such music in the main menu
+	tw.tween_interval(2.8)
+	tw.tween_callback(func(): Audio.play("music_death", -7.0 if blast else -2.0, 0.0))
 
 	# on the ground the body falls after a couple of seconds, in the air right after it lands
 	if _faller == null:

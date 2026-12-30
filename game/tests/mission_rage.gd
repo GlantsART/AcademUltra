@@ -35,6 +35,11 @@ func key(button: MouseButton, pressed: bool) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = button
 	e.pressed = pressed
+	if button == MOUSE_BUTTON_LEFT:   # the tearing asks whether the button is held
+		if pressed:
+			Input.action_press("fire")
+		else:
+			Input.action_release("fire")
 	p._unhandled_input(e)
 
 

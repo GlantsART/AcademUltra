@@ -49,6 +49,8 @@ func click(button: MouseButton, pressed := true) -> void:
 
 
 func _ready() -> void:
+	if load("res://tests/test_exit.gd").players_folder(get_tree()):
+		return
 	seed(5)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
@@ -75,6 +77,7 @@ func run() -> void:
 	await rebind()
 	await in_game()
 	await main_menu()
+	clashes()
 	print("CONTROLS FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)
 
@@ -220,6 +223,33 @@ func in_game() -> void:
 	menu._back()
 	menu._back()
 	await frames(3)
+
+
+## Any key given to any action, many times over: no two actions that exclude each other end up on one key.
+func clashes() -> void:
+	var one := Controls.event_of("k%d" % KEY_SPACE)
+	Controls.reset()
+	Controls.assign("move_forward", one)
+	check(Controls.key("handbrake") != Controls.key("move_forward") and Controls.key("jump") == "W", "forward on Space: the brake is not on it")
+	Controls.reset()
+	Controls.assign("jump", Controls.event_of("k%d" % KEY_W))
+	check(Controls.key("handbrake") != Controls.key("move_forward"), "jump on W: the brake does not meet forward on Space")
+	Controls.reset()
+	check(Controls.refused("handbrake", Controls.event_of("k%d" % KEY_W)) == "move_forward", "the brake cannot take W")
+	check(Controls.refused("handbrake", Controls.event_of("k%d" % KEY_E)) == "", "it may take E")
+	var bad := 0
+	for turn in 3000:
+		var action: String = Controls.ACTIONS.pick_random()[0]
+		var event := Controls._event(Controls.ACTIONS.pick_random()[0]) if randf() < 0.8 else Controls.event_of("k%d" % randi_range(KEY_A, KEY_Z))
+		if Controls.refused(action, event) != "":
+			continue
+		Controls.assign(action, event)
+		for a in Controls.ACTIONS:
+			for b in Controls.ACTIONS:
+				if a[0] < b[0] and Controls.code_of(Controls._event(a[0])) == Controls.code_of(Controls._event(b[0])) and Controls._clash(a[0], b[0]):
+					bad += 1
+	check(bad == 0, "3000 changes, clashes: %d" % bad)
+	Controls.reset()
 
 
 ## In the main menu the settings close to the menu.

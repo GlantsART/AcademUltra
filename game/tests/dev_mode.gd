@@ -18,6 +18,8 @@ func check(ok: bool, what: String) -> void:
 
 
 func _ready() -> void:
+	if load("res://tests/test_exit.gd").players_folder(get_tree()):
+		return
 	seed(12)
 	run.call_deferred()
 

@@ -19,6 +19,7 @@ const RAID_DELAY := 3.4      # seconds from the last gulp to the raid
 const SPAWN_DIST := Vector2(24.0, 44.0)   # from the door
 const SPAWN_ANG := 80.0      # degrees either side of straight out of the door
 const SOBER_TIME := 26.0
+const NEAR_PLAYER := 16.0    # nobody appears closer to him than this when he fights in the street
 const STRAY_AFTER := 14.0     # a raid granny still outside this long after she came is lost...
 const STRAY_R := 14.0         # ...if she is this far from the door: she is put back before the porch
 const DRINK_TIME := 2.4
@@ -161,6 +162,8 @@ func _drink() -> void:
 	_gulps = 0
 	(_kit["cider"] as Node3D).visible = false
 	var p := director.player
+	p.piss.stop()   # takes the guns out again: before they are put away
+	p.hands_busy = true
 	p.weapons.set_holstered(true)
 	Game.hud.set_prompt("")
 	Game.hud.set_objective("Сидр…")
@@ -222,6 +225,7 @@ func _drink_anim(delta: float) -> void:
 		_glass = null
 		(_kit["cider_empty"] as Node3D).visible = true
 		var p := director.player
+		p.hands_busy = false
 		p.weapons.set_holstered(false)
 		p.get_drunk(5.0)
 		Dialogue.play(self, ["bar_dizzy"])
@@ -248,7 +252,7 @@ func _start_raid() -> void:
 ## A raid granny that lost her way round the house (still outside, far from the door, long after she came) is put
 ## back in the street before the porch: the raid must not hang on one granny behind the building.
 func _return_strays() -> void:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := director.elapsed   # stands still in a pause
 	var door: Vector3 = _kit["door_out"]
 	for g in director.grannies:
 		if not is_instance_valid(g) or not g.is_alive() or not g.arena or not g.has_meta("raid_t"):
@@ -259,7 +263,8 @@ func _return_strays() -> void:
 			continue
 		var s := director._snap_nav(door + (_kit["out"] as Vector3) * randf_range(4.0, 7.0)
 			+ (_kit["along"] as Vector3) * randf_range(-3.0, 3.0))
-		if s != Vector3.INF and s.y > -0.5:
+		var pp := director.player.global_position
+		if s != Vector3.INF and s.y > -0.5 and (director.map.in_cellar(pp) or s.distance_to(pp) >= NEAR_PLAYER):
 			g.global_position = s
 			g.velocity = Vector3.ZERO
 			g.set_meta("raid_t", now)
@@ -271,19 +276,21 @@ func _spawn_one(base: float) -> bool:
 	var out: Vector3 = _kit["out"]
 	var from: Vector3 = _kit["door_out"]
 	var t := fposmod(base, TAU) / TAU
-	for attempt in 8:
+	var p0 := director.player.global_position
+	var outside := not director.map.in_cellar(p0)
+	for attempt in 16:
 		var ang := deg_to_rad(lerpf(-SPAWN_ANG, SPAWN_ANG, t) + randf_range(-8.0, 8.0) * (attempt + 1))
 		var p := from + out.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y)
 		if not director.map.in_town(p):
 			t = randf()
 			continue
 		var s := director._snap_nav(p)
-		if s == Vector3.INF or s.y < -0.5:
+		if s == Vector3.INF or s.y < -0.5 or (outside and (s.distance_to(p0) < NEAR_PLAYER or not director.fair_spot(s))):
 			t = randf()
 			continue
 		var g := director.spawn_granny(s)
 		g.arena = true
-		g.set_meta("raid_t", Time.get_ticks_msec() / 1000.0)
+		g.set_meta("raid_t", director.elapsed)
 		var to := from - s
 		g.rotation.y = atan2(to.x, to.z) + PI
 		return true

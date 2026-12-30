@@ -603,13 +603,19 @@ func _input(event:InputEvent) -> void:
 		_key_note.add_theme_color_override("font_color",WARN)
 		return
 	var id := _captured
+	var holder := Controls.refused(id,event)
+	if holder != "":
+		_key_note.text = "На ней «%s», ручнику она не подойдёт. Выбери другую, Esc — отмена." % Controls.title(holder)
+		_key_note.add_theme_color_override("font_color",WARN)
+		return
 	_captured = ""
-	var other := Controls.assign(id,event)
+	var moved := Controls.assign(id,event).map(func(other:String) -> String:
+		return "«%s» теперь на %s" % [Controls.title(other),Controls.key(other)])
 	Prefs.save_controls()
-	if other == "":
+	if moved.is_empty():
 		_show_keys(KEYS_NOTE)
 	else:
-		_show_keys("Клавиша была занята: «%s» теперь на %s." % [Controls.title(other),Controls.key(other)],Palette.ICE)
+		_show_keys("Клавиша была занята: %s." % ", ".join(PackedStringArray(moved)),Palette.ICE)
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")

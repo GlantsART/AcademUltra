@@ -2,6 +2,8 @@ extends Node
 
 ## A key was given to another action: the texts on the screen change.
 signal controls_changed
+## The tutorial was switched on: it starts from the first card.
+signal hints_restarted
 
 const FILE := "user://preferences.cfg"
 const Controls := preload("res://scripts/controls.gd")
@@ -43,6 +45,8 @@ func change(key:String, value:int) -> void:
 	if config.save(FILE) != OK:
 		push_warning("Не удалось записать настройки")
 	apply()
+	if key == "hints" and value == 1:
+		hints_restarted.emit()
 	if key in ["size","full","vsync"]:
 		display()
 

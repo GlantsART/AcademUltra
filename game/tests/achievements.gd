@@ -36,6 +36,8 @@ func snap(shot: String) -> void:
 
 
 func _ready() -> void:
+	if load("res://tests/test_exit.gd").players_folder(get_tree()):
+		return
 	seed(5)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
@@ -537,8 +539,11 @@ func ordinary_game() -> void:
 	kill(2)
 	check(Game.main.has_node("Tutorial") and Achievements.trial, "the developer game: the tutorial is there, the achievements are for a try")
 	check(Achievements.counts == {"kills": 2} and not has("stop") and not has("bulk"), "the try has a list of its own; the kills of the last game do not add up with these")
+	Achievements.toast.queue.clear()
+	Achievements.toast.current = {}
 	d._advance()
-	check(has("stop") and not Achievements.toast.queue.is_empty() or not Achievements.toast.current.is_empty(), "the card comes")
+	check(has("stop") and (not Achievements.toast.queue.is_empty() or not Achievements.toast.current.is_empty()), "the card comes")
+	check(Achievements.toast.layer > 100, "it is over the menus")
 	Achievements.save_file()
 	var file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Achievements.FILE))
 	check(int(file.counts.kills) == 3, "the file is not touched")

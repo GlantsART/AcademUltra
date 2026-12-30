@@ -5,6 +5,8 @@ extends CharacterBody3D
 signal died(cause: String)
 
 var blast_air := false   # thrown up by his own shotgun, not landed yet
+var hands_busy := false  # a glass in them: no stream (mission_bar.gd)
+var _paused_at := 0
 var super_air := false   # flies on a super dash, not landed yet; both at once: the superboost
 
 const WALK := 9.0
@@ -216,6 +218,15 @@ func _ready() -> void:
 
 
 ## Reusable emitters and the slide loop, created once. Nothing is spawned per frame.
+## invulnerable_until is real time: a pause must not eat the protection.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_paused_at = Time.get_ticks_msec()
+	elif what == NOTIFICATION_UNPAUSED and _paused_at > 0:
+		invulnerable_until += (Time.get_ticks_msec() - _paused_at) / 1000.0
+		_paused_at = 0
+
+
 func _make_move_fx() -> void:
 	# hard-fall burst: a patch of ground ahead of the feet, crumbs and dust roll outward and low
 	var slam_chunks := MoveFx.slam_chunks()
@@ -458,7 +469,7 @@ func _physics_process(delta: float) -> void:
 func _act(delta: float, dash_ended: bool) -> void:
 	if rage and controls_enabled and rage.try_grab(_dash_t > 0.0 or dash_ended):
 		return
-	if controls_enabled and Game.is_playing() and Input.is_action_pressed("piss"):
+	if controls_enabled and Game.is_playing() and not hands_busy and Input.is_action_pressed("piss"):
 		piss.advance(delta, _eye_y, camera)
 	else:
 		piss.stop()
@@ -824,6 +835,9 @@ func set_mount(m: Node3D) -> void:
 		piss.stop()   # unholsters: before hiding the guns
 	weapons.visible = m == null
 	velocity = Vector3.ZERO
+	_dash_t = 0.0   # a dash does not go on after the gun is left
+	_dash_super = false
+	_dash_blast = false
 	_sliding = false
 	_slam = false
 	_slide_queued = false
@@ -836,6 +850,7 @@ func set_mount(m: Node3D) -> void:
 
 ## Behind a mounted gun: the body stays at its seat, the view follows the gun (which turns slower than the mouse).
 func _mounted_step(delta: float) -> void:
+	dash_charges = minf(DASH_CHARGES, dash_charges + delta / DASH_REGEN)
 	velocity = Vector3.ZERO
 	global_position = mount.seat_position()
 	_yaw = mount.view_yaw()

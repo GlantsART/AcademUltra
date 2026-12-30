@@ -49,6 +49,7 @@ static func wanted() -> bool:
 func _ready() -> void:
 	seen = Prefs.hints_seen()
 	_build()
+	Prefs.hints_restarted.connect(func() -> void: seen = [])
 	Prefs.controls_changed.connect(func() -> void:
 		if not current.is_empty() and current.id != "off":
 			_show(current))

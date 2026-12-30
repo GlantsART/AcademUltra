@@ -24,7 +24,7 @@ var _text := Label.new()
 
 
 func _ready() -> void:
-	layer = 20   # over the HUD (10)
+	layer = 110   # over the HUD (10) and the menus (100): after a victory the last cards come there
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_card.size = SIZE
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE

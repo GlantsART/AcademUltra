@@ -33,6 +33,7 @@ extends Node
 
 var args := {}
 var frame := 0
+static var _launch_used := false
 var _car_start := Vector3.ZERO
 var _fire_hold := 0
 
@@ -44,10 +45,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ("" if kv[0] == "mission" else "1")   # bare --mission is a mistake
-	# The scene is recreated after a death. Only the first load uses the launch position.
-	if args.has("mission") and not Game.respawn.is_empty():
-		for key in ["mission", "fight", "ride", "rescue", "walkin", "clearraid", "skipintro"]:
+	# The scene is recreated after a death and by the developer menu. Only the first load uses the launch position.
+	if _launch_used:
+		for key in ["mission", "fight", "ride", "rescue", "walkin", "clearraid"]:
 			args.erase(key)
+	_launch_used = true
 	print("DEBUG args: ", args)
 
 
@@ -78,7 +80,7 @@ func _process(_delta: float) -> void:
 		if args.has("novsync"):
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		var started := args.has("mission") and _start_mission(d, p, String(args["mission"]))
-		if not started and (args.has("skipintro") or args.has("stuck")):
+		if not started and d.phase == Director.Phase.INTRO and (args.has("skipintro") or args.has("stuck")):   # not over a checkpoint
 			d.skip_intro()
 		_apply_view(args.get("view", "player"))
 		if args.has("cam"):   # a free camera for screenshots: --cam=x,y,z --look=x,y,z

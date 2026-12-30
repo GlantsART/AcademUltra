@@ -173,6 +173,7 @@ func run() -> void:
 		await wait_frames(1)
 	Input.action_release("piss")
 	check(p.duel == m and not p.controls_enabled and m.stage == Encounter.Stage.RUSH, "full soak triggers rescue")
+	check(not p.weapons.visible, "the guns do not show in the scene with Sonya")
 	var scene := m.rescue
 	var shooter := scene.gunner
 	var kills := Game.kills

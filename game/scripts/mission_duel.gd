@@ -452,6 +452,7 @@ func _finish_step(dt: float, wish: Vector3) -> void:
 
 func _rush() -> void:
 	player.piss.stop()
+	player.weapons.set_holstered(true)   # stop() has taken them out
 	player.controls_enabled = false
 	player.velocity = Vector3.ZERO
 	stage = Stage.RUSH

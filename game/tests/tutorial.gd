@@ -47,6 +47,8 @@ func comes(id: String, ticks := 240) -> bool:
 
 
 func _ready() -> void:
+	if load("res://tests/test_exit.gd").players_folder(get_tree()):
+		return
 	seed(5)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
@@ -171,11 +173,11 @@ func run() -> void:
 	Game.dev = null
 	await phys(3)
 	check(Prefs.values.hints == 0 and not t._card.visible, "past the yards a started tutorial ends")
+	t.seen = ["move", "jump"]
+	Prefs.change("hints", 1)   # in the pause, far along the route
+	await phys(60)
+	check(Prefs.values.hints == 1 and not t._card.visible and Prefs.hints_seen().is_empty(), "switched on past the yards: stays on and waits for a new game")
 	Game.dev = DevMode.new()
 	Game.dev.god = true
-	Prefs.change("hints", 1)
-	t.seen = []
-	await phys(60)
-	check(Prefs.values.hints == 1 and not t._card.visible, "one not started waits for a new game")
 	print("TUTORIAL FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)

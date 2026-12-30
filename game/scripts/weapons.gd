@@ -332,6 +332,7 @@ func _physics_process(delta: float) -> void:
 	var may_shoot := player != null and player.controls_enabled and not player.duel and player.mount == null and not _holstered
 	if not may_shoot:
 		_cancel_inspect(false)
+		_fire_queued = false   # or the shot asked for while loading comes after the minigun
 	_inspect_step(delta)
 	if _reload_queued and _pump_t < 0.0:
 		reload()

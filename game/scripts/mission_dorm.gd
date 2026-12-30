@@ -428,14 +428,15 @@ func interact() -> bool:
 ## of the other block), all the pack from about the same direction.
 func _spawn_one(base: float) -> bool:
 	var t := fposmod(base, TAU) / TAU
-	for attempt in 6:
+	var p0 := director.player.global_position   # he may have left the minigun and walked out to them
+	for attempt in 12:
 		var ang := deg_to_rad(lerpf(SPAWN_ANG.x, SPAWN_ANG.y, t) + randf_range(-6.0, 6.0) * (attempt + 1))
 		var p := _spawn_from + _front.rotated(Vector3.UP, ang) * randf_range(SPAWN_DIST.x, SPAWN_DIST.y)
 		if not director.map.in_town(p):
 			t = randf()
 			continue
 		var s := director._snap_nav(p)
-		if s == Vector3.INF or behind_bus(s) or not _clear_spawn(s):
+		if s == Vector3.INF or behind_bus(s) or not _clear_spawn(s) or s.distance_to(p0) < 16.0 or not director.fair_spot(s):
 			t = randf()
 			continue
 		var g := director.spawn_granny(s)
@@ -828,7 +829,7 @@ func _ildar_dies() -> void:
 		tw.tween_property(head, "rotation", head.rotation + Vector3(-0.6, 0.15, 0.3), 1.2).set_delay(0.3)
 	if arm_r:
 		tw.tween_property(arm_r, "rotation", arm_r.rotation + Vector3(0.45, 0.0, 0.25), 1.4).set_delay(0.5)
-	get_tree().create_timer(2.6).timeout.connect(func():
+	get_tree().create_timer(2.6, false).timeout.connect(func():
 		if is_instance_valid(self):
 			Dialogue.play(self, ["anton_dorm_3"], _done))
 

@@ -280,6 +280,15 @@ func level() -> void:
 	check(came >= d.arena_target - 2, "%d of %d came" % [came, d.arena_target])
 	print("INFO most at once ", peak)
 	d.arena_active = false
+	clear()
+	# nobody dies: the arena stops at its limit
+	d._start_arena(MapBuilder.v3(wp.pos), kills, false)
+	for i in 1500:
+		d._arena_spawn(0.1)
+	var limit := Game.crowd(clampi(6 + kills / 4, 8, 16))
+	check(d.alive_count() <= limit and d.alive_count() >= limit - 3, "never more at once than allowed: %d of %d" % [d.alive_count(), limit])
+	d.arena_active = false
+	clear()
 
 	# behind his back
 	var center := MapBuilder.v3(wp.pos)

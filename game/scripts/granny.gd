@@ -415,7 +415,7 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 				_detach(part, dir * 6.0 + Vector3.UP * 4.0)
 				Audio.play_at("limb_rip", point, 0.0)
 				var stump_parent: Node3D = parts["Torso"] if part.begins_with("Arm") and parts.has("Torso") else model
-				var stump_pos: Vector3 = rest[part].origin if part.begins_with("Leg") else (parts["Torso"].transform.affine_inverse() * rest[part]).origin if parts.has("Torso") else rest[part].origin
+				var stump_pos: Vector3 = rest[part].origin   # of an arm: already in the torso's space (_ready)
 				Effects.blood_spurt(stump_parent, stump_pos, Vector3.DOWN if part.begins_with("Leg") else Vector3(sign(stump_pos.x), -0.3, 0), 2.5)
 				if legs_left() == 0:
 					speed = 1.6

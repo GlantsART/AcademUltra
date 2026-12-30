@@ -56,6 +56,8 @@ var loading: LoadingScreen
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if _test_launch:
+		OS.add_logger(load("res://tests/error_watch.gd").new())
 	var args := OS.get_cmdline_user_args()
 	for arg in args:
 		if arg.begins_with("--difficulty="):

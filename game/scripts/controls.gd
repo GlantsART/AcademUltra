@@ -78,19 +78,35 @@ static func allowed(event: InputEvent) -> bool:
 	return event is InputEventMouseButton and MOUSE.has(event.button_index)
 
 
-## Gives the action a new key. The action that had it gets the old one: its id is returned, "" if the key was free.
-static func assign(action: String, event: InputEvent) -> String:
+## The hand brake cannot take a key of the driving itself: who holds it, "" if it may.
+static func refused(action: String, event: InputEvent) -> String:
+	if action == "handbrake":
+		for row in ACTIONS:
+			if row[0] != action and code_of(_event(row[0])) == code_of(event) and _clash(action, row[0]):
+				return row[0]
+	return ""
+
+
+## Gives the action a new key. Those that had it get the old one; returns the ids of all that changed besides it.
+static func assign(action: String, event: InputEvent) -> Array[String]:
 	var code := code_of(event)
 	var old := code_of(_event(action))
-	var other := ""
-	if code != old:
-		for row in ACTIONS:
-			if row[0] != action and code_of(_event(row[0])) == code and _clash(action, row[0]):
-				other = row[0]
-				_put(other, old)
-				break
+	var changed: Array[String] = []
+	if code == old:
+		return changed
+	for row in ACTIONS:
+		if row[0] != action and code_of(_event(row[0])) == code and _clash(action, row[0]):
+			changed.append(row[0])
+	for other in changed:
+		_put(other, old)
 	_put(action, code)
-	return other
+	# the old key may be the one the hand brake shares with it, and the newcomer drives: the brake goes with the action
+	for row in ACTIONS:
+		if row[0] != "handbrake" and code_of(_event(row[0])) == code_of(_event("handbrake")) and _clash("handbrake", row[0]):
+			_put("handbrake", code)
+			changed.append("handbrake")
+			break
+	return changed
 
 
 ## The hand brake is only for the car: it may share a key with what is done on foot.

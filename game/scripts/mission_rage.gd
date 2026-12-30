@@ -460,6 +460,7 @@ func _begin_pull() -> void:
 
 
 func _pull(dt: float) -> void:
+	dragging = Input.is_action_pressed("fire")   # held before the grab, let go in a pause: no event tells
 	if not dragging:
 		travel = move_toward(travel, 0.0, 3.4*dt)
 	var old := effort
