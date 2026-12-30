@@ -130,6 +130,14 @@ class Builder:
 		return m
 
 
+## The platform and the steps of entrance_6 as solid boxes.
+static func side_stair_boxes() -> Array[AABB]:
+	var out: Array[AABB] = [AABB(Vector3(-1.15, 0, -0.1), Vector3(2.3, 1.44, 1.5))]
+	for k in 7:
+		out.append(AABB(Vector3(1.15 + k * 0.28, 0, -0.1), Vector3(0.28, 1.28 - k * 0.16, 1.2)))
+	return out
+
+
 # ---------------------------------------------------------------- kit pieces
 
 static func mesh(name: String) -> ArrayMesh:

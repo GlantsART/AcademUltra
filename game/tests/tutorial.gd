@@ -144,7 +144,12 @@ func run() -> void:
 	Prefs.save_hints_seen(t.seen)
 	d.wp_index = 2
 	await phys(3)
+	check(Prefs.values.hints == 1 and not t._card.visible, "a developer's jump along the route does not end it")
+	Game.dev = null
+	await phys(3)
 	check(Prefs.values.hints == 0 and not t._card.visible, "past the yards a started tutorial ends")
+	Game.dev = DevMode.new()
+	Game.dev.god = true
 	Prefs.change("hints", 1)
 	t.seen = []
 	await phys(60)

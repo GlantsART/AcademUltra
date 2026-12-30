@@ -1317,6 +1317,7 @@ func _build_details() -> void:
 			groups[name] = []
 		groups[name].append(xf)
 		if kind == 6:   # the rails of the side stair: drawn, no collision (see the loop below)
+			_fill_side_stair(xf)
 			if not groups.has("entrance_6_rail"):
 				groups["entrance_6_rail"] = []
 			groups["entrance_6_rail"].append(xf)
@@ -1334,6 +1335,8 @@ func _build_details() -> void:
 			for xf: Transform3D in groups[name]:
 				high.append_array(xf * mesh.get_faces())
 			continue
+		if name == "entrance_6":
+			continue   # solid boxes instead of faces (_fill_side_stair)
 		if name == "entrance_5" or name.ends_with("_rail"):
 			continue   # No collider over the dorm mission's approach; the wall behind the door stays solid. Rails: none.
 		# Split the kit once per model. Only steps, walls and pillars go into the nav bake.
@@ -1378,6 +1381,23 @@ func _build_details() -> void:
 				_remember_solid(xf, mesh.get_aabb())
 	_add_collider(self, low, Game.LAYER_WORLD | Game.LAYER_NAV, "Porches")
 	_add_collider(self, high, Game.LAYER_WORLD, "CanopiesBalconiesRoofs")
+
+
+## The collision of the high porch. As a shell of faces, like the other entrances, it kept whoever appeared inside;
+## solid boxes push him out, and the search for a free place (Director._body_fits) sees them.
+func _fill_side_stair(xf: Transform3D) -> void:
+	var body := StaticBody3D.new()
+	body.name = "SideStair"
+	body.collision_layer = Game.LAYER_WORLD | Game.LAYER_NAV
+	body.collision_mask = 0
+	for box: AABB in AkademKit.side_stair_boxes():
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		(shape.shape as BoxShape3D).size = box.size
+		shape.position = box.get_center()
+		body.add_child(shape)
+	add_child(body)
+	body.transform = xf
 
 
 # ------------------------------------------------------------ bus stops

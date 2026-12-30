@@ -45,7 +45,7 @@ var _foot: Label
 
 ## Not in tests and debug launches, they have their own things on the screen (--tutorial brings it back).
 static func wanted() -> bool:
-	return Game.ordinary_run() or "--tutorial" in OS.get_cmdline_user_args()
+	return Game.ordinary_run() or Game.trial_run() or "--tutorial" in OS.get_cmdline_user_args()
 
 
 func _ready() -> void:
@@ -150,7 +150,7 @@ func _physics_process(delta: float) -> void:
 				_hide()
 		return
 	var d := Game.director as Director
-	if d and d.wp_index > LAST_WAYPOINT and not seen.is_empty():
+	if d and d.wp_index > LAST_WAYPOINT and not seen.is_empty() and Game.dev == null:   # (a developer jumps along the route)
 		_finish()
 		return
 	if not _on_duty():

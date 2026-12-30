@@ -577,7 +577,7 @@ func _street() -> void:
 	var nw := Vector2(lane.y, -lane.x)
 	_fence_row(nw * 3.63 + lane * 2.70, lane, 5)
 	_fence_row(-nw * 3.42 + lane * 2.75, lane, 10)
-	_fence_row(-nw * 3.42 - lane * 4.85, -lane, 3)
+	_fence_row(-nw * 3.42 - lane * 4.85, -lane, 2)   # a third one would stand on Zhemchuzhnaya street
 	var avenue := Vector2(-0.610, -0.793).normalized()
 	_fence_row(Vector2(-542.5, 127.16) - VESENNY, avenue, 9)
 	_fence_row(Vector2(-535.6, 143.7) - VESENNY, -avenue, 5)

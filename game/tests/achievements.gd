@@ -148,7 +148,7 @@ func skill() -> void:
 	check(has("kills"), "the thousandth")
 
 
-## The card: one at a time, not during a call or the pause.
+## The card: one at a time in the corner, under a call, not during the pause.
 func card() -> void:
 	var toast: CanvasLayer = Achievements.toast
 	check(toast.queue.size() + int(not toast.current.is_empty()) >= 2, "the cards wait in a queue")
@@ -156,10 +156,13 @@ func card() -> void:
 	toast.current = {}
 	Game.hud.show_phone_line("…", "СПЕЦАГЕНТ")
 	toast.push(Achievements.find(&"bulk"))
-	await phys(20)
-	check(not toast._card.visible, "a call: the card waits")
+	await phys(40)
+	var call_box := Rect2(Game.hud._phone.global_position, Game.hud._phone.size)
+	check(toast._card.visible and not call_box.intersects(Rect2(toast._card.position, toast._card.size)), "a call: the card is under it")
+	await snap("toast_call")
 	Game.hud.hide_phone()
 	await phys(60)
+	check(absf(toast._card.position.y - toast.TOP) < 2.0, "the call is over: it goes up to the corner")
 	check(toast._card.visible and toast._title.text == "ОПТОМ ДЕШЕВЛЕ", "the card is on the screen")
 	var view := get_viewport().get_visible_rect().size
 	var rect := Rect2(toast._card.position, toast._card.size)
@@ -355,6 +358,8 @@ func pages() -> void:
 			if width > page.COLUMN - 76.0:
 				check(false, "too long for the page: %s %d" % [a.id, width])
 		await snap("page_full" if full else "page")
+		if not full:
+			await reset_button(menu)
 		menu._back()
 		check(menu.page == null, "back to the menu")
 		menu.free()
@@ -378,6 +383,27 @@ func pages() -> void:
 	check(pause.page != null and get_tree().paused and hud.visible, "from the page back to the pause, not to the game")
 	pause._back()
 	check(not get_tree().paused, "then to the game")
+
+
+func reset_button(menu: Node) -> void:
+	var b := menu.page.find_child("ResetAchievements", true, false) as Button
+	var row := b.get_parent() as Control
+	check(row.get_combined_minimum_size().x <= 960.0, "the buttons fit the card")
+	var before: Dictionary = Achievements.done.duplicate()
+	var numbers: Dictionary = Achievements.counts.duplicate()
+	b.pressed.emit()
+	check(Achievements.done == before, "one press only asks")
+	await get_tree().process_frame
+	await snap("page_reset")
+	await get_tree().create_timer(menu.RESET_TIME + 0.2).timeout
+	b.pressed.emit()
+	check(Achievements.done == before, "too late: it asks again")
+	b.pressed.emit()
+	Achievements.load_file()
+	check(Achievements.done.is_empty() and Achievements.counts.is_empty(), "two presses erase everything, in the file too")
+	b.pressed.emit()
+	Achievements.done = before
+	Achievements.counts = numbers
 
 
 ## The way of the player: a new game from the menu, without "testing". Then the menu, a second game, the developer mode.
@@ -404,7 +430,7 @@ func ordinary_game() -> void:
 	Game.to_menu()
 	await get_tree().scene_changed
 	kills_saved()
-	Prefs.change("hints", 0)
+	Game._test_launch = false
 	Game.new_dev_game()
 	await loaded()
 	d = Game.director
@@ -412,7 +438,29 @@ func ordinary_game() -> void:
 	d.skip_intro()
 	await phys(5)
 	kill(2)
-	check(not Game.main.has_node("Tutorial") and Achievements.counts.get("kills") == 3, "the developer game: no tutorial, nothing counts")
+	check(Game.main.has_node("Tutorial") and Achievements.trial, "the developer game: the tutorial is there, the achievements are for a try")
+	check(Achievements.counts == {"kills": 2} and not has("stop") and not has("bulk"), "the try has a list of its own; the kills of the last game do not add up with these")
+	d._advance()
+	check(has("stop") and not Achievements.toast.queue.is_empty() or not Achievements.toast.current.is_empty(), "the card comes")
+	Achievements.save_file()
+	var file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Achievements.FILE))
+	check(int(file.counts.kills) == 3, "the file is not touched")
+	var pause: Node = MenuScript.new()
+	pause.resume_mode = true
+	add_child(pause)
+	pause._settings()
+	pause._achievements()
+	await phys(3)
+	await snap("page_dev")
+	pause.free()
+	Achievements.reset()
+	Game.to_menu()
+	await get_tree().scene_changed
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(not Achievements.trial and has("stop") and Achievements.counts.get("kills") == 3, "back in the menu: the real list, a reset in the try did not hurt it")
+	Prefs.change("hints", 0)
+	Game._test_launch = true
 	Game._launched_for_work = true
 
 

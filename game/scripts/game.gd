@@ -85,21 +85,25 @@ func add_kill() -> void:
 
 
 ## An ordinary game: not the developer mode, not a launch with parameters, not a test scene. Only this one saves the
-## achievements and shows the tutorial.
+## achievements.
 func ordinary_run() -> bool:
 	return dev == null and not _launched_for_work
 
 
-static func _work_launch() -> bool:
-	if not OS.get_cmdline_user_args().is_empty():
-		return true
+## The developer plays: the achievements and the tutorial work for a try, the achievements are not saved.
+func trial_run() -> bool:
+	return dev != null and not _test_launch
+
+
+static func _is_test() -> bool:
 	for arg in OS.get_cmdline_args():
 		if arg.contains("res://tests/"):
 			return true
 	return false
 
 
-var _launched_for_work := _work_launch()
+var _test_launch := _is_test()
+var _launched_for_work := _test_launch or not OS.get_cmdline_user_args().is_empty()
 
 
 func is_playing() -> bool:
@@ -195,6 +199,7 @@ func reset_run() -> void:
 	kills = 0
 	deaths = 0
 	spared = 0
+	Achievements.run_started()
 	intervention = ""
 	play_time = 0.0
 	skip_intro_next = true

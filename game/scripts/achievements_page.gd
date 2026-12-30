@@ -26,6 +26,9 @@ func _draw() -> void:
 	var rows := ceili(Achievements.LIST.size() / 2.0)
 	for i in Achievements.LIST.size():
 		_row(Achievements.LIST[i], Vector2(floorf(float(i) / rows) * (COLUMN + GAP), (i % rows) * ROW))
+	if Achievements.trial:
+		draw_string(text_font, Vector2(COLUMN + GAP + 14, rows * ROW - 22), "Режим разработчика: пробный список, не сохраняется",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Palette.ICE)
 
 
 func _row(a: Dictionary, at: Vector2) -> void:

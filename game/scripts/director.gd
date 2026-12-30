@@ -163,7 +163,7 @@ func _ready() -> void:
 		player.set_look(saved.yaw)
 		player.controls_enabled = true
 		Game.deaths = int(saved.get("deaths", 0))
-		Game.spared = int(saved.get("spared", -1))
+		Game.spared = int(saved.get("spared", -1 if Game.dev == null else 0))
 		Game.kills = int(saved.kills)
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
@@ -1365,7 +1365,7 @@ func _snap_nav(p: Vector3) -> Vector3:
 			aside.y = c.y + 0.1
 		if not map.in_building(aside, Granny.BODY_RADIUS) and _body_fits(aside):
 			return aside
-	return s
+	return s if map.is_nav_ready else Vector3.INF   # without the navigation s may be deep inside a porch
 
 
 ## Nothing solid where a granny's body would stand. The navmesh lies about half a metre above the ground, so p is at her

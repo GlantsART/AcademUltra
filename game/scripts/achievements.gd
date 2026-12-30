@@ -41,6 +41,9 @@ var done := {}         # id -> unix time
 var counts := {}       # id -> number, for those with "count"
 var testing := false   # tests/achievements.gd: count although it is a test
 var toast: Toast
+## The developer mode: done and counts start empty and are not saved, the real ones wait in _real.
+var trial := false
+var _real := {}
 var _changed := false
 var _save_t := 0.0
 var _kill_times: Array[float] = []
@@ -55,6 +58,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if trial != Game.trial_run():
+		_switch_trial()
 	if _changed:
 		_save_t += delta
 		if _save_t >= SAVE_EVERY:
@@ -73,9 +78,25 @@ static func find(id: StringName) -> Dictionary:
 	return {}
 
 
-## Only the ordinary game counts: no developer mode, no command line parameters, no test scenes.
+func _switch_trial() -> void:
+	if not trial:
+		if _changed:
+			save_file()
+		_real = {"done": done, "counts": counts}
+		done = {}
+		counts = {}
+	else:
+		done = _real.done
+		counts = _real.counts
+		toast.queue.clear()
+		toast.current = {}
+	trial = not trial
+	_changed = false
+
+
+## The ordinary game counts, the developer mode for a try; no command line parameters, no test scenes.
 func counting() -> bool:
-	return testing or (Game.ordinary_run() and Game.main != null and get_tree().current_scene == Game.main)
+	return testing or ((Game.ordinary_run() or trial) and Game.main != null and get_tree().current_scene == Game.main)
 
 
 func unlock(id: StringName) -> void:
@@ -104,6 +125,12 @@ func _count(id: StringName) -> void:
 		unlock(id)
 
 
+## A new game or a retry after a death: the clock goes back, the kills of the last seconds must not meet the new ones.
+func run_started() -> void:
+	_kill_times.clear()
+	_bus_kills = 0
+
+
 ## Every credited kill, whatever did it.
 func granny_killed() -> void:
 	if not counting():
@@ -115,7 +142,7 @@ func granny_killed() -> void:
 	if p.blast_air and p.vehicle == null:
 		unlock(&"blast")
 	_kill_times.append(Game.play_time)
-	while Game.play_time - _kill_times[0] > BULK_TIME or Game.play_time < _kill_times[0]:   # (the clock of a new run)
+	while Game.play_time - _kill_times[0] > BULK_TIME:
 		_kill_times.pop_front()
 	if _kill_times.size() >= BULK_KILLS:
 		unlock(&"bulk")
@@ -181,6 +208,16 @@ func escaped() -> void:
 
 # ------------------------------------------------------------------ the file
 
+## The button of the page: everything from the beginning.
+func reset() -> void:
+	done = {}
+	counts = {}
+	run_started()
+	toast.queue.clear()
+	toast.current = {}
+	save_file()
+
+
 func load_file() -> void:
 	done = {}
 	counts = {}
@@ -202,6 +239,8 @@ func load_file() -> void:
 func save_file() -> void:
 	_changed = false
 	_save_t = 0.0
+	if trial:
+		return
 	var file := FileAccess.open(FILE + ".tmp", FileAccess.WRITE)
 	if file == null:
 		push_warning("Не удалось сохранить достижения")

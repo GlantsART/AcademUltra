@@ -271,7 +271,8 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	b.mouse_entered.connect(b.grab_focus.bind(true))
-	b.pressed.connect(fn)
+	if fn.is_valid():
+		b.pressed.connect(fn)
 	parent.add_child(b)
 	return b
 
@@ -398,7 +399,7 @@ func _mound(upper: PackedVector2Array, lower: PackedVector2Array) -> PackedVecto
 		poly.append(lower[i])
 	return poly
 
-func _footer(box:VBoxContainer) -> void:
+func _footer(box:VBoxContainer) -> HBoxContainer:
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(gap)
@@ -414,6 +415,7 @@ func _footer(box:VBoxContainer) -> void:
 		(row.get_child(0) as Button).grab_focus(true)
 	else:
 		_action(row,"НАЗАД   /   ESC",_back).grab_focus(true)
+	return row
 
 func _home() -> void:
 	Game.to_menu()
@@ -434,8 +436,41 @@ func _achievements() -> void:
 	# wider than the column of the settings: two columns of rows
 	box.position.x = 80
 	box.size.x = 960
-	box.add_child(AchievementsPage.new(headline))
-	_footer(box)
+	var list := AchievementsPage.new(headline)
+	box.add_child(list)
+	_reset_button(_footer(box),func() -> void:
+		total.text = "0 из %d" % Achievements.LIST.size()
+		list.queue_redraw())
+
+## The first press only asks; the second one within RESET_TIME erases.
+const RESET_TIME := 4.0
+func _reset_button(row:HBoxContainer,on_reset:Callable) -> void:
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+	var b := _action(row,"СБРОСИТЬ ДОСТИЖЕНИЯ",Callable())
+	b.name = "ResetAchievements"
+	b.custom_minimum_size.x = 420
+	var label := b.get_child(1) as Label
+	label.add_theme_font_size_override("font_size",22)
+	var asked := [0]   # msec of the first press, 0: not asked
+	b.pressed.connect(func() -> void:
+		if asked[0] > 0:
+			asked[0] = 0
+			Achievements.reset()
+			on_reset.call()
+			label.text = "ДОСТИЖЕНИЯ СБРОШЕНЫ"
+			label.remove_theme_color_override("font_color")
+			return
+		var now := Time.get_ticks_msec()
+		asked[0] = now
+		label.text = "ТОЧНО? НАЖМИ ЕЩЁ РАЗ"
+		label.add_theme_color_override("font_color",Color("ff8a7a"))
+		get_tree().create_timer(RESET_TIME).timeout.connect(func() -> void:
+			if is_instance_valid(label) and asked[0] == now:
+				asked[0] = 0
+				label.text = "СБРОСИТЬ ДОСТИЖЕНИЯ"
+				label.remove_theme_color_override("font_color")))
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")
