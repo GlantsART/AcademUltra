@@ -200,7 +200,6 @@ func level() -> void:
 	check(p.dash_charges == float(Player.DASH_CHARGES), "endless dash: full on the scooter too")
 	Game.dev.endless_dash = false
 	# he stands still and mortal for some seconds: no stray granny may come and kill him
-	Game.dev.random_spawns = false
 	d.dev_clear_random()
 	await endless_ammo()
 	# random grannies off: no ambient, avenue or ride spawns
