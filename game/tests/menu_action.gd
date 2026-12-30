@@ -38,6 +38,40 @@ func _shot(label: String) -> void:
 	var area := Rect2i(screenshot.get_width()/2,0,screenshot.get_width()/2,screenshot.get_height())
 	screenshot.get_region(area).save_png(ProjectSettings.globalize_path("res://../build/volume_"+label+".png"))
 
+func _point(at: Vector2) -> void:
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	get_viewport().push_input(move,true)
+
+## The buttons freeze under the mouse or when the arrow keys reach them, never on their own.
+func _hover_checks() -> void:
+	await _reset()
+	_point(Vector2(2,2))
+	await _step(40)
+	_check(Array(menu.frost).max() == 0.0,"Nothing is frozen when the menu opens")
+	var settings: Button = menu._buttons[2]
+	_point(settings.get_global_rect().get_center())
+	await _step(40)
+	_check(menu.frost[2] == 1.0 and menu.frost[0] == 0.0,"The button under the mouse freezes")
+	_point(Vector2(2,2))
+	await _step(40)
+	_check(Array(menu.frost).max() == 0.0,"It thaws when the mouse leaves")
+	for pressed in [true,false]:
+		var key := InputEventAction.new()
+		key.action = "ui_down"
+		key.pressed = pressed
+		get_viewport().push_input(key)
+	await _step(40)
+	_check(menu.frost[3] == 1.0 and menu.frost[2] == 0.0,"The arrow keys freeze the button they reach")
+	menu._settings()
+	await _step(40)
+	_check(Array(menu.frost).max() == 0.0,"Nothing is frozen under a panel")
+	for b: Button in menu.page.find_children("*","Button",true,false):
+		for body in b.get_children():
+			if body is ColorRect and body.material:
+				_check(body.material.get_shader_parameter("frost") == 0.0,"A panel opens with thawed buttons")
+	menu._back()
+
 func _ready() -> void:
 	seed(42)
 	_check(Audio.get_stream("sword_slash") != null,"Sword sound")
@@ -121,5 +155,6 @@ func _ready() -> void:
 	_check(poster.bodies.all(func(b): return b.released and not b.freeze),"All pieces simulated")
 	await _step(240)
 	await _shot("triple")
+	await _hover_checks()
 	print("Menu poster: ", "FAIL" if failed else "OK")
 	await preload("res://tests/test_exit.gd").quit(get_tree(),int(failed),null)

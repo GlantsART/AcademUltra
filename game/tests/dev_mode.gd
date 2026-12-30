@@ -122,6 +122,8 @@ func level() -> void:
 	d = Game.director
 	p = Game.player
 	check(teleport_enabled(1), "the teleport works during the phone call")
+	# Keep roaming enemies out of the flight and ammo checks.
+	Game.dev.random_spawns = false
 	d.skip_intro()
 	await frames(3)
 	check(Game.state == Game.State.PLAY, "the intro is skipped")
@@ -202,7 +204,6 @@ func level() -> void:
 	d.dev_clear_random()
 	await endless_ammo()
 	# random grannies off: no ambient, avenue or ride spawns
-	Game.dev.random_spawns = false
 	var before := d.grannies.size()
 	d._ambient_spawn(100.0)
 	d._avenue_spawn(100.0)

@@ -359,6 +359,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_weapon_commands.append(weapons.switch_to.bind(posmod(weapons.current + step, weapons.models.size())))
 		if event.is_action_pressed("reload"):
 			_weapon_commands.append(weapons.reload)
+		if event.is_action_pressed("inspect"):
+			_weapon_commands.append(weapons.inspect)
 
 
 func _physics_process(delta: float) -> void:

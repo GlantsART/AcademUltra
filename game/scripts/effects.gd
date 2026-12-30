@@ -13,6 +13,17 @@ const PISS_MAX_DEPTH := 0.24
 const PISS_MAX_GROWTH := 3.0
 const PISS_GROW_TIME := 9.0
 const PISS_META := &"piss"  # serial of the puddle living in a decal, removed when the pool reuses it
+# Marks: bullet and pellet holes. Own pool and own random stream (see bullet_mark).
+const MAX_MARKS := 220
+const MARK_BULLET := 0
+const MARK_PELLET := 1
+const MARK_VARIANTS := 3
+const MARK_DEPTH := 0.8         # decal box depth along the normal (m): the visible trunks and car bodies stand up to ~0.3 m out of or behind
+                                # their colliders; what faces away from the hit is left out by normal_fade
+const MARK_LIFT := 0.0          # box centre above the hit point along the normal
+const MARK_FADE_BEGIN := 35.0   # from this distance (m) a mark fades; gone 10 m further
+const BULLET_SIZE := 0.2        # decal width of a bullet hole (m): the hole itself is ~6 cm, seen from 5-10 m
+const PELLET_SIZE := 0.09       # a pellet: the hole is ~3.5 cm
 
 static var root: Node3D
 static var _decals: Array[Decal] = []
@@ -22,6 +33,10 @@ static var _splat_textures: Array[Texture2D] = []
 static var _piss_texture: Texture2D
 static var _piss_serial := 0
 static var _blood_mesh: BoxMesh
+static var _marks: Array[Decal] = []
+static var _mark_next := 0
+static var _mark_tex: Array = []   # [snow 0/1][kind][variant] -> Texture2D
+static var _mark_rng := RandomNumberGenerator.new()
 # Small fixed pools for impacts and blood (reuse impact nodes and meshes across shots).
 const POOL_PUFF := 12
 const POOL_SPARK := 12
@@ -119,6 +134,11 @@ static func reset(new_root: Node3D) -> void:
 	root = new_root
 	_decals.clear()
 	_next_decal = 0
+	_marks.clear()
+	_mark_next = 0
+	_mark_rng.randomize()
+	if _mark_tex.is_empty():
+		_build_marks()
 	if _splat_textures.is_empty():
 		for i in 5:
 			_splat_textures.append(_make_splat(i))
@@ -395,6 +415,136 @@ static func _place_splat(at: Vector3, size: float, depth: float, texture: Textur
 	d.upper_fade = 0.2
 	d.lower_fade = 0.3
 	return d
+
+
+## Marks: a bullet or pellet hole on the surface that was hit. Own pool and own random
+## stream (never randf: the game's random sequence stays the same). Still geometry takes them, and a car
+## (LAYER_VEHICLE) too: a moving car's body carries its marks along. What the getaway car can knock down (fences, bus
+## stops) keeps them on its own collision shape (`shape`: its index in the ray's result) and takes them away with it.
+## People, guns in hand, debris and the map's boundary take none.
+
+## One bullet, or one pellet of a shot, at `point`. The hole turns by a random angle around the normal.
+static func bullet_mark(point: Vector3, normal: Vector3, collider: Object, pellet := false, shape := -1) -> void:
+	var n := normal.normalized()
+	var t := _any_tangent(n).rotated(n, _mark_rng.randf() * TAU)
+	var size := PELLET_SIZE if pellet else BULLET_SIZE
+	_place_mark(point, n, collider, MARK_PELLET if pellet else MARK_BULLET, t, Vector2(size, size), shape)
+
+
+static func _any_tangent(n: Vector3) -> Vector3:
+	var t := n.cross(Vector3.UP)
+	if t.length() < 0.01:
+		t = n.cross(Vector3.RIGHT)
+	return t.normalized()
+
+
+## `tangent` is the decal's X axis (perpendicular to `n`), `size` is (X, Z) in metres.
+static func _place_mark(point: Vector3, n: Vector3, collider: Object, kind: int, tangent: Vector3, size: Vector2, shape: int) -> void:
+	var col := collider as CollisionObject3D
+	if not is_instance_valid(root) or _mark_tex.is_empty() or col == null:
+		return
+	if col.collision_layer & (Game.LAYER_ENEMY | Game.LAYER_HITBOX | Game.LAYER_PLAYER | Game.LAYER_DEBRIS):
+		return
+	var akadem := Game.map as AkademMap
+	if akadem and akadem.world and akadem.world.boundary_body == col:
+		return
+	var map := Game.map as MapBuilder
+	var snow := point.y < 0.15 and n.y > 0.7 and not (map and map.in_cellar(point))
+	var texs: Array = _mark_tex[1 if snow else 0][kind]
+	var parent: Node3D = root
+	var cull := 1 | BarSet.VIS_IN
+	if col.collision_layer & Game.LAYER_VEHICLE:
+		cull |= Models.MOVING
+		if col is RigidBody3D or col is AnimatableBody3D:
+			parent = col
+	elif col.collision_layer & Game.LAYER_BREAKABLE:
+		if shape < 0:
+			return
+		parent = col.shape_owner_get_owner(col.shape_find_owner(shape)) as Node3D
+		if parent == null:
+			return
+	var d: Decal
+	if _marks.size() < MAX_MARKS:
+		d = Decal.new()
+		_marks.append(d)
+		parent.add_child(d)
+	else:
+		var i := _mark_next
+		_mark_next = (_mark_next + 1) % MAX_MARKS
+		d = _marks[i]
+		if not is_instance_valid(d):   # its body was freed, the decal went with it
+			d = Decal.new()
+			_marks[i] = d
+			parent.add_child(d)
+		elif d.get_parent() != parent:
+			d.reparent(parent, false)
+	d.texture_albedo = texs[_mark_rng.randi() % texs.size()]
+	d.size = Vector3(size.x, MARK_DEPTH, size.y)
+	d.cull_mask = cull
+	d.normal_fade = 0.35   # less on round trunks than on a corner
+	# the surface can sit close to either edge of the box: fade only a little at both
+	d.upper_fade = 0.05
+	d.lower_fade = 0.05
+	d.distance_fade_enabled = true
+	d.distance_fade_begin = MARK_FADE_BEGIN
+	d.distance_fade_length = 10.0
+	var x := tangent.normalized()
+	d.global_transform = Transform3D(Basis(x, n, x.cross(n)), point + n * MARK_LIFT)
+
+
+## Textures are painted once (the first level load) and kept in static memory.
+static func _build_marks() -> void:
+	_mark_tex = []
+	for snow in 2:
+		var kinds := []
+		for kind in 2:
+			var list := []
+			for v in MARK_VARIANTS:
+				var rng := RandomNumberGenerator.new()
+				rng.seed = 7000 + snow * 1000 + kind * 100 + v
+				var img := _paint_hole(0.4, 0.1, 0, snow == 1, rng) if kind == MARK_PELLET else _paint_hole(0.3, 0.12, 2, snow == 1, rng)
+				list.append(ImageTexture.create_from_image(img))
+			kinds.append(list)
+		_mark_tex.append(kinds)
+
+
+## Round hole (texture radius 1 = half the decal): dark core with a jagged edge, a chipped light rim and
+## `cracks` short cracks. On snow: a bluish dent with a pale edge, no chips.
+static func _paint_hole(hole: float, chip: float, cracks: int, snow: bool, rng: RandomNumberGenerator) -> Image:
+	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var core := Color(0.16, 0.20, 0.29) if snow else Color(0.03, 0.028, 0.026)
+	var rim := Color(0.82, 0.88, 0.97) if snow else Color(0.72, 0.68, 0.62)
+	var p0 := rng.randf() * TAU
+	var p1 := rng.randf() * TAU
+	var p2 := rng.randf() * TAU
+	var ca: Array[float] = []
+	var cl: Array[float] = []
+	for i in cracks:
+		ca.append(rng.randf() * TAU)
+		cl.append(rng.randf_range(0.42, 0.6))
+	for y in range(8, 120):
+		var v := (y + 0.5) / 64.0 - 1.0
+		for x in range(8, 120):
+			var u := (x + 0.5) / 64.0 - 1.0
+			var r := sqrt(u * u + v * v)
+			if r > 0.62:
+				continue
+			var a := atan2(v, u)
+			var rr := hole * (1.0 + 0.13 * sin(3.0 * a + p0) + 0.08 * sin(7.0 * a + p1) + 0.05 * sin(13.0 * a + p2))
+			var rw := chip * (0.45 + 0.55 * absf(sin(5.0 * a + p1)))
+			if r < rr:
+				img.set_pixel(x, y, Color(core.r, core.g, core.b, 0.95))
+			elif r < rr + rw:
+				img.set_pixel(x, y, Color(rim.r, rim.g, rim.b, 0.8 * (1.0 - (r - rr) / rw)))
+			else:
+				for i in cracks:
+					var da := fposmod(a - ca[i] + PI, TAU) - PI
+					if r < cl[i] and absf(da) * r < 0.03 * (1.0 - r / cl[i]) + 0.003:
+						img.set_pixel(x, y, Color(core.r, core.g, core.b, 0.8))
+						break
+	img.generate_mipmaps()
+	return img
 
 
 static func snow_puff(pos: Vector3, normal: Vector3) -> void:

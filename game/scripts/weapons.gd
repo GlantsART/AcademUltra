@@ -7,8 +7,10 @@ signal ammo_changed(weapon_name: String, mag: int, mag_size: int, reloading: boo
 const VIEW_SHADER := preload("res://scripts/viewmodel.gdshader")
 const FLASH_SHADER := preload("res://scripts/flash.gdshader")
 const Rig := preload("res://scripts/reload_rig.gd")
+const Poses := preload("res://scripts/inspect_rig.gd")
 const Special := preload("res://scripts/raid_weapon.gd")
 const SPECIAL_SLOT := 2
+const BLEND := 0.12          # s: the gun catches up with its usual pose after a reload interrupts an inspection
 var special: Special
 
 ## "reload" of the shotgun is for one hand, on the scooter; with both hands it is loaded by the cartridge (Rig).
@@ -58,7 +60,16 @@ var _shells_stop := false    # a shot interrupts the loading
 var _fire_queued := false    # and is fired as soon as the hand is back
 var _reload_queued := false  # R during the pump stroke: reload right after it
 var _reload_sounds := 0      # sounds of the AK reload already played
-var _endless := false         # the developer's endless ammo, as last seen
+var _endless := false        # the developer's endless ammo, as last seen
+# inspection (T): its time, the next sound of it, and the pose it leaves when a reload interrupts it
+var _inspect_t := -1.0
+var _inspect_ev := 0
+var _inspect_out := 0.0
+var _pose_prev := Transform3D.IDENTITY
+var _hand_prev := Transform3D.IDENTITY
+var _pose_idx := -1
+var _elbows_in := 0.0  # how far an inspection has the elbows drawn in (0 at rest)
+var _sleeve_k := 0.0   # how far the right arm of a gun is aimed at the elbow (0 at rest, 1 in use)
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
@@ -99,8 +110,21 @@ func _ready() -> void:
 			muzzle.position = Vector3(0, 0.06, -0.75)
 			m.add_child(muzzle)
 		info["muzzle"] = muzzle
+		# the right arm, when the model has one: the elbow at rest is where the sleeve's own axis
+		# points from the wrist, as Rig._init does for the left arm; the arm is aimed at it (_aim_sleeve)
+		var sr := Models.find_prefix(m, "Sleeve_R")
+		if sr:
+			var rest_m := Transform3D(Basis.from_scale(Vector3.ONE * Poses.SCALE), d["offset"])
+			var wrist := rest_m * sr.transform.origin
+			info["sleeve_r"] = sr
+			info["sleeve_rest"] = sr.transform
+			info["wrist_rest"] = wrist
+			# the arm is as long as its mesh, so the cut end of the sleeve sits at the elbow, out of the frame
+			var arm_len: float = (sr as MeshInstance3D).get_aabb().end.z if sr is MeshInstance3D else Rig.FOREARM
+			info["elbow_rest"] = wrist + (rest_m.basis.orthonormalized() * sr.transform.basis.z).normalized() * arm_len * Poses.SCALE
 		_parts.append(info)
 		_rigs.append(Rig.new(m))
+		info["elbow_l"] = _rigs[-1]._elbow
 	models[current].visible = true
 
 	_flash = MeshInstance3D.new()
@@ -153,6 +177,7 @@ func def() -> Dictionary:
 func _cancel_animation() -> void:
 	if current == SPECIAL_SLOT:
 		special.stop()
+	_cancel_inspect(false)
 	_reload_t = -1.0
 	_pump_t = -1.0
 	_fire_queued = false
@@ -204,6 +229,8 @@ func equip_special(item: int) -> void:
 ## The left hand goes to the handlebar (on) or back to the pump (off); the shotgun comes out if the AK was in hand.
 func set_one_handed(on: bool) -> void:
 	one_handed = on
+	if on:
+		_cancel_inspect(false)
 	if on and current != 0:
 		_cancel_animation()
 		models[current].visible = false
@@ -234,6 +261,7 @@ func reload() -> void:
 	if _pump_t >= 0.0:
 		_reload_queued = true
 		return
+	_cancel_inspect(true)   # a reload of a half-empty gun ends the inspection; a full one does not
 	_reload_queued = false
 	_fire_queued = false
 	_reload_t = 0.0
@@ -302,6 +330,9 @@ func _physics_process(delta: float) -> void:
 	var d := def()
 
 	var may_shoot := player != null and player.controls_enabled and not player.duel and player.mount == null and not _holstered
+	if not may_shoot:
+		_cancel_inspect(false)
+	_inspect_step(delta)
 	if _reload_queued and _pump_t < 0.0:
 		reload()
 	if _reload_t >= 0.0:
@@ -396,6 +427,7 @@ func draw_reaction_shotgun() -> void:
 ## Aimed by the mission after a close grab. Reuse the normal weapon animation,
 ## report and ammunition without triggering movement from a downward shot.
 func fire_reaction_shot(g: Granny, point: Vector3) -> void:
+	_cancel_inspect(false)
 	var muzzle := _shot_effects(def())
 	var dir := player.camera.global_position.direction_to(point)
 	Effects.tracer(muzzle, point)
@@ -433,6 +465,10 @@ func _fire() -> void:
 	var d := def()
 	var wid := String(d["id"])
 	var trace := _first_shot_begin(wid)
+	if _inspect_t >= 0.0 or _inspect_out > 0.0:   # the shot comes out of the usual pose, the flash at the muzzle
+		_cancel_inspect(false)
+		_inspect_out = 0.0
+		_animate(0.0)
 	var muzzle := _shot_effects(d)
 	if trace and OS.is_stdout_verbose():
 		_first_shot_log("pre_rays", wid)
@@ -474,10 +510,15 @@ func _fire() -> void:
 					pushes[gid][1] += 1
 					pushes[gid][2] += dir
 			else:
+				Effects.bullet_mark(res.position, res.normal, col, d["id"] == "shotgun", res.shape)
 				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)
+		# cars that drive do not stop the bullets, but they keep the holes
+		var car := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, end, Game.LAYER_VEHICLE))
+		if car:
+			Effects.bullet_mark(car.position, car.normal, car.collider, d["id"] == "shotgun")
 		if d["id"] == "ak74" or i % 3 == 0:
 			Effects.tracer(muzzle, end)
 	if trace and OS.is_stdout_verbose():
@@ -544,7 +585,89 @@ static func blast_impulse(aim: Vector3) -> Vector3:
 	return Vector3(away.x * uh.y, uh.x, away.z * uh.y)
 
 
-func _reset_parts() -> void:
+# ------------------------------------------------------------------ inspection
+
+## T: looks the gun over. Only when it is ready and nothing else is going on; a second T does not restart it.
+func inspect() -> void:
+	if _inspect_t >= 0.0 or _holstered or one_handed or current == SPECIAL_SLOT:
+		return
+	if _reload_t >= 0.0 or _switch_t > 0.0 or _pump_t >= 0.0:
+		return
+	if player == null or not player.controls_enabled or player.duel != null or player.mount != null:
+		return
+	_inspect_t = 0.0
+	_inspect_ev = 0
+	_inspect_out = 0.0
+
+
+func _inspect_step(delta: float) -> void:
+	if _inspect_t < 0.0:
+		return
+	_inspect_t += delta
+	var ev: Array = Poses.events(current)
+	while _inspect_ev < ev.size() and _inspect_t >= float(ev[_inspect_ev][0]):
+		Audio.play(String(ev[_inspect_ev][1]), float(ev[_inspect_ev][2]), 0.03)
+		_inspect_ev += 1
+	if _inspect_t >= Poses.duration(current):
+		_inspect_t = -1.0
+		_reset_parts()
+
+
+## Ends the inspection. blend: the gun's pose on screen is kept and caught up with over BLEND (a reload).
+func _cancel_inspect(blend: bool) -> void:
+	if _inspect_t < 0.0 and (blend or _inspect_out <= 0.0):
+		return
+	_inspect_t = -1.0
+	_inspect_out = BLEND if blend else 0.0
+	if blend and current < models.size():
+		_pose_prev = models[current].transform
+		_pose_idx = current
+		var rig: Rig = _rigs[current] if current < _rigs.size() else null
+		if rig and rig.hand:
+			_hand_prev = rig.hand.transform
+	_reset_parts(blend)
+
+
+## The guns during an inspection: the gun's delta on its pose, the left hand and the parts through the rig.
+func _apply_inspect(m: Node3D, rig: Rig, info: Dictionary) -> void:
+	if _inspect_t < 0.0 or rig == null:
+		return
+	var t := _inspect_t + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
+	var dl: Transform3D = Poses.gun_delta(current, t)
+	m.transform = Transform3D(m.transform.basis * dl.basis, m.transform.origin + dl.origin)
+	if rig.hand == null:
+		return
+	# the elbows come up to the eyes with the gun and go back with it
+	_elbows_in = smoothstep(0.0, 0.45, t) * (1.0 - smoothstep(-0.55, 0.0, t - Poses.duration(current)))
+	rig._elbow = (info["elbow_l"] as Vector3).lerp(Poses.ELBOW_L, _elbows_in)
+	if current == 0:
+		# the hand lags the gun a little and travels with the pump
+		var ht := maxf(t - Poses.HAND_LAG, 0.0)
+		rig._track(ht, Poses.shotgun_hand(rig._rest, Poses.pump(t)))
+		if info.has("pump"):
+			info["pump"].position = info["pump_rest"] + Vector3(0, 0, Poses.pump(t))
+	else:
+		var eye: Transform3D = m.transform.affine_inverse() * Poses.eye_view()
+		var rows := Poses.ak_rows(rig, eye)
+		rig.item.transform = Rig._path(t, rows[1])
+		if rig.top_round:
+			rig.top_round.visible = mags[current] > 0
+		rig._track(t, rows[0])
+
+
+## The gun's pose catches up with the one it should have (see BLEND).
+func _blend_out(m: Node3D, rig: Rig) -> void:
+	if _inspect_out <= 0.0 or _pose_idx != current:
+		return
+	var k := smoothstep(0.0, 1.0, 1.0 - _inspect_out / BLEND)
+	m.transform = _pose_prev.interpolate_with(m.transform, k)
+	if rig and rig.hand:
+		rig._place(_hand_prev.interpolate_with(rig.hand.transform, k), rig._fingers)   # the sleeve goes along
+
+
+# ------------------------------------------------------------------ the pose
+
+func _reset_parts(keep_elbows := false) -> void:
 	var info: Dictionary = _parts[current]
 	if info.has("pump"):
 		info["pump"].position = info["pump_rest"]
@@ -552,6 +675,9 @@ func _reset_parts() -> void:
 		info["mag"].position = info["mag_rest"]
 		info["mag"].visible = true
 	if current < _rigs.size():
+		if not keep_elbows:
+			_elbows_in = 0.0
+			_rigs[current]._elbow = info["elbow_l"]
 		_rigs[current].reset()
 
 
@@ -567,10 +693,15 @@ func _animate(delta: float) -> void:
 	var d := def()
 	var info: Dictionary = _parts[current]
 	_kick = lerpf(_kick, 0.0, delta * 14.0)
+	var blend_left := _inspect_out
+	_inspect_out = maxf(_inspect_out - delta, 0.0)
 	# from scratch every frame: the offsets below must not pile up between two physics steps
 	m.position = (d["offset"] as Vector3) + _drift + Vector3(0, 0, _kick)
 	var rot := Vector3(_kick * 2.2, 0, 0)
 	var rig: Rig = _rigs[current] if current < _rigs.size() else null
+	if rig and _inspect_t < 0.0 and blend_left > 0.0:
+		_elbows_in *= _inspect_out / blend_left
+		rig._elbow = (info["elbow_l"] as Vector3).lerp(Poses.ELBOW_L, _elbows_in)
 
 	# switching: weapon comes up from below
 	if _switch_t > 0.0:
@@ -595,8 +726,30 @@ func _animate(delta: float) -> void:
 		m.rotation = rot
 		if rig:
 			rig.hold(info["pump"].position - info["pump_rest"] if info.has("pump") else Vector3.ZERO)
+	else:
+		_reload_pose(m, rig, rot)
+	_apply_inspect(m, rig, info)
+	_blend_out(m, rig)
+	_aim_sleeve(m, info, delta)
+
+
+## The right arm of a gun: the model's own at rest; in an inspection, a reload or a draw it is aimed at the elbow.
+func _aim_sleeve(m: Node3D, info: Dictionary, delta: float) -> void:
+	if not info.has("sleeve_r"):
 		return
-	# the logic runs in physics steps, the hand is drawn in between them
+	var sleeve: Node3D = info["sleeve_r"]
+	var busy := _inspect_t >= 0.0 or _inspect_out > 0.0 or _reload_t >= 0.0 or _pump_t >= 0.0 or _switch_t > 0.0
+	_sleeve_k = move_toward(_sleeve_k, 1.0 if busy else 0.0, delta * 4.0)
+	var rest: Transform3D = info["sleeve_rest"]
+	var elbow: Vector3 = (info["elbow_rest"] as Vector3).lerp(Poses.ELBOW_R, _elbows_in) \
+		+ (m.transform * rest.origin - info["wrist_rest"]) * Rig.ELBOW_FOLLOW
+	var aim := Poses.arm_in(m.transform, rest.origin, elbow, rest)
+	sleeve.transform = rest.interpolate_with(aim, smoothstep(0.0, 1.0, _sleeve_k))
+
+
+## The gun while it is being loaded: the logic runs in physics steps, the hand is drawn in between them.
+func _reload_pose(m: Node3D, rig: Rig, rot: Vector3) -> void:
+	var info: Dictionary = _parts[current]
 	var t := _reload_t + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
 	if _by_shell():
 		var back := 0.0

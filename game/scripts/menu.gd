@@ -3,8 +3,9 @@ extends CanvasLayer
 const ART := preload("res://assets/ui/menu.png")
 const SIZE := Vector2(1672,941)
 const TITLES := ["Начать игру","Продолжить игру","Настройки","О разработчиках","Выйти"]
-const RED := Color("ed1622")
-const INK := Color("111119")
+const Palette := preload("res://scripts/menu_palette.gd")
+const Decor := preload("res://scripts/menu_decor.gd")
+const INK := Palette.INK
 var stage := Control.new()
 var page:Control
 var focus:Button
@@ -14,6 +15,11 @@ const DevMenu := preload("res://scripts/dev_menu.gd")
 var action:Poster
 var paint := ShaderMaterial.new()
 var headline := FontVariation.new()
+## Freeze of the five title buttons (0 thawed .. 1 frozen), read by menu.gdshader.
+var frost := PackedFloat32Array([0,0,0,0,0])
+var _buttons: Array[Button] = []
+var _decor: Array = []
+var _black: ColorRect
 
 ## The command line level starts on the first menu visit of this launch only: after a victory the menu must show.
 static var _launch_level_done := false
@@ -41,10 +47,11 @@ func _ready() -> void:
 		get_viewport().size_changed.connect(_resize)
 		_resize()
 		return
-	var black := ColorRect.new()
-	black.color = Color.BLACK
-	add_child(black)
-	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	get_viewport().msaa_2d = Viewport.MSAA_4X   # smooth edges of the drawn decorations, in the menu only
+	# the bars beside the 16:9 stage: the colour of the poster's own edge
+	_black = ColorRect.new()
+	_black.color = Color("0d0d12")
+	add_child(_black)
 	add_child(stage)
 	stage.clip_contents = true
 	stage.size = SIZE
@@ -57,12 +64,19 @@ func _ready() -> void:
 	var can_continue := not Game.checkpoint().is_empty()
 	paint.shader = preload("res://scripts/menu.gdshader")
 	paint.set_shader_parameter("yard",preload("res://assets/ui/menu_yard.png"))
-	paint.set_shader_parameter("hovered",-1)
+	paint.set_shader_parameter("art",ART)
+	paint.set_shader_parameter("frost",frost)
 	paint.set_shader_parameter("saved",can_continue)
 	art.material = paint
 	stage.add_child(art)
+	# decorations behind the grannies, then the action, then the decorations in front of them
+	var back := Decor.new()
+	art.add_child(back)
 	action = Poster.new()
 	art.add_child(action)
+	var front := Decor.new(true)
+	art.add_child(front)
+	_decor = [back,front]
 	art.gui_input.connect(_poster_input)
 	var actions := [_start.bind(false),_start.bind(true),_settings,_credits,get_tree().quit]
 	for i in TITLES.size():
@@ -75,31 +89,48 @@ func _ready() -> void:
 		for state in ["focus","normal","hover","pressed","disabled"]:
 			b.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		b.disabled = i == 1 and not can_continue
+		if b.disabled:   # the keyboard passes it by
+			b.focus_mode = Control.FOCUS_NONE
 		b.mouse_default_cursor_shape = Control.CURSOR_ARROW if b.disabled else Control.CURSOR_POINTING_HAND
 		if not b.disabled:
-			b.mouse_entered.connect(_hover.bind(i,b))
-			b.mouse_exited.connect(_clear.bind(i))
+			b.mouse_entered.connect(_hover.bind(b))
 		b.focus_entered.connect(func(): focus = b)
 		b.pressed.connect(actions[i])
 		stage.add_child(b)
+		_buttons.append(b)
 		if i == 0:
-			b.grab_focus()
+			b.grab_focus(true)   # for the arrow keys; it does not look chosen yet
 	# the theme goes on through the difficulty screen and back, it does not restart
 	Audio.play_music_continue("menu_theme",true,-12)
 
+func _exit_tree() -> void:
+	if not resume_mode:
+		get_viewport().msaa_2d = Viewport.MSAA_DISABLED
+
 func _resize() -> void:
 	var view := get_viewport().get_visible_rect().size
+	if _black:
+		_black.size = view
 	stage.scale = Vector2.ONE * minf(view.x/SIZE.x,view.y/SIZE.y)
 	stage.position = (view-SIZE*stage.scale)/2
 
-func _hover(index:int, button:Button) -> void:
+func _process(dt: float) -> void:
+	if _buttons.is_empty():
+		return
+	# the button under the mouse, or the one reached with the keys (its focus is not a hidden one), freezes
+	var chosen := -1
 	if not page:
-		button.grab_focus()
-		paint.set_shader_parameter("hovered",index)
+		chosen = _buttons.find_custom(func(b: Button) -> bool: return b.has_focus(true))
+		if chosen < 0:
+			chosen = _buttons.find_custom(func(b: Button) -> bool: return b.is_hovered() and not b.disabled)
+	for i in frost.size():
+		var goal := 1.0 if i == chosen else 0.0
+		frost[i] = move_toward(frost[i], goal, dt / (0.35 if goal > frost[i] else 0.25))
+	paint.set_shader_parameter("frost",frost)
 
-func _clear(index:int) -> void:
-	if paint.get_shader_parameter("hovered") == index:
-		paint.set_shader_parameter("hovered",-1)
+func _hover(button:Button) -> void:
+	if not page:
+		button.grab_focus(true)
 
 func _poster_input(event:InputEvent) -> void:
 	if not page and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -122,9 +153,12 @@ func _unhandled_input(event:InputEvent) -> void:
 func _back() -> void:
 	if action:
 		action.set_overlay(false)
+	for d in _decor:
+		d.set_overlay(false)
+		d.visible = true
 	for child in stage.get_children():
 		if child is Button:
-			child.focus_mode = Control.FOCUS_ALL
+			child.focus_mode = Control.FOCUS_NONE if child.disabled else Control.FOCUS_ALL
 	page.queue_free()
 	page = null
 	if resume_mode:
@@ -132,7 +166,7 @@ func _back() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		queue_free()
 	elif focus:
-		focus.grab_focus()
+		focus.grab_focus(true)
 
 func _label(parent:Control, title:String, font_size:int = 27) -> Label:
 	var label := Label.new()
@@ -163,6 +197,49 @@ func _brush(canvas:Control, rect:Rect2, color:Color, rough:float) -> void:
 			points.append(pos)
 	canvas.draw_colored_polygon(points,color)
 
+## Gives a button a frozen body under its label (menu_ice.gdshader). It freezes while the mouse is on the button or the keys have brought the focus to it.
+static func freeze_body(b: Button, pad := 24.0) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://scripts/menu_ice.gdshader")
+	mat.set_shader_parameter("pad",pad)
+	mat.set_shader_parameter("plate",Palette.PLATE)
+	mat.set_shader_parameter("frost",0.0)
+	var body := ColorRect.new()
+	body.material = mat
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# keeps freezing on the pause screen
+	body.process_mode = Node.PROCESS_MODE_ALWAYS
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.offset_left = -pad
+	body.offset_top = -pad
+	body.offset_right = pad
+	body.offset_bottom = pad
+	b.add_child(body)
+	b.move_child(body,0)
+	var resize := func() -> void:
+		mat.set_shader_parameter("size",b.size)
+	b.resized.connect(resize)
+	resize.call()
+	var melt := func() -> void:
+		var goal := 1.0 if b.has_focus(true) or b.is_hovered() else 0.0
+		if goal == body.get_meta("frost_goal", 0.0):
+			return
+		body.set_meta("frost_goal",goal)
+		var now: float = mat.get_shader_parameter("frost")
+		if body.has_meta("melt"):
+			(body.get_meta("melt") as Tween).kill()
+		if goal == now:
+			return
+		var tw := body.create_tween()
+		body.set_meta("melt",tw)
+		tw.tween_method(func(v: float) -> void: mat.set_shader_parameter("frost",v),now,goal,0.35 if goal > now else 0.25)
+	b.focus_entered.connect(melt)
+	b.focus_exited.connect(melt)
+	b.mouse_entered.connect(melt)
+	b.mouse_exited.connect(melt)
+	b.draw.connect(melt)
+	return mat
+
 func _action(parent:Control,title:String,fn:Callable) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(318,61)
@@ -170,15 +247,13 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 	b.accessibility_name = title
 	for key in ["normal","hover","pressed","focus"]:
 		b.add_theme_stylebox_override(key,StyleBoxEmpty.new())
-	b.draw.connect(func():
-		var active := b.is_hovered() or b.is_pressed()
-		_brush(b,Rect2(Vector2.ZERO,b.size),RED if active else Color("302b32"),6))
+	freeze_body(b)
 	var label := _label(b,title,26)
 	label.add_theme_font_override("font",headline)
 	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	b.mouse_entered.connect(b.grab_focus)
+	b.mouse_entered.connect(b.grab_focus.bind(true))
 	b.pressed.connect(fn)
 	parent.add_child(b)
 	return b
@@ -186,7 +261,11 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 func _panel(title:String) -> VBoxContainer:
 	if not resume_mode:
 		action.set_overlay(true)
-		paint.set_shader_parameter("hovered",-1)
+		for d in _decor:
+			d.set_overlay(true)
+		# the front decorations leave the screen under a panel
+		if _decor.size() > 1:
+			_decor[1].visible = false
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_NONE
@@ -209,12 +288,11 @@ func _panel(title:String) -> VBoxContainer:
 		shade.add_child(DevMenu.new(self))
 	shade.add_child(card)
 	card.draw.connect(func():
-		_brush(card,Rect2(0,0,1120,865),Color(0.01,0.01,0.018,0.89),14)
-		_brush(card,Rect2(19,4,566,10),RED,7)
-		_brush(card,Rect2(596,851,472,11),RED,7)
-		_brush(card,Rect2(53,32,575,77),RED,10)
+		_brush(card,Rect2(0,0,1120,865),Color(INK,0.94),14)
+		_brush(card,Rect2(596,851,472,11),Palette.ICE,7)
+		_brush(card,Rect2(53,32,575,77),Palette.DEEP,10)
 		for x in [937,978,1019]:
-			_brush(card,Rect2(x,43,34,51),RED,2))
+			_brush(card,Rect2(x,43,34,51),Palette.ICE,2))
 	var box := VBoxContainer.new()
 	box.position = Vector2(110,30)
 	box.size = Vector2(900,801)
@@ -225,7 +303,83 @@ func _panel(title:String) -> VBoxContainer:
 	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	heading.add_theme_font_override("font",headline)
 	box.add_child(Control.new())
+	_top(card)
 	return box
+
+## A snow cap on the top edge of the card and a garland under it, redrawn about 20 times a second.
+func _top(card: Control) -> void:
+	var top := Control.new()
+	top.size = Vector2(1120,60)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.draw.connect(_draw_top.bind(top))
+	var clock := Timer.new()
+	clock.wait_time = 0.05
+	clock.process_mode = Node.PROCESS_MODE_ALWAYS
+	clock.timeout.connect(top.queue_redraw)
+	top.add_child(clock)
+	card.add_child(top)
+	clock.start()
+
+## The snow on the card's top edge: a lumpy lower edge, drips, icicles, thinning out at both ends.
+func _draw_top(top: Control) -> void:
+	# fixed seed: the snow keeps its shape between redraws
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 73
+	var n := 191
+	var raw := PackedFloat32Array()
+	for i in n:
+		raw.append(rng.randf())
+	var xs := PackedFloat32Array()
+	var ups := PackedVector2Array()
+	var lows := PackedFloat32Array()
+	for i in n:
+		var x := -10.0 + 6.0 * i
+		var s := (raw[i] * 2.0 + raw[maxi(i - 1, 0)] + raw[mini(i + 1, n - 1)]) / 4.0
+		var lump := 0.5 + 0.5 * sin(i * 0.31 + 1.7)
+		var taper := (1.0 - smoothstep(1040.0, 1120.0, x)) * smoothstep(-10.0, 70.0, x)
+		xs.append(x)
+		# the bumpy top of the drift, above the card's edge; it thins out at both ends
+		# a thin base keeps the outline from collapsing at the ends
+		ups.append(Vector2(x, -(1.5 + (16.0 * s + 10.0 * lump) * taper)))
+		lows.append(0.5 + (1.5 + 4.0 * s) * taper)
+	# a few drips hang lower
+	for k in 5:
+		var c := rng.randi_range(8, n - 9)
+		for j in range(-3, 4):
+			lows[c + j] += 9.0 * (1.0 - absf(j) / 4.0)
+	var low := PackedVector2Array()
+	var shadow := PackedVector2Array()
+	var mid := PackedVector2Array()
+	for i in n:
+		low.append(Vector2(xs[i], lows[i]))
+		shadow.append(Vector2(xs[i], lows[i] + 2.0))
+		mid.append(Vector2(xs[i], lerpf(ups[i].y, lows[i], 0.45)))
+	# three tones: ICE shadow under, FROST body, SNOW lit top
+	top.draw_colored_polygon(_mound(ups, shadow), Palette.ICE)
+	top.draw_colored_polygon(_mound(ups, low), Palette.FROST)
+	top.draw_colored_polygon(_mound(ups, mid), Palette.SNOW)
+	# icicles under the lower edge
+	for k in 9:
+		var i := rng.randi_range(3, n - 4)
+		var len := rng.randf_range(4.0, 11.0)
+		if lows[i] < 4.0:
+			continue
+		var x := xs[i] + 3.0
+		var y := lows[i] - 1.0
+		top.draw_colored_polygon(PackedVector2Array([Vector2(x - 2.4, y), Vector2(x + 2.4, y), Vector2(x + 0.2, y + len)]), Palette.FROST)
+		top.draw_colored_polygon(PackedVector2Array([Vector2(x - 1.0, y + len * 0.55), Vector2(x + 1.0, y + len * 0.55), Vector2(x + 0.2, y + len)]), Palette.ICE)
+	var wire := PackedVector2Array()
+	for i in 25:
+		var t := float(i) / 24.0
+		wire.append(Vector2(30 + 1060 * t, 12.0 + 10.0 * sin(PI * t)))
+	Decor.garland(top, wire, Time.get_ticks_msec() / 1000.0)
+
+## One closed outline: the top edge from left to right, then the lower edge back.
+func _mound(upper: PackedVector2Array, lower: PackedVector2Array) -> PackedVector2Array:
+	var poly := upper.duplicate()
+	for i in range(lower.size() - 1, -1, -1):
+		poly.append(lower[i])
+	return poly
 
 func _footer(box:VBoxContainer) -> void:
 	var gap := Control.new()
@@ -234,7 +388,7 @@ func _footer(box:VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",30)
 	box.add_child(row)
-	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus()
+	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus(true)
 	if resume_mode:
 		_action(row,"В ГЛАВНОЕ МЕНЮ",_home)
 
@@ -246,11 +400,13 @@ func _credits() -> void:
 	box.add_theme_constant_override("separation",8)
 	var team := _label(box,"Abstergo Team",72)
 	team.add_theme_font_override("font",headline)
-	team.draw.connect(func(): _brush(team,Rect2(0,team.size.y,460,6),RED,4))
-	var role := _label(box,"РАЗРАБОТЧИКИ",25)
-	role.add_theme_font_override("font",headline)
-	role.modulate = RED
+	team.draw.connect(func(): _brush(team,Rect2(0,team.size.y,460,6),Palette.ICE,4))
 	for person in ["KekerDev","Lirow_Dango","Neko"]:
+		var heading: String = {"KekerDev": "РАЗРАБОТЧИКИ", "Neko": "ТЕСТИРОВЩИК"}.get(person,"")
+		if heading != "":
+			var role := _label(box,heading,25)
+			role.add_theme_font_override("font",headline)
+			role.modulate = Palette.ICE
 		var label := _label(box,person,40)
 		label.add_theme_font_override("font",headline)
 		if not _clicks.has(person):
@@ -267,8 +423,8 @@ func _credits() -> void:
 	toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	toggle.add_theme_font_size_override("font_size",24)
-	toggle.add_theme_color_override("font_color",Color("97939c"))
-	toggle.add_theme_color_override("font_pressed_color",Color("b6afb9"))
+	toggle.add_theme_color_override("font_color",Palette.DIM)
+	toggle.add_theme_color_override("font_pressed_color",Palette.FROST)
 	toggle.add_theme_color_override("font_hover_color",Color.WHITE)
 	for state in ["normal","pressed","hover","hover_pressed"]:
 		toggle.add_theme_stylebox_override(state,StyleBoxEmpty.new())
@@ -324,12 +480,12 @@ func _slider(box:Control,key:String,title:String,low:int,high:int) -> void:
 	slider.max_value = high
 	slider.value = Prefs.values[key]
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = RED
+	fill.bg_color = Palette.ICE
 	fill.content_margin_top = 4
 	fill.skew = Vector2(0.3,0)
 	fill.content_margin_bottom = 5
 	var rail := fill.duplicate() as StyleBoxFlat
-	rail.bg_color = Color("47434a")
+	rail.bg_color = Palette.PLATE
 	slider.add_theme_stylebox_override("slider",rail)
 	for state in ["grabber_area","grabber_area_highlight"]:
 		slider.add_theme_stylebox_override(state,fill)
@@ -359,19 +515,19 @@ func _choice(box:Control,key:String,title:String,items:Array) -> void:
 	option.add_theme_font_override("font",headline)
 	for state in ["normal","hover","pressed","focus"]:
 		var field := StyleBoxFlat.new()
-		field.bg_color = Color("251f27") if state == "normal" else Color("94121f")
+		field.bg_color = Palette.FIELD if state == "normal" else Palette.DEEP
 		field.skew = Vector2(.16,0)
 		field.content_margin_left = 21
 		field.content_margin_right = 12
 		field.border_width_left = 5
-		field.border_color = RED
+		field.border_color = Palette.ICE
 		option.add_theme_stylebox_override(state,field)
 	var popup := option.get_popup()
 	var dark := StyleBoxFlat.new()
-	dark.bg_color = INK
+	dark.bg_color = Palette.INK
 	popup.add_theme_stylebox_override("panel",dark)
 	var highlight := StyleBoxFlat.new()
-	highlight.bg_color = RED
+	highlight.bg_color = Palette.DEEP
 	popup.add_theme_stylebox_override("hover",highlight)
 	option.get_popup().add_theme_font_size_override("font_size",24)
 	for item in items:

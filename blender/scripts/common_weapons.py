@@ -110,11 +110,9 @@ def glove(pose):
 
 
 def hands(right,left):
-    # The right hand never leaves the pistol grip: glove and sleeve in one piece.
+    # The right hand never leaves the pistol grip. The glove is Hand_R; the sleeve is a node of its own.
     def pt(x,y,z): return Vector(right)+Vector((x,y,z))
     wrist=pt(.043,-.043,-.035)
-    rod(pt(.165,-.337,-.166),wrist,.062,'cloth',8,.035)
-    rod(pt(.052,-.065,-.045),wrist,.038,'cuff',8,.036)
     rod(wrist,pt(.028,.014,.005),.033,'glove',8,.032)
     for i in range(4):
         a=pt(.031,.009,.024-i*.014); b=pt(.016,.035,.024-i*.014); c=pt(-.013,.030,.023-i*.014)
@@ -122,6 +120,10 @@ def hands(right,left):
     rod(pt(.03,-.018,.008),pt(.002,-.021,.031),.012,'knuckle',7,.010)
     rod(pt(.002,-.021,.031),pt(-.019,.004,.025),.010,'glove',7,.008)
     part('Hand_R',right)
+    # Sleeve_R as Sleeve_L: origin at the wrist, the arm along local -Y, turned to the same rest direction as before.
+    rod((0,-.62,0),(0,-.014,0),.068,'cloth',8,.036); rod((0,-.050,0),(0,-.004,0),.041,'cuff',8,.037)
+    arm_r=part('Sleeve_R'); arm_r.location=wrist
+    arm_r.rotation_mode='QUATERNION'; arm_r.rotation_quaternion=Vector((.053,-.128,-.057)).to_track_quat('-Y','Z')
     # The left hand: shape keys for the fingers, and a sleeve of its own that the game turns to the elbow.
     glove('Grip'); hand=part('Hand_L'); hand.shape_key_add(name='Basis')
     for pose in ('Shell','Push','Mag'):
@@ -148,7 +150,9 @@ def finish(name,muzzle):
     binary=glb.read_bytes(); length=struct.unpack_from('<I',binary,12)[0]
     doc=json.loads(binary[20:20+length]); exported={n['name']:n for n in doc['nodes']}
     movable={'Magazine','Round'} if name=='ak74' else {'Pump','Shell'}
-    assert set(exported)=={'Body','Muzzle','Hand_L','Hand_R','Sleeve_L'}|movable,exported.keys()
+    assert set(exported)=={'Body','Muzzle','Hand_L','Hand_R','Sleeve_L','Sleeve_R'}|movable,exported.keys()
+    hand_mats={doc['materials'][p['material']].get('name') for p in doc['meshes'][exported['Hand_R']['mesh']]['primitives'] if 'material' in p}
+    assert not hand_mats&{'Viewmodel_Cloth','Viewmodel_Cuff'},hand_mats   # the sleeve is not part of the glove
     assert all(len(p['targets'])==3 for p in doc['meshes'][exported['Hand_L']['mesh']]['primitives'])
     assert 'mesh' not in exported['Muzzle']
     for ob in nodes:
