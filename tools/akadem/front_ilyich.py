@@ -15,9 +15,14 @@ GF_NORMAL, GF_SHOP, GF_BLANK = 0, 1, 3
 HOTEL_ANNEX = dict(main='#D8BB88', acc='#D8BB88', plinth='#776858',
                    style=S_MASONRY, end=S_MASONRY, gf=GF_BLANK, keep=True)
 
-# Late profiles: applied after the random layout (build_akadem, late pass). FRONTS above stay as committed, so the
+# Late profiles: applied after the random layout (build_akadem, late pass). FRONTS stay as committed, so the
 # trees and props of the layout do not move. 'keep': the committed doors, balconies and props stay as they are.
+ILYICH_21_BALCONIES = (-1, 0, 0, 0, 0, 0, 0, 0)  # Floors 3–9, above the bar
 LATE = {
+	# Ильича, 21: tiled tower and one-storey wing. The bar keeps the existing ground-floor wall.
+	'w463274862': dict(levels=9, bands=-4, bal={7: [(2.14, ILYICH_21_BALCONIES), (5.14, ILYICH_21_BALCONIES)]},
+	                  annex=dict(main='#BFB9A4', acc='#8E8C84', plinth='#77746B', style=S_PLAIN, end=S_PLAIN,
+	                             bands=-5, f=(2.0, 2.45, 2.0, 1.3, 0.3))),
 	# Ильича, 23: brick and a tall crown. In this profile RIBBON and PLAIN are wide loggia faces;
 	# TILED and PANEL continue the loggias across the bevels. All loggias are glazed (the owner's request).
 	# circle 2 (29.12.2026): the crown and the notch walls read as beige-brown brick, the main brick a little more orange

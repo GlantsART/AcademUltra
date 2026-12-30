@@ -610,11 +610,16 @@ def assign_fronts(solids):
         else:
             ground = [p for p in group if p['hb'][0] < 0.2]
             if ground:
-                # composite (tall block + annex): the late profile goes to the tall ground part only
+                # The late profile goes to the tall ground part; an optional annex spec goes to the low part.
                 tall = max(ground, key=lambda p: p['hb'][1])
                 tall['spec'] = {k: v for k, v in spec.items() if k != 'levels'}
                 if osm in LATE:
                     late = {**tall['spec'], **LATE[osm]}
+                    annex = late.pop('annex', None)
+                    if annex is not None:
+                        low = min(ground, key=lambda p: p['hb'][1])
+                        assert low is not tall, osm
+                        low['annex_front'] = annex
                     tall['plate'] = late.pop('plate', None)
                     tall['late'] = late
                 composite.append(osm)
@@ -1122,12 +1127,14 @@ def main():
 
     # Every solid is first built from its base spec: the random layout (yards, trees, props, plates) reads these
     # entrances, balconies and colours, as the committed build did. A late solid is built again after the layout.
-    late_slots = []
+    late_slots, annex_fronts = [], []
     for s in solids:
         seed = round(rng_b.random(), 3)           # one draw per committed solid, as in HEAD
         b, bw, ents, balcs, rps = build_part(s, s['spec'], seed, True)
         out_b.append(b)
         bwalls.append(bw)
+        if 'annex_front' in s:
+            annex_fronts.append((s, b))
         if s.get('late') is not None or s.get('split') or s['osm'] == DORM_OSM:
             late_slots.append({'s': s, 'b': b, 'bw': bw, 'old_e': ents, 'e0': len(entrances), 'ne': len(ents),
                                'b0': len(balconies), 'nb': len(balcs), 'r0': len(roofprops), 'nr': len(rps),
@@ -1551,8 +1558,12 @@ def main():
     # blue stars (kit roof_4, yaw = the wall's normal): on the east wall of the SUNC north block and on the north
     # wall of 4/3 (owner's photos, 29.12.2026)
     # centre 0.35 m out along the normal of each wall (yaw 86.7: +X; yaw -161.4: -Z): the star stands in front
+    # same points as facade.gdshader STAR_1 and STAR_2 (the wall under a star has no windows)
     roofprops += [[-298.72, 16.3, -403.18, 86.7, 4], [-234.16, 8.5, -438.83, -161.4, 4]]
-    # the same two points as facade.gdshader STAR_1 and STAR_2 (the wall under a star has no windows)
+    # Short red vents along the street edge of the annex at Ильича, 21 (roof_5).
+    roofprops += [[x, 3.8, z, -140.7, 5] for x, z in
+                  [(-175.94, -169.87), (-174.93, -170.69), (-173.93, -171.52),
+                   (-172.92, -172.34), (-171.91, -173.16), (-170.91, -173.99)]]
     walls_now = dress.DetailWalls(out_b)
     late_osm = {L['b']['osm'] for L in late_slots} | late_new
     cover = []
@@ -1856,7 +1867,18 @@ def main():
     detail_walls = dress.DetailWalls(out_b)
     dress.filter_facade_details(data, detail_walls)
     dr.place_signs(data, detail_walls)
+    # Annex facades change after sign placement, so existing address plates keep their exact size and position.
+    for s, b in annex_fronts:
+        tags = {k: v for k, v in s['tags'].items() if k != 'building:levels'}
+        drawn, _, _, _, _ = build_part({**s, 'tags': tags, 'quiet': True}, s['annex_front'], b['seed'], False)
+        b.update(drawn)
     drainage_details(data)
+    # Ильича, 21: the pipes end inside the fascia, just below the snow line.
+    # The tower's scaled outlet stays above the bar (y >= 6).
+    # The middle pipe is centred in the 0.45 m pier between the annex windows (u = 10.20).
+    data['downpipes'] += [-162.48, 6.11, -193.4, -140.7, 21.51,
+                         -178.095, 0.0, -168.558, -140.7, 3.68,
+                         -170.2, 0.0, -175.02, -140.7, 3.68]
     check_details(data)
     check_crossings(data)
     (OUT_DIR / 'akadem_proto.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')),
@@ -2210,7 +2232,7 @@ def check_details(data):
     # it (gap -0.3 .. +0.25 m); a flat roof's top is the surface
     for r in data['roofprops']:
         x, y, z, kind = r[0], r[1], r[2], r[4]
-        if kind not in (0, 2, 3):
+        if kind not in (0, 2, 3, 5):
             continue
         cands = [(b, ring) for b, ring, (x0, z0, x1, z1) in outers
                  if x0 <= x <= x1 and z0 <= z <= z1 and geom.inside((x, z), ring) and b['base'] <= y + 0.5]

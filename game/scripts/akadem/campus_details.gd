@@ -136,33 +136,21 @@ func build(map: AkademWorld) -> void:
 	if mi:
 		mi.visibility_range_end = 160.0
 	map._add_collider(root, canopy.commit().get_faces(), Game.LAYER_WORLD, "CampusCanopy")
-	_multi(root, map.data, "downpipes", "downpipe", true)
-	_multi(root, map.data, "cornices", "cornice", false)
+	_multi(map, "downpipes", "downpipe", true)
+	_multi(map, "cornices", "cornice", false)
 
 
-## Downpipes and the cornice of Tsvetnoy 23: one MultiMesh per kind, no shadows, no collision. The flat lists
+## Downpipes and the cornice of Tsvetnoy 23: instances in chunks, no shadows, no collision. The flat lists
 ## come from build_akadem.drainage_details: [x, y, z, yaw, size] per item; size is the height (pipe) or the length (cornice).
-static func _multi(root: Node3D, data: Dictionary, key: String, kit_name: String, pipe: bool) -> void:
-	var flat: Array = data.get(key, [])
-	var count := flat.size() / 5
-	if count == 0:
-		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = AkademKit.mesh(kit_name)
-	mm.instance_count = count
-	for i in count:
-		var s := float(flat[i * 5 + 4])
-		var bs := Basis(Vector3.UP, deg_to_rad(float(flat[i * 5 + 3])))
+static func _multi(map: AkademWorld, key: String, kit_name: String, pipe: bool) -> void:
+	var flat: Array = map.data.get(key, [])
+	var xfs := []
+	for i in range(0, flat.size(), 5):
+		var s := float(flat[i + 4])
+		var bs := Basis(Vector3.UP, deg_to_rad(float(flat[i + 3])))
 		bs *= Basis.from_scale(Vector3(1.0, s, 1.0) if pipe else Vector3(s, 1.0, 1.0))   # along the local axis
-		var at := Vector3(float(flat[i * 5]), float(flat[i * 5 + 1]), float(flat[i * 5 + 2]))
-		mm.set_instance_transform(i, Transform3D(bs, at))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = kit_name.capitalize().replace(" ", "")
-	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = 160.0
-	root.add_child(mmi)
+		xfs.append(Transform3D(bs, Vector3(float(flat[i]), float(flat[i + 1]), float(flat[i + 2]))))
+	map._instances(AkademKit.mesh(kit_name), xfs, 120.0, 0.0, 160.0, false, kit_name.capitalize().replace(" ", ""))
 
 
 ## Front frame: origin on the wall, yaw in degrees (local +Z out of the wall).

@@ -185,8 +185,10 @@ void fragment() {
 	if (hotel && !hotel_end) {
 		bay = L / 9.0;
 	}
-	// dormitories (LATE profiles, front_campus.py): bands < 0 picks the variant, 1 No. 5, 2 No. 4, 3 No. 6
+	// Dormitory variants share the band code across styles; brick -4/-5 stay separate from Ilyicha 21.
 	int dorm = bands < -0.5 ? int(-bands + 0.5) : 0;
+	bool ilyich_tower = dorm == 4 && style == S_TILED;
+	bool ilyich_annex = dorm == 5 && style == S_PLAIN;
 	// S_MODERN: module index from the far end of the wall; there bands is the pattern's start offset (metres)
 	float mx = (L - UV.x + bands) / MODULE;
 	int mi = int(floor(mx + 0.001));
@@ -201,6 +203,12 @@ void fragment() {
 	vec2 fv = span(v, px.y, base, top);
 	vec2 bold = min(px * 0.375, 0.025);     // thin lines are drawn slightly heavier than their nominal width
 
+	bool ilyich_end = ilyich_tower && abs(L - 13.28) < 0.1;
+	float ilyich_tile = 0.0;
+	if (ilyich_tower) {
+		ilyich_tile = ilyich_end ? smoothstep(6.0, 6.65, v) : 1.0;
+		wall = mix(wall, vec3(0.584, 0.515, 0.423), ilyich_tile);   // #C9BEAE, original wall below 6 m
+	}
 	vec3 col = wall;
 	float rough = 0.9;
 	float metal = 0.0;
@@ -248,7 +256,48 @@ void fragment() {
 	}
 
 	// --- main pattern
-	if (style == S_PLAIN || style == S_PANEL || style == S_STAINED || style == S_BLANK_PANEL || style == S_MASONRY
+	if (ilyich_annex) {
+		// Eight bays before the blank grey end of the long side; the other walls use the full run.
+		float frontage = L > 28.0 ? 20.4 : L;
+		float count = floor(frontage / bay);
+		float start = (frontage - count * bay) * 0.5;
+		float left = (bay - ww) * 0.5;
+		float right = left + ww;
+		vec3 frame = vec3(0.687, 0.687, 0.644);   // #D8D8D2
+		vec2 cell_size = vec2(0.8, 0.375);
+		vec2 cell = fract((vec2(u, v) - vec2(0.0, 2.05)) / cell_size) - 0.5;
+		vec2 aa = px / cell_size;
+		float relief = 1.0 - smoothstep(0.18, 0.7, max(aa.x, aa.y));
+		float side = smoothstep(-aa.x - aa.y, aa.x + aa.y, abs(cell.x) - abs(cell.y));
+		float face = mix(mix(-0.18, 0.12, smoothstep(-aa.y, aa.y, cell.y)),
+			mix(0.05, -0.05, smoothstep(-aa.x, aa.x, cell.x)), side);
+		float joint = either(lines(fu, 0.0, cell_size.x, 0.012), lines(fv, 2.05, cell_size.y, 0.012));
+		vec3 panels = wall * (1.0 + (face - 0.24 * joint) * relief);
+		col = mix(acc, panels, cover(fv, 2.05, 3.55));
+		col = mix(col, plc, cover(fv, 0.0, 0.65));
+		if (!no_windows && count > 0.0) {
+			vec4 aw = wrap(span(u, settle(px.x, bay), 0.0, L), start, bay, count);
+			float opening = share(aw, left, right) * cover(fv, 0.65, 0.65 + wh);
+			float pane_w = ww * 0.25;
+			float glass = share(aw, left + 0.06, right - 0.06);
+			for (int i = 1; i <= 3; i++) {
+				float mullion = left + float(i) * pane_w;
+				glass -= share(aw, mullion - 0.023, mullion + 0.023);
+			}
+			glass *= cover(fv, 0.71, 0.59 + wh);
+			float win_x = u - start - left;
+			float diag = mod(mod(win_x, bay), 2.0 * pane_w) - pane_w;
+			float grille = abs(abs(diag) - (v - 0.65) * pane_w / wh);
+			float spread = px.x + px.y * pane_w / wh;
+			grille = (1.0 - smoothstep(0.012, 0.012 + spread, grille))
+				* (1.0 - smoothstep(0.04, 0.18, spread));
+			vec3 gl = mix(glass_color * 0.64, vec3(0.254, 0.262, 0.231), grille);    // #8A8C84 grille
+			float ledge = share(aw, left - 0.04, right + 0.04) * cover(fv, 0.60, 0.65);
+			col = col * (1.0 - opening - ledge) + frame * (opening + ledge - glass) + gl * glass;
+		}
+		col = mix(vec3(0.195, 0.191, 0.168), col, cover(fu, 0.0, frontage));   // #7A7972
+		col = mix(col, vec3(0.102, 0.030, 0.023), cover(fv, 3.55, top));        // #5A302A
+	} else if (style == S_PLAIN || style == S_PANEL || style == S_STAINED || style == S_BLANK_PANEL || style == S_MASONRY
 			|| style == S_TILED || tower) {
 		bool ends = style == S_BLANK_PANEL;  // coloured end wall of a panel house: white seams, two windows per floor
 		float w = ends ? ww * (ends4 ? 0.72 : 0.85) : (wide ? ww * DORM_WIDE : ww);   // four-panel ends: narrower windows, see wall_glazing
@@ -271,8 +320,10 @@ void fragment() {
 				col = mix(col, mortar, joint * (hotel || tower ? 0.95 : 0.6) * detail);
 			} else {
 				// tiles: 0.3 m square grid, thin dark joints
-				float joint = either(lines(fv, 0.0, 0.3, 0.004), lines(fu, 0.0, 0.3, 0.004));
-				col = mix(col, mix(col, vec3(0.3, 0.31, 0.33), 0.25), joint * detail);
+				float half_joint = mix(0.004, 0.007, ilyich_tile);
+				float joint = either(lines(fv, 0.0, 0.3, half_joint), lines(fu, 0.0, 0.3, half_joint));
+				vec3 grout = mix(mix(col, vec3(0.3, 0.31, 0.33), 0.25), col * 0.64, ilyich_tile);
+				col = mix(col, grout, joint * detail);
 			}
 		}
 		if (style == S_PANEL && nb > 0.5 && !tower) {
@@ -361,6 +412,38 @@ void fragment() {
 				col = mix(col, vec3(0.045, 0.057, 0.06), pier * y);
 				float vent = share(su, mid - 0.055, mid + 0.055) * cover(fv, top - 1.45, top - 0.96);
 				col = mix(col, vec3(0.06, 0.065, 0.07), vent);
+			}
+		} else if (ilyich_end && v >= 6.0) {
+			vec4 sb = wrap(span(u, settle(px.x, bay), 0.0, L), margin, bay, 2.0);
+			vec4 sl = wrap(ff, y0 + 2.0 * fh, fh, 7.0);
+			if (!no_windows) {
+				float unit = share(sb, 0.55, 2.50);
+				float door = share(sb, 0.60, 1.15) * share(sl, 0.09, 2.20);
+				float window = share(sb, 1.23, 2.45) * share(sl, 0.84, 2.20);
+				float frame = unit * share(sl, 0.78, 2.26) + share(sb, 0.55, 1.23) * share(sl, 0.03, 0.78);
+				col = col * (1.0 - frame) + frame_color * (frame - door - window)
+					+ glass_color * (door + window);
+			}
+			// Recess shade: soft jambs and a short falloff below the underside of each 0.14 m slab.
+			float niche = cover(fu, 1.0, 6.9);
+			float jambs = 1.0 - smoothstep(0.03, 0.76 + px.x * 0.5, min(u - 1.0, 6.9 - u));
+			float under_slab = mod(y0 - 0.14 - v, fh);
+			float slab_shade = (1.0 - smoothstep(0.04, 0.58, under_slab))
+				* (1.0 - smoothstep(0.13, 0.50, px.y)) * cover(fv, 6.0, 24.22);
+			slab_shade *= share(sb, 0.15, 2.85);   // only under the two projecting plates
+			float hood_shade = cover(fv, 25.8, 26.58) * smoothstep(25.8, 26.42, v);
+			col *= 1.0 - (0.32 + 0.18 * jambs + 0.22 * slab_shade + 0.32 * hood_shade) * niche * ilyich_tile;
+			col = mix(col, wall * 0.65, niche * cover(fv, 26.58, 26.70));
+		} else if (ilyich_tower && abs(L - 7.8) < 0.1) {
+			float strip = cover(fu, 0.0, 2.5) * cover(fv, 3.8, top);
+			vec3 panel = mix(vec3(0.687, 0.638, 0.546), vec3(0.397, 0.366, 0.314),
+				lines(fv, 3.8, 1.46, 0.014));
+			col = mix(col, panel, strip);
+			if (!no_windows) {
+				vec4 row = wrap(ff, 4.68, fh, 7.0);
+				float frame = cover(fu, 2.95, 3.65) * share(row, 0.0, 1.20);
+				float pane = cover(fu, 3.00, 3.60) * share(row, 0.055, 1.145);
+				col = col * (1.0 - frame) + frame_color * (frame - pane) + glass_color * pane;
 			}
 		} else if (windows) {
 			const float FW = 0.075;
@@ -673,7 +756,7 @@ void fragment() {
 	}
 
 	// --- plinth, parapet / eave, snow on the edge
-	if (street && gf != GF_DARK && style != S_CURTAIN && style != S_MODERN) {   // No. 4: the base is in the branch above
+	if (street && gf != GF_DARK && style != S_CURTAIN && style != S_MODERN && !ilyich_annex) {
 		col = mix(col, plc, cover(fv, 0.0, plinth));
 	}
 	if (tower) {
@@ -685,7 +768,9 @@ void fragment() {
 		col = mix(col, acc * 0.55, cover(fv, top - 0.18, top));
 		col = mix(col, frame_color * 0.88, ledge);
 		col = mix(col, vec3(0.047, 0.038, 0.034), hole);
-	} else if (style != S_CURTAIN && style != S_PYLON && !hotel) {
+	} else if (ilyich_tower) {
+		col = mix(col, wall * 0.58, cover(fv, top - 0.25, top));
+	} else if (style != S_CURTAIN && style != S_PYLON && !hotel && !ilyich_annex) {
 		vec3 pc = pitched ? frame_color * 0.95 : mix(wall, acc, 0.35) * 0.86;
 		if (style == S_MODERN) {
 			pc = wall * 0.95;

@@ -415,6 +415,11 @@ static func mesh(name: String) -> ArrayMesh:
 			b.cyl(Vector3(0, 0.6, 0), 0.22, 0.22, 1.2, 8, c("#B4BABE"))
 			b.cyl(Vector3(0, 1.8, 0), 0.34, 0.34, 0.1, 8, c("#B4BABE"))
 			b.box(Vector3(0, 0.4, 0), Vector3(0.7, 0.8, 0.7), c("#2F5E4C"))
+		"roof_5":
+			# Short red air vent on the Ильича, 21 annex.
+			var red := c("#9A4434")
+			b.cyl(Vector3.ZERO, 0.15, 0.15, 0.6, 8, red, false)
+			b.cyl(Vector3(0, 0.54, 0), 0.2, 0.2, 0.09, 8, red.darkened(0.15))
 		"lamp_mushroom":
 			# the round "mushroom" lamps of Akademgorodok walkways (see Дом учёных photos)
 			b.cyl(Vector3(0, 0, 0), 0.2, 0.17, 0.35, 8, c("#5A5E62"))

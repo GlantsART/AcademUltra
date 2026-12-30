@@ -756,6 +756,7 @@ func _build_buildings() -> void:
 	preload("res://scripts/akadem/dorm4.gd").prepare(self)
 	preload("res://scripts/akadem/campus_details.gd").prepare(self)
 	preload("res://scripts/akadem/stop_tsvetnoy.gd").prepare(self)
+	preload("res://scripts/akadem/zhemchuzhnaya_34.gd").prepare(self)
 	var fmat := ShaderMaterial.new()
 	fmat.shader = FACADE_SHADER
 	var snow := _mat(Color(0.93, 0.95, 0.99), 0.92)
@@ -776,7 +777,7 @@ func _build_buildings() -> void:
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
 			continue   # the store model stands here instead
 		var pts := _pts(b.get("v", []))
-		if b.get("tsvetnoy_shell", false):
+		if b.get("tsvetnoy_shell", false) or b.get("zhemchuzhnaya_34", false):
 			continue
 		if b.get("mall", false) or b.get("mall6a", false) or b.get("hut", false) or b.get("ilyicha8", false) or b.get("campus_small", false):
 			if game_mode and b.get("osm") != "w72016475":
@@ -1294,7 +1295,9 @@ func _build_details() -> void:
 	preload("res://scripts/akadem/ilyicha_8_10.gd").new().build(self)
 	preload("res://scripts/akadem/dorm4.gd").new().build(self)
 	preload("res://scripts/akadem/campus_details.gd").new().build(self)
-	preload("res://scripts/akadem/stop_tsvetnoy.gd").new().build(self)
+	var tsvetnoy := preload("res://scripts/akadem/stop_tsvetnoy.gd").new()
+	tsvetnoy.build(self)
+	preload("res://scripts/akadem/zhemchuzhnaya_34.gd").new().build_site(self, tsvetnoy.material)
 	for wp in data.get("game", {}).get("route", []):
 		if wp["id"] == "dom_uchenyh":
 			preload("res://scripts/akadem/house_front.gd").build(self, MapBuilder.v3(wp.door), MapBuilder.v3(wp.pos))
@@ -1791,11 +1794,17 @@ func _build_trees() -> void:
 	for i in range(0, trees.size() - 4, 5):
 		var x := float(trees[i])
 		var z := float(trees[i + 1])
-		if in_store(x, z, 2.0) or cleared(x, z):
+		if in_store(x, z, 2.0):
 			continue
 		var kind := clampi(int(trees[i + 2]), 0, 4)
 		var s := float(trees[i + 3])
-		if _at_entrance(Vector2(x, z), s if kind == 4 else 0.4):
+		var p := Vector2(x, z)
+		if cleared(x, z):
+			# Reserve the orientation draws of the trees removed at Zhemchuzhnaya 34.
+			if preload("res://scripts/akadem/zhemchuzhnaya_34.gd").cuts_tree(p) and not _at_entrance(p, s if kind == 4 else 0.4):
+				rng.randf()
+			continue
+		if _at_entrance(p, s if kind == 4 else 0.4):
 			continue
 		var collide := int(trees[i + 4]) == 1 and kind != 4
 		var rot := Basis(Vector3.UP, rng.randf() * TAU)
