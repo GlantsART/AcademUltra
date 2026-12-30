@@ -223,7 +223,7 @@ func _fight() -> void:
 	player.set_look(atan2(-front.x, -front.z), -0.105)
 	view.visible = true
 	_show_health()
-	Game.hud.set_objective_sub("ЛКМ  Удар · зажми и отпусти для пробития\nПКМ  Блок     Колесо  Пинок\nShift  Уклонение → ЛКМ  Контрудар")
+	Game.hud.set_objective_sub("{fire}  Удар · зажми и отпусти для пробития\n{block}  Блок     {kick}  Пинок\n{dash}  Уклонение → {fire}  Контрудар")
 	Game.hud.duel_health(duel.hero.hp)
 	Audio.play("granny_cackle_1", 0.0)
 	Game.hud.flash_message("БОЙ!", 0.65)
@@ -246,9 +246,14 @@ func interact() -> bool:
 
 
 func handle_input(event: InputEvent) -> void:
-	if stage == Stage.FIGHT and event is InputEventMouseButton and event.pressed:
-		if event.button_index in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			kick = true
+	if stage == Stage.FIGHT and is_kick(event):
+		kick = true
+
+
+## The kick has its own key, a turn of the wheel does the same.
+static func is_kick(event: InputEvent) -> bool:
+	return event.is_action_pressed("kick") or (event is InputEventMouseButton and event.pressed
+		and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN])
 
 
 func step(dt: float) -> void:
@@ -309,7 +314,7 @@ func _box(dt: float, wish: Vector3) -> void:
 	player.dash_charges = minf(Player.DASH_CHARGES, player.dash_charges + dt / Player.DASH_REGEN)
 	var dash := Input.is_action_just_pressed("dash") and player.dash_charges >= 1 and not Input.is_action_pressed("jump")
 	duel.command(Input.is_action_just_pressed("fire"), Input.is_action_pressed("fire"),
-		Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), kick, dash)
+		Input.is_action_pressed("block"), kick, dash)
 	kick = false
 	if h.action == M.DODGE and h.age == 0:
 		player.dash_charges -= 1
@@ -352,7 +357,7 @@ func _box(dt: float, wish: Vector3) -> void:
 	if _feedback <= 0:
 		var hint := ""
 		if h.counter > 0:
-			hint = "ЛКМ   КОНТРУДАР"
+			hint = "{fire}   КОНТРУДАР"
 		elif h.action == M.CHARGE:
 			hint = "ПРОБИТИЕ!" if h.age >= Duel.CHARGE_TIME else "ЗАМАХ   %d%%" % (100 * h.age / Duel.CHARGE_TIME)
 		elif b.action == M.CHARGE:
@@ -410,7 +415,7 @@ func _down() -> void:
 	time = 0
 	view.visible = false
 	Game.hud.duel_health(0)
-	Game.hud.set_objective("обоссыте бабку на F (обязательно)")
+	Game.hud.set_objective("обоссыте бабку на {piss} (обязательно)")
 	Game.hud.set_objective_sub("Направь струю на лежащую бабку")
 	Game.hud.set_prompt("")
 	Audio.play("granny_death_1", -3.0)
@@ -429,7 +434,7 @@ func _down() -> void:
 func _on_soaked(g: Granny, dt: float) -> void:
 	if stage == Stage.DOWN and g == boss and time >= 0.56:
 		soaked += dt
-		Game.hud.set_objective_sub("Удерживай F   ·   %d%%" % mini(100, roundi(100 * soaked / SOAK_TIME)))
+		Game.hud.set_objective_sub("Удерживай {piss}   ·   %d%%" % mini(100, roundi(100 * soaked / SOAK_TIME)))
 
 
 func _finish_step(dt: float, wish: Vector3) -> void:

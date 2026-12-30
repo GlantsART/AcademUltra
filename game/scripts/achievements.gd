@@ -30,11 +30,15 @@ const LIST: Array[Dictionary] = [
 	{"id": "arkady", "title": "Первым классом", "text": "Прокатиться с Аркадием Паровозовым", "hidden": true},
 	{"id": "forest", "title": "Грибник", "text": "Погибнуть в лесу", "hidden": true},
 	{"id": "inspect", "title": "Нашёл время", "text": "Осматривать оружие, когда бабка ближе 5 м", "hidden": true},
+	{"id": "fiend", "title": "Изверг", "text": "Обоссать Ильдара и горящую машину Сони", "hidden": true},
 ]
 const BULK_KILLS := 5
 const BULK_TIME := 2.0
 const BUS_KILLS := 20
 const INSPECT_DIST := 5.0
+const SOAK_TIME := 0.5       # s of the stream on Ildar, on the car
+const SOAKED := {"ildar": 1, "sonya": 2}   # bits of counts.fiend: both, not at once, maybe in different games
+const HIDDEN_PERCENT := 2    # each hidden one on top of the 100% of the others
 const SAVE_EVERY := 10.0   # s: a changed counter goes to the file this often, not at every kill
 
 var done := {}         # id -> unix time
@@ -48,6 +52,7 @@ var _changed := false
 var _save_t := 0.0
 var _kill_times: Array[float] = []
 var _bus_kills := 0
+var _soak := {}
 
 
 func _ready() -> void:
@@ -127,6 +132,7 @@ func _count(id: StringName) -> void:
 
 ## A new game or a retry after a death: the clock goes back, the kills of the last seconds must not meet the new ones.
 func run_started() -> void:
+	_soak.clear()
 	_kill_times.clear()
 	_bus_kills = 0
 
@@ -165,6 +171,20 @@ func granny_run_over() -> void:
 		unlock(&"bus")
 
 
+## Every tick of the stream on Ildar ("ildar") or on the burning car ("sonya").
+func soaked(who: String, dt: float) -> void:
+	if done.has("fiend") or not counting():
+		return
+	_soak[who] = float(_soak.get(who, 0.0)) + dt
+	var have := int(counts.get("fiend", 0))
+	if _soak[who] < SOAK_TIME or have & SOAKED[who]:
+		return
+	counts["fiend"] = have | SOAKED[who]
+	_changed = true
+	if counts["fiend"] == 3:
+		unlock(&"fiend")
+
+
 ## Every tick of an inspection of a gun.
 func inspecting() -> void:
 	if done.has("inspect") or Game.director == null or not counting():
@@ -188,6 +208,19 @@ func hunt_status() -> String:
 		return ""
 	var alive: int = d._living.filter(func(g): return g.hunted).size()
 	return "ушло: %d, ещё живы: %d" % [Game.spared, alive]
+
+
+## What the page tells: the open ones are the 100 percent, the hidden ones come on top once all of those are done.
+func summary() -> Dictionary:
+	var s := {"open": 0, "open_total": 0, "hidden": 0, "hidden_total": 0, "percent": 0}
+	for a in LIST:
+		var kind := "hidden" if a.get("hidden", false) else "open"
+		s[kind + "_total"] += 1
+		s[kind] += int(done.has(a.id))
+	s.percent = 100 * int(s.open) / int(s.open_total)
+	if s.open == s.open_total:
+		s.percent += HIDDEN_PERCENT * int(s.hidden)
+	return s
 
 
 func died(cause: String) -> void:

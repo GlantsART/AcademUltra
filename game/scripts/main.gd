@@ -177,4 +177,4 @@ func _input(event: InputEvent) -> void:
 		var menu = preload("res://scenes/menu.tscn").instantiate()
 		menu.resume_mode = true
 		add_child(menu)
-		menu._settings()
+		menu._pause()

@@ -10,9 +10,10 @@ var stage := Control.new()
 var page:Control
 var focus:Button
 var resume_mode := false
-var _inner := false   # a page opened from the pause: it goes back to the pause, not to the game
+var _up := Callable()   # opens the page this one was opened from; empty: back to the menu or to the game
 const Poster := preload("res://scripts/menu_action.gd")
 const DevMenu := preload("res://scripts/dev_menu.gd")
+const Controls := preload("res://scripts/controls.gd")
 const AchievementsPage := preload("res://scripts/achievements_page.gd")
 var action:Poster
 var paint := ShaderMaterial.new()
@@ -44,6 +45,7 @@ func _ready() -> void:
 	headline.base_font = face
 	headline.variation_transform = Transform2D(Vector2(0.82,0.20),Vector2(0,1),Vector2.ZERO)
 	if resume_mode:
+		_show_hud(false)   # its sight and objective would lie on the pages
 		add_child(stage)
 		stage.size = SIZE
 		get_viewport().size_changed.connect(_resize)
@@ -107,7 +109,9 @@ func _ready() -> void:
 	Audio.play_music_continue("menu_theme",true,-12)
 
 func _exit_tree() -> void:
-	if not resume_mode:
+	if resume_mode:
+		_show_hud(true)
+	else:
 		get_viewport().msaa_2d = Viewport.MSAA_DISABLED
 
 func _resize() -> void:
@@ -152,13 +156,15 @@ func _unhandled_input(event:InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and page:
 		get_viewport().set_input_as_handled()
 		_back()
+	elif is_instance_valid(_scroll) and (event.is_action_pressed("ui_down",true) or event.is_action_pressed("ui_up",true)):
+		_scroll.scroll_vertical += roundi(AchievementsPage.ROW) * (1 if event.is_action_pressed("ui_down",true) else -1)
 
 func _back() -> void:
-	if _inner:
-		_inner = false
-		_show_hud(true)
+	if _up.is_valid():
+		var up := _up
+		_up = Callable()
 		_close_page()
-		_settings()
+		up.call()
 		return
 	if action:
 		action.set_overlay(false)
@@ -180,7 +186,15 @@ func _show_hud(on: bool) -> void:
 	if is_instance_valid(Game.hud):
 		Game.hud.visible = on
 
+## Opens a page from another one. up: how to come back to that one, with its own way back.
+func _goto(open: Callable, up := Callable()) -> void:
+	if page:
+		_close_page()
+	_up = up
+	open.call()
+
 func _close_page() -> void:
+	_captured = ""
 	page.hide()
 	page.queue_free()
 	page = null
@@ -276,7 +290,7 @@ func _action(parent:Control,title:String,fn:Callable) -> Button:
 	parent.add_child(b)
 	return b
 
-func _panel(title:String) -> VBoxContainer:
+func _panel(title:String, area := Vector2(1120,865), dev_side := false) -> VBoxContainer:
 	if not resume_mode:
 		action.set_overlay(true)
 		for d in _decor:
@@ -297,23 +311,23 @@ func _panel(title:String) -> VBoxContainer:
 	shade.add_child(dim)
 	stage.add_child(shade)
 	page = shade
-	# the developer panel (pause only) takes the right side: the pause card moves left
-	var dev_side := resume_mode and Game.dev != null and not _inner
 	var card := Control.new()
-	card.position = Vector2(20,38) if dev_side else Vector2(276,38)
-	card.size = Vector2(1120,865)
+	card.name = "Card"
+	card.size = area
+	card.position = Vector2((SIZE.x-area.x)/2,(SIZE.y-area.y)/2)
+	# the developer panel stands at the right side of the pause
 	if dev_side:
 		shade.add_child(DevMenu.new(self))
 	shade.add_child(card)
 	card.draw.connect(func():
-		_brush(card,Rect2(0,0,1120,865),Color(INK,0.94),14)
-		_brush(card,Rect2(596,851,472,11),Palette.ICE,7)
-		_brush(card,Rect2(53,32,575,77),Palette.DEEP,10)
-		for x in [937,978,1019]:
-			_brush(card,Rect2(x,43,34,51),Palette.ICE,2))
+		_brush(card,Rect2(Vector2.ZERO,area),Color(INK,0.94),14)
+		_brush(card,Rect2(area.x-524,area.y-14,472,11),Palette.ICE,7)
+		_brush(card,Rect2(53,32,minf(575,area.x-265),77),Palette.DEEP,10)
+		for i in 3:
+			_brush(card,Rect2(area.x-183+41*i,43,34,51),Palette.ICE,2))
 	var box := VBoxContainer.new()
 	box.position = Vector2(110,30)
-	box.size = Vector2(900,801)
+	box.size = area-Vector2(220,64)
 	box.add_theme_constant_override("separation",12)
 	card.add_child(box)
 	var heading := _label(box,title,43)
@@ -327,7 +341,7 @@ func _panel(title:String) -> VBoxContainer:
 ## A snow cap on the top edge of the card and a garland under it, redrawn about 20 times a second.
 func _top(card: Control) -> void:
 	var top := Control.new()
-	top.size = Vector2(1120,60)
+	top.size = Vector2(card.size.x,60)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.draw.connect(_draw_top.bind(top))
 	var clock := Timer.new()
@@ -343,7 +357,8 @@ func _draw_top(top: Control) -> void:
 	# fixed seed: the snow keeps its shape between redraws
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 73
-	var n := 191
+	var width := top.size.x
+	var n := int((width + 20.0) / 6.0) + 1
 	var raw := PackedFloat32Array()
 	for i in n:
 		raw.append(rng.randf())
@@ -354,7 +369,7 @@ func _draw_top(top: Control) -> void:
 		var x := -10.0 + 6.0 * i
 		var s := (raw[i] * 2.0 + raw[maxi(i - 1, 0)] + raw[mini(i + 1, n - 1)]) / 4.0
 		var lump := 0.5 + 0.5 * sin(i * 0.31 + 1.7)
-		var taper := (1.0 - smoothstep(1040.0, 1120.0, x)) * smoothstep(-10.0, 70.0, x)
+		var taper := (1.0 - smoothstep(width - 80.0, width, x)) * smoothstep(-10.0, 70.0, x)
 		xs.append(x)
 		# the bumpy top of the drift, above the card's edge; it thins out at both ends
 		# a thin base keeps the outline from collapsing at the ends
@@ -389,7 +404,7 @@ func _draw_top(top: Control) -> void:
 	var wire := PackedVector2Array()
 	for i in 25:
 		var t := float(i) / 24.0
-		wire.append(Vector2(30 + 1060 * t, 12.0 + 10.0 * sin(PI * t)))
+		wire.append(Vector2(30 + (width - 60.0) * t, 12.0 + 10.0 * sin(PI * t)))
 	Decor.garland(top, wire, Time.get_ticks_msec() / 1000.0)
 
 ## One closed outline: the top edge from left to right, then the lower edge back.
@@ -406,50 +421,83 @@ func _footer(box:VBoxContainer) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",30)
 	box.add_child(row)
-	if resume_mode and not _inner:
-		row.add_theme_constant_override("separation",21)
-		for item in [["ПРОДОЛЖИТЬ",_back],["ДОСТИЖЕНИЯ",_achievements],["В ГЛАВНОЕ МЕНЮ",_home]]:
-			var b := _action(row,item[0],item[1])
-			b.custom_minimum_size.x = 286   # three of them in the width of the card
-			(b.get_child(1) as Label).add_theme_font_size_override("font_size",23)
-		(row.get_child(0) as Button).grab_focus(true)
-	else:
-		_action(row,"НАЗАД   /   ESC",_back).grab_focus(true)
+	_action(row,"НАЗАД   /   ESC",_back).grab_focus(true)
 	return row
+
+## Pushes the next button of a footer to the right edge.
+func _gap(row:HBoxContainer) -> void:
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+
+## The pause: four buttons one under another, the developer panel beside them (dev_menu.gd).
+func _pause() -> void:
+	var box := _panel("ПАУЗА",Vector2(560,560),Game.dev != null)
+	box.add_theme_constant_override("separation",20)
+	var first: Button = null
+	for item in [["ПРОДОЛЖИТЬ",_back],["НАСТРОЙКИ",_goto.bind(_settings,_pause)],
+			["ДОСТИЖЕНИЯ",_goto.bind(_achievements,_pause)],["ГЛАВНОЕ МЕНЮ",_home]]:
+		var b := _action(box,item[0],item[1])
+		b.custom_minimum_size.y = 68
+		b.name = item[0]
+		if first == null:
+			first = b
+	first.grab_focus(true)
 
 func _home() -> void:
 	Game.to_menu()
 
+var _scroll: ScrollContainer   # the list of achievements: the arrow keys move it
+
 func _achievements() -> void:
-	if resume_mode:
-		_inner = true
-		_show_hud(false)   # it stays over the pause; its sight and objective would lie on the list
-		_close_page()
 	var box := _panel("  ДОСТИЖЕНИЯ")
-	var total := _label(box.get_parent(),"%d из %d" % [Achievements.done.size(),Achievements.LIST.size()],30)
-	total.add_theme_font_override("font",headline)
-	total.add_theme_color_override("font_color",Palette.ICE)
-	total.position = Vector2(690,43)
-	total.size = Vector2(220,54)
-	total.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	total.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var percent := _label(box.get_parent(),"",38)
+	percent.name = "Percent"
+	percent.add_theme_font_override("font",headline)
+	percent.add_theme_color_override("font_color",Palette.ICE)
+	percent.position = Vector2(690,41)
+	percent.size = Vector2(220,54)
+	percent.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	percent.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	# wider than the column of the settings: two columns of rows
 	box.position.x = 80
 	box.size.x = 960
+	var summary := AchievementsPage.Summary.new(AchievementsPage.make_text_font())
+	box.add_child(summary)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_scroll)
+	_scroll_look(_scroll.get_v_scroll_bar())
 	var list := AchievementsPage.new(headline)
-	box.add_child(list)
-	_reset_button(_footer(box),func() -> void:
-		total.text = "0 из %d" % Achievements.LIST.size()
-		list.queue_redraw())
+	_scroll.add_child(list)
+	var row := _footer(box)
+	(box.get_child(row.get_index()-1) as Control).size_flags_vertical = Control.SIZE_FILL   # the list takes all the room
+	var show_state := func() -> void:
+		percent.text = "%d%%" % Achievements.summary().percent
+		summary.queue_redraw()
+		list.queue_redraw()
+	show_state.call()
+	_reset_button(row,"ResetAchievements","СБРОСИТЬ ДОСТИЖЕНИЯ","ДОСТИЖЕНИЯ СБРОШЕНЫ",func() -> void:
+		Achievements.reset()
+		show_state.call())
+
+func _scroll_look(bar:VScrollBar) -> void:
+	bar.custom_minimum_size.x = 12
+	for state in ["scroll","scroll_focus","grabber","grabber_highlight","grabber_pressed"]:
+		var look := StyleBoxFlat.new()
+		look.bg_color = Palette.PLATE if state.begins_with("scroll") else Palette.ICE if state == "grabber" else Palette.FROST
+		look.set_corner_radius_all(4)
+		look.content_margin_left = 6
+		look.content_margin_right = 6
+		bar.add_theme_stylebox_override(state,look)
 
 ## The first press only asks; the second one within RESET_TIME erases.
 const RESET_TIME := 4.0
-func _reset_button(row:HBoxContainer,on_reset:Callable) -> void:
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(gap)
-	var b := _action(row,"СБРОСИТЬ ДОСТИЖЕНИЯ",Callable())
-	b.name = "ResetAchievements"
+func _reset_button(row:HBoxContainer,id:String,text:String,done:String,erase:Callable) -> void:
+	_gap(row)
+	var b := _action(row,text,Callable())
+	b.name = id
 	b.custom_minimum_size.x = 420
 	var label := b.get_child(1) as Label
 	label.add_theme_font_size_override("font_size",22)
@@ -457,20 +505,111 @@ func _reset_button(row:HBoxContainer,on_reset:Callable) -> void:
 	b.pressed.connect(func() -> void:
 		if asked[0] > 0:
 			asked[0] = 0
-			Achievements.reset()
-			on_reset.call()
-			label.text = "ДОСТИЖЕНИЯ СБРОШЕНЫ"
+			erase.call()
+			label.text = done
 			label.remove_theme_color_override("font_color")
 			return
 		var now := Time.get_ticks_msec()
 		asked[0] = now
 		label.text = "ТОЧНО? НАЖМИ ЕЩЁ РАЗ"
-		label.add_theme_color_override("font_color",Color("ff8a7a"))
+		label.add_theme_color_override("font_color",WARN)
 		get_tree().create_timer(RESET_TIME).timeout.connect(func() -> void:
 			if is_instance_valid(label) and asked[0] == now:
 				asked[0] = 0
-				label.text = "СБРОСИТЬ ДОСТИЖЕНИЯ"
+				label.text = text
 				label.remove_theme_color_override("font_color")))
+
+const WARN := Color("ff8a7a")
+const KEYS_NOTE := "Нажми на клавишу, чтобы сменить её. Колесо мыши всегда меняет оружие, Esc — пауза."
+var _captured := ""   # the action that waits for its new key
+var _key_buttons := {}
+var _key_note: Label
+
+## The keys: two columns of actions, a press on a key waits for the new one (_input).
+func _controls() -> void:
+	var box := _panel("  УПРАВЛЕНИЕ")
+	box.add_theme_constant_override("separation",7)
+	box.position.x = 80
+	box.size.x = 960
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",26)
+	grid.add_theme_constant_override("v_separation",6)
+	box.add_child(grid)
+	_key_buttons = {}
+	var half := ceili(Controls.ACTIONS.size()/2.0)
+	for i in Controls.ACTIONS.size():
+		var item: Array = Controls.ACTIONS[floori(i/2.0) + (half if i%2 else 0)]
+		var row := HBoxContainer.new()
+		row.custom_minimum_size = Vector2(467,47)
+		grid.add_child(row)
+		var caption := _label(row,item[1],21)
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		caption.add_theme_font_override("font",AchievementsPage.make_text_font())
+		var b := Button.new()
+		b.name = item[0]
+		b.custom_minimum_size = Vector2(196,44)
+		b.clip_text = true
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.add_theme_font_override("font",headline)
+		b.add_theme_font_size_override("font_size",20)
+		for state in ["normal","hover","pressed","focus"]:
+			var field := StyleBoxFlat.new()
+			field.bg_color = Palette.FIELD if state == "normal" else Palette.DEEP
+			field.skew = Vector2(.16,0)
+			field.border_width_left = 5
+			field.border_color = Palette.ICE
+			b.add_theme_stylebox_override(state,field)
+		b.pressed.connect(_capture.bind(item[0]))
+		row.add_child(b)
+		_key_buttons[item[0]] = b
+	_key_note = _label(box,"",18)
+	_key_note.custom_minimum_size.y = 34
+	_key_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_key_note.add_theme_font_override("font",AchievementsPage.make_text_font())
+	_show_keys(KEYS_NOTE)
+	_reset_button(_footer(box),"ResetControls","ВЕРНУТЬ ОБЫЧНЫЕ","ВСЁ КАК БЫЛО",func() -> void:
+		Controls.reset()
+		Prefs.save_controls()
+		_show_keys(KEYS_NOTE))
+
+func _show_keys(note:String, color := Palette.DIM) -> void:
+	for id in _key_buttons:
+		_key_buttons[id].text = Controls.key(id)
+		_key_buttons[id].remove_theme_color_override("font_color")
+	_key_note.text = note
+	_key_note.add_theme_color_override("font_color",color)
+
+func _capture(id:String) -> void:
+	_show_keys("%s: нажми новую клавишу или кнопку мыши. Esc — отмена." % Controls.title(id),Palette.ICE)
+	_captured = id
+	_key_buttons[id].text = "НАЖМИ…"
+	_key_buttons[id].add_theme_color_override("font_color",WARN)
+
+## While a key is awaited nothing else gets the keyboard and the mouse buttons.
+func _input(event:InputEvent) -> void:
+	if _captured == "" or not (event is InputEventKey or event is InputEventMouseButton):
+		return
+	get_viewport().set_input_as_handled()
+	if not event.is_pressed() or event.is_echo():
+		return
+	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+		_captured = ""
+		_show_keys(KEYS_NOTE)
+		return
+	if not Controls.allowed(event):
+		_key_note.text = "Эту клавишу занять нельзя, выбери другую. Esc — отмена."
+		_key_note.add_theme_color_override("font_color",WARN)
+		return
+	var id := _captured
+	_captured = ""
+	var other := Controls.assign(id,event)
+	Prefs.save_controls()
+	if other == "":
+		_show_keys(KEYS_NOTE)
+	else:
+		_show_keys("Клавиша была занята: «%s» теперь на %s." % [Controls.title(other),Controls.key(other)],Palette.ICE)
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")
@@ -614,7 +753,7 @@ func _choice(box:Control,key:String,title:String,items:Array) -> void:
 	row.add_child(option)
 
 func _settings() -> void:
-	var box := _panel("ПАУЗА" if resume_mode else "НАСТРОЙКИ")
+	var box := _panel("НАСТРОЙКИ")
 	box.add_theme_constant_override("separation",7)
 	_slider(box,"Music","Музыка",0,100)
 	_slider(box,"Grannies","Бабки",0,100)
@@ -634,4 +773,6 @@ func _settings() -> void:
 	_choice(box,"cap","Ограничение FPS",limits)
 	_choice(box,"fps","Счётчик FPS",["Выключен","Включён"])
 	_choice(box,"hints","Подсказки",["Выключены","Включены"])
-	_footer(box)
+	var row := _footer(box)
+	_gap(row)
+	_action(row,"УПРАВЛЕНИЕ",_goto.bind(_controls,_goto.bind(_settings,_up)))

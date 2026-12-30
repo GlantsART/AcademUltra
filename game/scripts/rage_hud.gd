@@ -1,12 +1,13 @@
 extends Control
 ## The border is drawn once per viewport size. Only its opacity pulses.
+const Controls := preload("res://scripts/controls.gd")
 const SCARLET := Color("ff5147")
 const GOLD := Color("ffcf62")
 const DONE := Color("81e8bd")
 const TASKS := [
 	"Отстрелите обе ноги, затем обе руки",
-	"Бросьте в огонь машины  ·  Колесо",
-	"Разорвите на части  ·  Рывок Shift",
+	"Бросьте в огонь машины  ·  {kick}",
+	"Разорвите на части  ·  Рывок {dash}",
 ]
 var panel := Control.new()
 var border := Control.new()
@@ -30,6 +31,7 @@ func setup(heading: Font, font: Font) -> void:
 	add_child(breathing)
 	breathing.play()
 	Game.player.died.connect(breathing.stop.unbind(1))
+	Prefs.controls_changed.connect(panel.queue_redraw)
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	for c in [border, panel, gesture]:
@@ -112,7 +114,7 @@ func _tasks() -> void:
 		var line: String = TASKS[i]
 		if i == 0 and not completed[i] and shot_progress > 0:
 			line = "Ещё одну ногу, затем обе руки" if shot_progress == 1 else "Теперь отстрелите руки   %d / 2" % (shot_progress-2)
-		panel.draw_string(body, at+Vector2(22, 7), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, ink)
+		panel.draw_string(body, at+Vector2(22, 7), Controls.fill(line), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, ink)
 
 
 func pull(index: int, dir: Vector2, amount: float, effort: float) -> void:
@@ -137,6 +139,6 @@ func _circle() -> void:
 	gesture.draw_polyline(PackedVector2Array([pointer+side, tip, pointer-side]), GOLD, 5, true)
 	gesture.draw_circle(knob, 16, Color(1, 0.96, 0.89, 0.68))
 	gesture.draw_circle(knob, 16, SCARLET, false, 2, true)
-	var caption := "Тяните с ЛКМ" if travel < 0.9 else "Держите ЛКМ"
+	var caption := Controls.fill("Тяните с {fire}" if travel < 0.9 else "Держите {fire}")
 	gesture.draw_rect(Rect2(-105, 119, 210, 38), Color("190d15d9"))
 	gesture.draw_string(body, Vector2(-105, 145), "%s    %d/5" % [caption, step+1], HORIZONTAL_ALIGNMENT_CENTER, 210, 19)

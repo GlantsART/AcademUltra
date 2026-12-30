@@ -28,7 +28,7 @@ const MAX_PUDDLES := 8  # recent puddles searched for one to keep growing
 # droplets around it; 0.2 m for a fresh one) of its centre and PUDDLE_LEVEL of its height.
 const PUDDLE_CORE := 0.59
 const PUDDLE_LEVEL := 0.25
-const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_HITBOX
+const MASK := Game.LAYER_WORLD | Game.LAYER_VEHICLE | Game.LAYER_HITBOX | Game.LAYER_WET
 
 ## A puddle this stream made: it widens only while the stream keeps hitting inside it.
 class Puddle:
@@ -257,6 +257,9 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 			return
 		if not weapons.player.duel and is_instance_valid(granny) and granny.above_chest(collider.get_meta("part"), at):
 			granny.blind()
+		return
+	if collider.has_meta("soak"):   # Ildar, the car with Sonya: no puddle on them
+		Achievements.soaked(collider.get_meta("soak"), _dt)
 		return
 	var ground := at
 	if collider is CollisionObject3D and collider.collision_layer & Game.LAYER_VEHICLE:

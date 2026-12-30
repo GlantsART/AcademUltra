@@ -259,13 +259,13 @@ func unfinished() -> bool:
 
 func handle_input(event: InputEvent) -> bool:
 	if not busy():
-		if not hud.completed[1] and event is InputEventMouseButton and event.pressed and event.button_index in [
-				MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if not hud.completed[1] and (event.is_action_pressed("kick") or (event is InputEventMouseButton and event.pressed
+				and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN])):
 			wheel = true
 			return true
 		return false
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		dragging = event.pressed
+	if event.is_action("fire"):
+		dragging = event.is_pressed()
 	if action == Action.PULL and dragging and event is InputEventMouseMotion:
 		var dir: Vector2 = DRAGS[index].normalized()
 		# Relative motion keeps the pointer captured, including in windowed mode.

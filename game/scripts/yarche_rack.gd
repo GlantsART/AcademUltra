@@ -103,7 +103,7 @@ func prompt() -> String:
 	var w := player.weapons.special
 	var verb := "Обменять на" if w else "Взять"
 	var left: float = w.supply[item] if w else Special.DEFS[item].capacity
-	return "[E] %s %s  ·  %s" % [verb, labels[i].text.to_lower(), Special.amount(item, left)]
+	return "[{interact}] %s %s  ·  %s" % [verb, labels[i].text.to_lower(), Special.amount(item, left)]
 
 
 func interact() -> bool:

@@ -292,16 +292,16 @@ func panel() -> void:
 	var pause: Node = MenuScript.new()
 	pause.resume_mode = true
 	add_child(pause)
-	pause._settings()
+	pause._pause()
 	await frames(3)
 	var dev: Control = null
 	var card_x := -1.0
 	for child in pause.page.get_children():
 		if child.get_script() == DevMenuScript:
 			dev = child
-		elif child is Control and child.size.x == 1120:
-			card_x = child.position.x
-	check(dev != null and card_x == 20.0, "the developer panel is at the right, the pause card moved left")
+		elif child.name == "Card":
+			card_x = child.position.x + child.size.x
+	check(dev != null and card_x > 0.0 and card_x <= dev.position.x, "the developer panel is at the right, beside the pause card")
 	check(dev.get_rect().end.x <= 1672 and dev.get_rect().end.y <= 941, "the panel fits the 1672x941 stage")
 	var list: VBoxContainer = dev._list
 	# switches show their state
@@ -346,7 +346,7 @@ func panel_open() -> Node:
 	var pause: Node = MenuScript.new()
 	pause.resume_mode = true
 	add_child(pause)
-	pause._settings()
+	pause._pause()
 	return pause
 
 
@@ -451,7 +451,7 @@ func missions() -> void:
 		var pause: Node = MenuScript.new()
 		pause.resume_mode = true
 		add_child(pause)
-		pause._settings()
+		pause._pause()
 		await frames(2)
 		var dev: Control = null
 		for child in pause.page.get_children():
@@ -485,7 +485,7 @@ func missions() -> void:
 	var pause: Node = MenuScript.new()
 	pause.resume_mode = true
 	add_child(pause)
-	pause._settings()
+	pause._pause()
 	await frames(2)
 	for child in pause.page.get_children():
 		if child.get_script() == DevMenuScript:

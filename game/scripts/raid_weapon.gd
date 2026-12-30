@@ -5,11 +5,11 @@ const FX := preload("res://scripts/rescue_fx.gd")
 const SOLID := Game.LAYER_WORLD | Game.LAYER_VEHICLE
 const DEFS := [
 	{"title":"Огнемёт", "capacity":12.0, "offset":Vector3(0.22,-0.21,-0.48),
-	 "hint":"Зажми ЛКМ и веди огнём по толпе вблизи."},
+	 "hint":"Зажми {fire} и веди огнём по толпе вблизи."},
 	{"title":"Гранатомёт", "capacity":4.0, "offset":Vector3(0.21,-0.22,-0.51),
-	 "hint":"ЛКМ — выстрел. Целься под ноги группе."},
+	 "hint":"{fire} — выстрел. Целься под ноги группе."},
 	{"title":"Лазеры из глаз", "pickup":"Лазерные очки", "capacity":4.0, "offset":Vector3.ZERO,
-	 "hint":"Зажми ЛКМ и проведи лучами сквозь строй."},
+	 "hint":"Зажми {fire} и проведи лучами сквозь строй."},
 ]
 const REACH := 13.0
 const FLAME_DPS := 515.0

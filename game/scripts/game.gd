@@ -25,6 +25,8 @@ const LAYER_NAV := 512
 const LAYER_PROP := 1024
 ## Street furniture the getaway car knocks down (Breakables): the car finds it by this bit alone.
 const LAYER_BREAKABLE := 2048
+## Felt by the piss stream alone: what other rays and bodies meet by another layer (Sonya's burning car).
+const LAYER_WET := 4096
 ## What the player's body collides with on foot, in a car, on the scooter (Player._ready, the end of flight).
 const BODY_MASK := LAYER_WORLD | LAYER_VEHICLE | LAYER_PROP
 

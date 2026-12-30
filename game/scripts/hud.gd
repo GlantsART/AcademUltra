@@ -33,6 +33,7 @@ var _big: Label
 var _small: Label
 var _blood: ColorRect
 const RageHud := preload("res://scripts/rage_hud.gd")
+const Controls := preload("res://scripts/controls.gd")
 var rage: RageHud
 var _sub_panel: PanelContainer
 var _sub_name: Label
@@ -167,7 +168,8 @@ func _ready() -> void:
 		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		root.add_child(pip)
 		_dash.append(pip)
-	_dash_label = _label("РЫВОК [Shift]", 14, Color(0.7, 0.9, 1.0), _font_text)
+	_dash_label = _label("", 14, Color(0.7, 0.9, 1.0), _font_text)
+	_put(_dash_label, "РЫВОК [{dash}]")
 	_dash_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_dash_label.position = Vector2(28, -74)
 	root.add_child(_dash_label)
@@ -238,7 +240,7 @@ func _ready() -> void:
 	_phone_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_phone_text.custom_minimum_size = Vector2(340, 0)
 	pv.add_child(_phone_text)
-	_phone_skip = _label("Enter — пропустить звонок", 13, Color(0.6, 0.65, 0.7), _font_text)
+	_phone_skip = _label("", 13, Color(0.6, 0.65, 0.7), _font_text)
 	pv.add_child(_phone_skip)
 	_phone.visible = false
 	root.add_child(_phone)
@@ -294,6 +296,19 @@ func _ready() -> void:
 	_center(_small, 0.55)
 	_small.modulate.a = 0.0
 	root.add_child(_small)
+	Prefs.controls_changed.connect(_refresh_keys)
+
+
+## A text that may name keys: "[{interact}] Сесть в машину" (Controls.fill). It follows a change of the keys.
+func _put(label: Label, raw: String) -> void:
+	label.set_meta("raw", raw)
+	label.text = Controls.fill(raw)
+
+
+func _refresh_keys() -> void:
+	for label: Label in root.find_children("*", "Label", true, false):
+		if label.has_meta("raw"):
+			label.text = Controls.fill(label.get_meta("raw"))
 
 
 func _arrow_poly(points: PackedVector2Array, color: Color) -> void:
@@ -393,7 +408,7 @@ func duel_health(hp: int) -> void:
 
 func set_objective(text: String, animate := true) -> void:
 	_obj_panel.visible = true
-	_obj_text.text = text
+	_put(_obj_text, text)
 	if not animate:
 		return
 	_obj_panel.modulate.a = 0.0
@@ -402,7 +417,7 @@ func set_objective(text: String, animate := true) -> void:
 
 
 func set_objective_sub(text: String) -> void:
-	_obj_sub.text = text
+	_put(_obj_sub, text)
 	_obj_sub.visible = text != ""
 
 
@@ -418,17 +433,17 @@ func flash_message(text: String, time := 2.5, urgent := false) -> void:
 
 
 func set_prompt(text: String) -> void:
-	_prompt.text = text
+	_put(_prompt, text)
 
 
 func set_ammo(weapon_name: String, mag: int, mag_size: int, reloading: bool) -> void:
 	_ammo.text = "∞" if Game.cheat(&"endless_ammo") else "%d / ∞" % mag
 	_ammo.add_theme_color_override("font_color", Color(1, 0.35, 0.3) if mag <= mag_size / 5 else Color.WHITE)
-	_weapon.text = ("ПЕРЕЗАРЯДКА…  " if reloading else ("[R] ПЕРЕЗАРЯДИТЬ  " if mag == 0 else "")) + weapon_name.to_upper()
+	_put(_weapon, ("ПЕРЕЗАРЯДКА…  " if reloading else ("[{reload}] ПЕРЕЗАРЯДИТЬ  " if mag == 0 else "")) + weapon_name.to_upper())
 
 
 func special_hint(title: String, instruction: String) -> void:
-	_special_hint.text = "[3] %s · %s\nБереги заряд, не трать попусту!" % [title, instruction]
+	_put(_special_hint, "[{weapon_3}] %s · %s\nБереги заряд, не трать попусту!" % [title, instruction])
 	_special_hint.show()
 	_hint_time = 6.0
 
@@ -436,7 +451,7 @@ func special_hint(title: String, instruction: String) -> void:
 func set_special(title: String, amount: String, fraction: float) -> void:
 	_ammo.text = "∞" if Game.cheat(&"endless_ammo") else amount
 	_ammo.add_theme_color_override("font_color", Color("ff6854") if fraction <= 0.2 else Color.WHITE)
-	_weapon.text = "[3] " + title.to_upper()
+	_put(_weapon, "[{weapon_3}] " + title.to_upper())
 
 
 func hit_marker() -> void:
@@ -469,15 +484,15 @@ func set_arrow(on: bool, angle: float, dist: float) -> void:
 func show_phone_ringing() -> void:
 	_phone_name.text = "СПЕЦАГЕНТ"
 	_phone.visible = true
-	_phone_text.text = "Входящий звонок…\n[E] — ответить"
+	_put(_phone_text, "Входящий звонок…\n[{interact}] — ответить")
 	_phone_skip.visible = false
 
 
 func show_phone_line(text: String, speaker: String, skip_call := true) -> void:
-	_phone_skip.text = "Enter — пропустить звонок" if skip_call else "Enter — пропустить реплику"
+	_put(_phone_skip, "{skip} — пропустить звонок" if skip_call else "{skip} — пропустить реплику")
 	_phone_name.text = speaker
 	_phone.visible = true
-	_phone_text.text = text
+	_put(_phone_text, text)
 	_phone_skip.visible = true
 
 
@@ -506,7 +521,7 @@ func hide_gameplay() -> void:
 	_obj_panel.visible = false
 	_sub_panel.visible = false
 	set_arrow(false, 0, 0)
-	_prompt.text = ""
+	_put(_prompt, "")
 	_msg.text = ""
 	_timer.visible = false
 	_cross.visible = false
@@ -522,7 +537,7 @@ func show_death(text: String, delay := 2.6) -> void:
 	tw.parallel().tween_callback(func():
 		_big.text = text
 		_big.add_theme_color_override("font_color", Color(0.85, 0.05, 0.05))
-		_small.text = "Нажмите ЛКМ, чтобы " + ("начать сначала" if Game.respawn.is_empty() else "повторить миссию"))
+		_put(_small, "Нажмите {fire}, чтобы " + ("начать сначала" if Game.respawn.is_empty() else "повторить миссию")))
 	tw.parallel().tween_property(_big, "modulate:a", 1.0, 1.2)
 	tw.tween_callback(func(): _end_wait = 0.0)
 
@@ -536,7 +551,7 @@ func show_victory(text: String, stats: String) -> void:
 	tw.tween_callback(func():
 		_big.text = text
 		_big.add_theme_color_override("font_color", Color(1.0, 0.78, 0.05))
-		_small.text = stats + "\n\nНажмите ЛКМ, чтобы выйти в главное меню"
+		_put(_small, stats + "\n\nНажмите {fire}, чтобы выйти в главное меню")
 		_small.add_theme_color_override("font_color", Color(0.88, 0.9, 0.94)))
 	tw.tween_property(_big, "modulate:a", 1.0, 0.8)
 	tw.parallel().tween_property(_small, "modulate:a", 1.0, 1.0)

@@ -1,6 +1,10 @@
 extends Node
 
+## A key was given to another action: the texts on the screen change.
+signal controls_changed
+
 const FILE := "user://preferences.cfg"
+const Controls := preload("res://scripts/controls.gd")
 const BUSES := ["Music", "Grannies", "Effects", "Voices"]
 const SIZES := [Vector2i(960,540),Vector2i(1280,720),Vector2i(1366,768),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(3840,2160)]
 ## The first is automatic (limit_fps), the last has no limit. The saved value is the index: add new ones at the end.
@@ -24,6 +28,7 @@ func _ready() -> void:
 	counter.add_theme_font_size_override("font_size",22)
 	counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	config.load(FILE)
+	Controls.setup(config)
 	for key in values:
 		values[key] = int(config.get_value("settings",key,values[key]))
 	apply()
@@ -40,6 +45,12 @@ func change(key:String, value:int) -> void:
 	apply()
 	if key in ["size","full","vsync"]:
 		display()
+
+func save_controls() -> void:
+	Controls.save(config)
+	if config.save(FILE) != OK:
+		push_warning("Не удалось записать настройки")
+	controls_changed.emit()
 
 ## Cards of the tutorial (tutorial.gd) he knows already: a death does not bring them back.
 func hints_seen() -> Array:

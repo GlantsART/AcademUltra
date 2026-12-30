@@ -81,6 +81,7 @@ func run() -> void:
 	await card()
 	await story()
 	await hunt()
+	await fiend()
 	await ending()
 	files()
 	await pages()
@@ -100,7 +101,7 @@ func rules() -> void:
 	var ids := {}
 	for a in Achievements.LIST:
 		ids[a.id] = true
-	check(ids.size() == 21 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 4, "21 different ones, 4 hidden")
+	check(ids.size() == 22 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 5, "22 different ones, 5 hidden")
 
 
 func skill() -> void:
@@ -238,6 +239,37 @@ func story() -> void:
 	check(has("store") and d.phase == Director.Phase.BUTTON, "the store")
 
 
+## The stream on Ildar and on the burning car: the real one, along its arc.
+func fiend() -> void:
+	var ildar: Node3D = Game.map.mission_props.dorm.ildar
+	await stream(ildar.global_position + Vector3.UP * 0.6, ildar.global_position)
+	check(Achievements.counts.get("fiend") == 1 and not has("fiend"), "Ildar: a half of it")
+	var coupe: Node3D = load("res://scripts/rescue_car.gd").new()
+	d.get_parent().add_child(coupe)
+	coupe.global_position = Game.map.spawn_xf.origin + Vector3(0, 0, -6)
+	load("res://scripts/sonya_rescue.gd").ignite_wreck(coupe)
+	await stream(coupe.global_position + Vector3.UP * 0.6, coupe.global_position)
+	check(has("fiend"), "and the car with Sonya")
+	coupe.queue_free()
+
+
+func stream(aim: Vector3, target: Vector3) -> void:
+	var away := Vector3(p.global_position.x - target.x, 0, p.global_position.z - target.z).normalized()
+	for turn in 8:   # from a side with nothing between
+		p.global_position = target + away.rotated(Vector3.UP, turn * TAU / 8.0) * 3.2 + Vector3.UP * 0.3
+		p.velocity = Vector3.ZERO
+		await phys(12)
+		var to := aim - p.eye_position()
+		p.set_look(atan2(-to.x, -to.z), 0.0)
+		var before := Achievements.counts.duplicate()
+		Input.action_press("piss")
+		await phys(75)
+		Input.action_release("piss")
+		await phys(5)
+		if Achievements.counts != before or has("fiend"):
+			return
+
+
 ## Who counts as let go: those that chased him on foot, when they vanish or are left at the button.
 func hunt() -> void:
 	d.phase = Director.Phase.ROUTE
@@ -339,6 +371,7 @@ func pages() -> void:
 	var hud := d.get_parent().get_node("HUD") as Hud   # (the run is reset: Game.hud is empty)
 	hud.hide()
 	MenuScript._launch_level_done = true
+	percents()
 	Achievements.toast.queue.clear()
 	Achievements.toast.current = {}
 	for full: bool in [true, false]:
@@ -351,11 +384,18 @@ func pages() -> void:
 		menu._achievements()
 		await phys(40)
 		var page: Control = menu.page.find_children("*", "Control", true, false).filter(func(c): return c.get_script() == MenuScript.AchievementsPage)[0]
-		var card_box: Control = page.get_parent()
+		var card_box: Control = menu.page.get_node("Card").get_child(0)
+		var scroll: ScrollContainer = page.get_parent()
+		check(scroll.size.y > 480.0 and page.size.y > scroll.size.y, "the list scrolls: %d of %d" % [scroll.size.y, page.size.y])
+		scroll.scroll_vertical = 10000
+		check(scroll.scroll_vertical + scroll.size.y >= page.size.y - 1.0, "down to its end")
+		if not full:
+			await snap("page_end")
+		scroll.scroll_vertical = 0
 		check(card_box.get_combined_minimum_size().y <= 805.0, "the page fits the card: %d" % card_box.get_combined_minimum_size().y)
 		for a in Achievements.LIST:
-			var width: float = maxf(page.title_font.get_string_size(String(a.title).to_upper(), 0, -1, 18).x, page.text_font.get_string_size(a.text, 0, -1, 16).x)
-			if width > page.COLUMN - 76.0:
+			var width: float = maxf(page.title_font.get_string_size(String(a.title).to_upper(), 0, -1, page.TITLE_PX).x, page.text_font.get_string_size(a.text, 0, -1, page.TEXT_PX).x)
+			if width > page.COLUMN - 80.0:
 				check(false, "too long for the page: %s %d" % [a.id, width])
 		await snap("page_full" if full else "page")
 		if not full:
@@ -370,19 +410,42 @@ func pages() -> void:
 	hud.show()
 	add_child(pause)
 	get_tree().paused = true
-	pause._settings()
+	pause._pause()
 	await get_tree().process_frame
 	await snap("pause")
+	pause._goto(pause._settings, pause._pause)
+	await get_tree().process_frame
 	var fits: Control = pause.page.find_children("*", "HSlider", true, false)[0].get_parent().get_parent()
-	check(fits.get_combined_minimum_size().y <= 805.0 and fits.get_combined_minimum_size().x <= 905.0, "the pause fits: %s" % fits.get_combined_minimum_size())
-	pause._achievements()
+	check(fits.get_combined_minimum_size().y <= 805.0 and fits.get_combined_minimum_size().x <= 905.0, "the settings fit: %s" % fits.get_combined_minimum_size())
+	pause._goto(pause._achievements, pause._pause)
 	await get_tree().process_frame
 	check(not hud.visible, "the HUD does not lie on the list")
 	await snap("page_pause")
 	pause._back()
-	check(pause.page != null and get_tree().paused and hud.visible, "from the page back to the pause, not to the game")
+	check(pause.page != null and get_tree().paused and not hud.visible, "from the page back to the pause, not to the game")
 	pause._back()
 	check(not get_tree().paused, "then to the game")
+
+
+## 100 percent are the open ones; the hidden ones come on top, and only then.
+func percents() -> void:
+	var real: Dictionary = Achievements.done
+	var hidden: Array = Achievements.LIST.filter(func(a): return a.get("hidden", false)).map(func(a): return a.id)
+	var open: Array = Achievements.LIST.filter(func(a): return not a.get("hidden", false)).map(func(a): return a.id)
+	Achievements.done = {}
+	check(Achievements.summary().percent == 0, "nothing: 0%")
+	for id in hidden:
+		Achievements.done[id] = 1
+	check(Achievements.summary().percent == 0 and Achievements.summary().hidden == 5, "only the hidden ones: still 0%")
+	Achievements.done = {}
+	for id in open:
+		Achievements.done[id] = 1
+	check(Achievements.summary().percent == 100, "all the open ones: 100%")
+	Achievements.done[hidden[0]] = 1
+	check(Achievements.summary().percent == 102, "and one hidden: 102%")
+	Achievements.done.erase(open[0])
+	check(Achievements.summary().percent < 100, "one open is missing: under 100%")
+	Achievements.done = real
 
 
 func reset_button(menu: Node) -> void:
@@ -448,8 +511,7 @@ func ordinary_game() -> void:
 	var pause: Node = MenuScript.new()
 	pause.resume_mode = true
 	add_child(pause)
-	pause._settings()
-	pause._achievements()
+	pause._goto(pause._achievements, pause._pause)
 	await phys(3)
 	await snap("page_dev")
 	pause.free()

@@ -341,7 +341,8 @@ static func ignite_wreck(coupe: Coupe) -> void:
 	coupe.burn()
 	FX.ignite(coupe)
 	var obstacle := StaticBody3D.new()
-	obstacle.collision_layer = Game.LAYER_PROP
+	obstacle.collision_layer = Game.LAYER_PROP | Game.LAYER_WET
+	obstacle.set_meta("soak", "sonya")   # Piss, the achievement
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(2.05, 1.02, 4.44)

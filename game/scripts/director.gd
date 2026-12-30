@@ -346,7 +346,7 @@ func _process(delta: float) -> void:
 			# the store is quiet: nobody spawns until the button is pressed and he is back outside
 			var near := player.global_position.distance_to(map.red_button.global_position) < 2.8
 			var prompt := raid.prompt() if raid else ""
-			Game.hud.set_prompt("[E] Нажать красную кнопку" if near else prompt)
+			Game.hud.set_prompt("[{interact}] Нажать красную кнопку" if near else prompt)
 			_forest_check(delta)
 		Phase.ESCAPE_FOOT, Phase.DRIVE:
 			_escape_logic(delta)
@@ -1460,7 +1460,7 @@ func _ride_prompt() -> void:
 		if s != Vector3.INF:
 			scooter.global_transform = Transform3D(Basis(Vector3.UP, player.rotation.y), s - Vector3(0, 0.1, 0))
 			d = _flat_dist(player.global_position, scooter.global_position)
-	Game.hud.set_prompt("[E] Сесть на самокат" if d < SCOOTER_R else "")
+	Game.hud.set_prompt("[{interact}] Сесть на самокат" if d < SCOOTER_R else "")
 
 
 ## While he rides: grannies wait ahead by the road (out of house doors, off benches, out of the yards), one
@@ -1699,7 +1699,7 @@ func _enter_car() -> void:
 	_start_drive()
 	Audio.play("car_door", 0.0, 0.0)
 	Game.hud.set_objective("Гони по шоссе из города!")
-	Game.hud.set_objective_sub("W/S — газ/тормоз · A/D — руль · Пробел — ручник")
+	Game.hud.set_objective_sub("{move_forward}/{move_back} — газ/тормоз · {move_left}/{move_right} — руль · {handbrake} — ручник")
 
 
 func _escape_logic(delta: float) -> void:
@@ -1712,7 +1712,7 @@ func _escape_logic(delta: float) -> void:
 		Audio.play("timer_beep", -10.0 if timer_left > 15.0 else -4.0, 0.0)
 	if phase == Phase.ESCAPE_FOOT:
 		var near := player.global_position.distance_to(car.global_position) < 4.2
-		Game.hud.set_prompt("[E] Сесть в машину" if near else "")
+		Game.hud.set_prompt("[{interact}] Сесть в машину" if near else "")
 		if not _crowd_spawned:
 			if not map.in_yarche(player.global_position):
 				_spawn_escape_crowd()

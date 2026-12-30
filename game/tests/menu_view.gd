@@ -1,7 +1,7 @@
 extends Node
 ## Snapshots of the menu pages, as the player sees them:
 ##   godot --path game --resolution 2560x1600 res://tests/menu_view.tscn -- --out=<abs dir> [--size=2560x1600]
-## Writes main.png, main_<n>.png (focus on each button), settings, credits, pause,
+## Writes main.png, main_<n>.png (focus on each button), settings, controls, achievements, credits, pause,
 ## difficulty and difficulty_<n> (per card), loading.png, then quits.
 ## The pages render in a SubViewport of the size: the window (and the screen) may be smaller.
 
@@ -49,6 +49,12 @@ func _shoot_all() -> void:
 	menu.call("_settings")
 	await _snap("settings")
 	menu.call("_back")
+	menu.call("_controls")
+	await _snap("controls")
+	menu.call("_back")
+	menu.call("_achievements")
+	await _snap("achievements")
+	menu.call("_back")
 	menu.call("_credits")
 	await _snap("credits")
 	menu.call("_back")
@@ -62,7 +68,7 @@ func _shoot_all() -> void:
 	var pause = Menu.new()
 	pause.resume_mode = true
 	view.add_child(pause)
-	pause.call("_settings")
+	pause.call("_pause")
 	await _snap("pause")
 	grey.queue_free()
 	pause.queue_free()

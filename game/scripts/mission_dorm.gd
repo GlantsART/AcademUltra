@@ -207,6 +207,7 @@ static func build_set(parent: Node3D, wp: Dictionary) -> Dictionary:
 	cs.position = Vector3(0, 0.5, -0.2)
 	body.add_child(cs)
 	man.add_child(body)
+	body.set_meta("soak", "ildar")   # Piss, the achievement
 	var kit := {"root": root, "minigun": gun, "ildar": man, "wire": wire_list, "door": door, "face": f}
 	if wp.has("bus"):
 		_build_bus(parent, wp["bus"], kit)
@@ -361,7 +362,7 @@ func tick(delta: float) -> void:
 			if minigun.user == p:
 				Game.hud.set_prompt("")
 			else:
-				Game.hud.set_prompt("[E] Встать за миниган" if minigun.can_use(p) else "")
+				Game.hud.set_prompt("[{interact}] Встать за миниган" if minigun.can_use(p) else "")
 			_wire_slow()
 			_pistol(delta)
 			_bus_unload(delta)
@@ -405,7 +406,7 @@ func _show_gun_objective() -> void:
 		Game.hud.set_objective_sub("")
 	else:
 		Game.hud.set_objective("Встань за миниган")
-		Game.hud.set_objective_sub("[E] у минигана")
+		Game.hud.set_objective_sub("[{interact}] у минигана")
 
 
 ## E: take the minigun, or leave it.

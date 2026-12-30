@@ -96,12 +96,12 @@ func tick(delta: float) -> void:
 				_noticed = true
 				Dialogue.play(self, ["bar_enter"])
 			Game.hud.set_objective_sub("%d м" % int(d))
-			Game.hud.set_prompt("[E] Открыть дверь" if d < OPEN_R and pos.y > -0.5 else "")
+			Game.hud.set_prompt("[{interact}] Открыть дверь" if d < OPEN_R and pos.y > -0.5 else "")
 		St.INSIDE:
 			var cellar := director.map.in_cellar(pos)
 			director._marker.visible = not cellar
 			var near := cellar and _flat(pos, _kit["cider_pos"]) < DRINK_R
-			Game.hud.set_prompt("[E] Выпить сидра" if near else "")
+			Game.hud.set_prompt("[{interact}] Выпить сидра" if near else "")
 			Game.hud.set_objective_sub("" if cellar else "%d м" % int(_flat(pos, _kit["cider_pos"])))
 		St.DRINK:
 			_drink_anim(delta)
@@ -118,7 +118,7 @@ func tick(delta: float) -> void:
 			var d := _flat(pos, scooter.global_position)
 			director._marker.visible = not director.map.in_cellar(pos)
 			Game.hud.set_objective_sub("%d м" % int(d) if d > SCOOTER_R else "")
-			Game.hud.set_prompt("[E] Сесть на самокат" if d < SCOOTER_R and pos.y > -0.5 else "")
+			Game.hud.set_prompt("[{interact}] Сесть на самокат" if d < SCOOTER_R and pos.y > -0.5 else "")
 
 
 ## E: the door, the glass, the scooter.

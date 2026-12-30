@@ -1,10 +1,11 @@
 extends Node
 ## The tutorial: small cards with the keys under the objective, on the way to the first two points of the route.
 ## Nothing stops for them. A card goes when he does what it says or after TIME; what he already did by himself is
-## never shown. H switches them off, the settings bring them back (Prefs "hints": 1 while there is something to
+## never shown. The key of "hide_hints" (H) switches them off, the settings bring them back (Prefs "hints": 1 while there is something to
 ## show; a started tutorial switches itself off past the yards or after the last card).
 
 const Palette := preload("res://scripts/menu_palette.gd")
+const Controls := preload("res://scripts/controls.gd")
 const LAST_WAYPOINT := 1        # the yards
 const TIME := 14.0              # a card nobody obeys
 const PAUSE := 0.9              # between two cards
@@ -13,18 +14,18 @@ const DANGER_DIST := 32.0
 const X := 24.0
 const TOP := 72.0               # without the objective above it
 const UNDER := 14.0             # below the objective
-## In the order they are offered. fight: only with grannies about; such a card also takes the place of a calm one.
+## In the order they are offered; an action in braces stands for its key (Controls.fill). fight: only with grannies about; such a card also takes the place of a calm one.
 const STEPS: Array[Dictionary] = [
-	{"id": "fire", "fight": true, "rows": [["ЛКМ", "огонь"]], "note": "Одно касание бабки — и конец. Стреляй раньше"},
-	{"id": "reload", "fight": true, "rows": [["R", "перезарядка"]], "note": "Патроны бесконечные"},
-	{"id": "switch", "fight": true, "rows": [["1", "дробовик"], ["2", "АК-74"]], "note": "Можно и колесом мыши"},
-	{"id": "piss", "fight": true, "rows": [["F", "держать: струя"]], "note": "Попади бабке в лицо, и она ослепнет"},
-	{"id": "move", "rows": [["W A S D", "ходьба"], ["Мышь", "обзор"]]},
-	{"id": "jump", "rows": [["Пробел", "прыжок"]], "note": "В воздухе у стены — отскок от неё"},
-	{"id": "dash", "rows": [["Shift", "рывок"]], "note": "Пока летишь, бабка не схватит"},
-	{"id": "slide", "rows": [["Ctrl", "на бегу: скольжение"]], "note": "В воздухе — резко вниз"},
-	{"id": "super", "rows": [["Пробел + Shift", "суперрывок"]], "note": "Нажми вместе. Тратит два заряда"},
-	{"id": "blast", "rows": [["ЛКМ", "дробовиком под ноги"]], "note": "Отдача подбросит вверх"},
+	{"id": "fire", "fight": true, "rows": [["{fire}", "огонь"]], "note": "Одно касание бабки — и конец. Стреляй раньше"},
+	{"id": "reload", "fight": true, "rows": [["{reload}", "перезарядка"]], "note": "Патроны бесконечные"},
+	{"id": "switch", "fight": true, "rows": [["{weapon_1}", "дробовик"], ["{weapon_2}", "АК-74"]], "note": "Можно и колесом мыши"},
+	{"id": "piss", "fight": true, "rows": [["{piss}", "держать: струя"]], "note": "Попади бабке в лицо, и она ослепнет"},
+	{"id": "move", "rows": [["{move_forward} {move_left} {move_back} {move_right}", "ходьба"], ["Мышь", "обзор"]]},
+	{"id": "jump", "rows": [["{jump}", "прыжок"]], "note": "В воздухе у стены — отскок от неё"},
+	{"id": "dash", "rows": [["{dash}", "рывок"]], "note": "Пока летишь, бабка не схватит"},
+	{"id": "slide", "rows": [["{slide}", "на бегу: скольжение"]], "note": "В воздухе — резко вниз"},
+	{"id": "super", "rows": [["{jump} + {dash}", "суперрывок"]], "note": "Нажми вместе. Тратит два заряда"},
+	{"id": "blast", "rows": [["{fire}", "дробовиком под ноги"]], "note": "Отдача подбросит вверх"},
 ]
 
 var seen: Array = []
@@ -51,6 +52,9 @@ static func wanted() -> bool:
 func _ready() -> void:
 	seen = Prefs.hints_seen()
 	_build()
+	Prefs.controls_changed.connect(func() -> void:
+		if not current.is_empty() and current.id != "off":
+			_show(current))
 
 
 func _build() -> void:
@@ -76,7 +80,7 @@ func _build() -> void:
 	box.add_child(_rows)
 	_note = Game.hud._label("", 18, Palette.FROST, Game.hud._font_text)
 	box.add_child(_note)
-	_foot = Game.hud._label("H — выключить подсказки", 14, Palette.DIM, Game.hud._font_text)
+	_foot = Game.hud._label("", 14, Palette.DIM, Game.hud._font_text)
 	box.add_child(_foot)
 	_card.hide()
 	Game.hud.root.add_child(_card)
@@ -112,13 +116,14 @@ func _show(step: Dictionary) -> void:
 	for item: Array in step.rows:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
-		row.add_child(_key(item[0]))
+		row.add_child(_key(Controls.fill(item[0])))
 		row.add_child(Game.hud._label(item[1], 23, Color.WHITE, Game.hud._font_text))
 		_rows.add_child(row)
 	_note.text = step.get("note", "")
 	_note.visible = _note.text != ""
 	_rows.visible = not step.rows.is_empty()
 	_foot.visible = _rows.visible
+	_foot.text = Controls.fill("{hide_hints} — выключить подсказки")
 	_style.border_color = Palette.ICE
 	_style.bg_color = Color(0.05, 0.07, 0.12, 0.72)
 	_card.reset_size()
@@ -273,9 +278,8 @@ func _finish() -> void:
 	Prefs.change("hints", 0)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	var key := event as InputEventKey
-	if key.pressed and not key.echo and key.physical_keycode == KEY_H and _card.visible and Prefs.values.hints == 1:
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("hide_hints") and _card.visible and Prefs.values.hints == 1:
 		get_viewport().set_input_as_handled()
 		Prefs.change("hints", 0)
 		_show({"id": "off", "rows": [], "note": "Подсказки выключены.\nВернуть их можно в настройках (Esc)"})
