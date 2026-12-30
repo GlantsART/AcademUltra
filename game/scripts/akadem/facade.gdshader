@@ -302,16 +302,10 @@ void fragment() {
 			float rails = share(sw, 0.61, 0.69) + share(sw, 2.31, 2.38);
 			float posts = lines(fu, 0.0, 0.58, 0.026 + bold.x) * left
 				+ lines(fu, L, 0.58, 0.026 + bold.x) * right;
-			float open = 0.0;
-			if (style == S_RIBBON || style == S_TILED) {
-				open = (cover(fv, y0 + (nf - 1.0) * fh + 0.66, y0 + (nf - 1.0) * fh + 2.38)
-					+ cover(fv, y0 + (nf - 4.0) * fh + 0.66, y0 + (nf - 4.0) * fh + 2.38)) * left;
-			}
 			vec3 balcony_glass = mix(glass_color * 0.61, sky_glass, 0.26 + 0.31 * tone(fu, 0.58, wf + seed * 9.0));
 			col = mix(col, wall * 0.71, (left + right) * share(sw, 0.08, 0.61));
 			col = mix(col, balcony_glass, (left + right) * loggia);
 			col = mix(col, frame_color * 0.82, posts * loggia + (left + right - posts) * rails);
-			col = mix(col, vec3(0.034, 0.030, 0.028), open);
 			if (!bevel) {
 				float strips = cover(fu, L * 0.5 - 0.06, L * 0.5 + 0.06)
 					+ cover(fu, L * 0.5 - 0.40, L * 0.5 - 0.28) + cover(fu, L * 0.5 + 0.28, L * 0.5 + 0.40);

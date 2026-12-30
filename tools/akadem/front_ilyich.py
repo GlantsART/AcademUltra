@@ -19,7 +19,7 @@ HOTEL_ANNEX = dict(main='#D8BB88', acc='#D8BB88', plinth='#776858',
 # trees and props of the layout do not move. 'keep': the committed doors, balconies and props stay as they are.
 LATE = {
 	# Ильича, 23: brick and a tall crown. In this profile RIBBON and PLAIN are wide loggia faces;
-	# TILED and PANEL continue the loggias across the bevels. RIBBON and TILED have open bays.
+	# TILED and PANEL continue the loggias across the bevels. All loggias are glazed (the owner's request).
 	# circle 2 (29.12.2026): the crown and the notch walls read as beige-brown brick, the main brick a little more orange
 	'w44691750': dict(main='#B8623F', acc='#A8917D', plinth='#686568', style=S_MASONRY, end=S_MASONRY, bands=4,
 	                  f=(2.79, 3.0, 1.8, 1.5, 1.0), keep=True,

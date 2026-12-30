@@ -3,11 +3,11 @@ extends RefCounted
 ## without backs against its faces, the white letter N with blue sides, the snowflake on brackets and snow on the stems.
 ## build() appends to the square's sculpture mesh and to its solid list (box faces for the collider).
 
-const DECK_AT := Vector2(-316.0, -191.5)
+const DECK_AT := Vector2(-316.73, -192.87)  # right of the enclosure, 6.7 m from the entrance axis
 const DECK_R := 1.5  # radius to the corners of the hexagon
 const DECK_H := 0.72
 const DECK_SNOW := 0.02  # snow cap on the deck top
-const SEAT_FACES := [0, 2, 4]  # every other hexagon face: these keep the seats clear of the cycleways
+const SEAT_FACES := [0, 2, 4]  # every other hexagon face: none looks straight at the enclosure
 const SEAT_LEN := 1.3
 const SEAT_DEPTH := 0.6
 const SEAT_TOP := 0.45  # seat top above the ground
@@ -18,7 +18,7 @@ const LETTER_STEM := 0.42
 const LETTER_BAR := 0.71  # vertical thickness of the diagonal
 const LETTER_D := 0.32
 const LETTER_SHIFT := 0.94  # the letter's bottom-left corner is this far left of the deck centre
-const LETTER_FRONT := Vector3(0.87, 0.0, 0.5)  # the front faces the street, away from the tower
+const LETTER_FRONT := Vector3(0.8829476, 0.0, 0.4694716)  # along the entrance axis, away from the tower
 const STEM_SNOW := 0.08
 const STEM_SNOW_W := 0.035
 const FLAKE_R := 0.38
@@ -39,7 +39,7 @@ const STEEL := Color("9aa3ae")
 
 
 static func build(b: AkademKit.Builder, solid: Array) -> void:
-	var deck := Transform3D(Basis.IDENTITY, Vector3(DECK_AT.x, 0.0, DECK_AT.y))
+	var deck := deck_frame()
 	var top := DECK_H + DECK_SNOW
 	b.cyl(Vector3.ZERO, DECK_R, DECK_R, DECK_H, 6, WOOD, false, deck)
 	b.cyl(Vector3(0, DECK_H, 0), DECK_R, DECK_R, DECK_SNOW, 6, SNOW, true, deck)
@@ -59,6 +59,11 @@ static func build(b: AkademKit.Builder, solid: Array) -> void:
 		if k in SEAT_FACES:
 			_seat(b, solid, deck, Vector3((v.x + w.x) * 0.5, 0.0, (v.z + w.z) * 0.5), out_n)
 	_letter(b, solid, Vector3(DECK_AT.x, top, DECK_AT.y))
+
+
+## The deck stands square to the entrance axis: x points away from the tower.
+static func deck_frame() -> Transform3D:
+	return Transform3D(Basis(LETTER_FRONT, Vector3.UP, LETTER_FRONT.cross(Vector3.UP)), Vector3(DECK_AT.x, 0.0, DECK_AT.y))
 
 
 ## Box faces (both sides) for a collider, appended to solid in world space.

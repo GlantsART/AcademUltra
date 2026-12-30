@@ -4,6 +4,8 @@ extends RefCounted
 ## lamps, benches and tall pines on the outer edges. The N* sculpture is in ngu_letter.gd.
 ## clear() drops the trees, bushes, snowdrifts and props standing here; it runs on the map data before props and trees
 ## are built (AkademWorld.build). Map coordinates: X east, Z south, metres.
+## Everything is laid out square to the entrance axis of the tower: outlines and places are Vector2(along, lateral),
+## "along" grows away from the tower, "lateral" is 0 on the axis and positive to the left of a viewer facing the tower.
 
 const LETTER := preload("res://scripts/akadem/ngu_letter.gd")
 
@@ -23,18 +25,21 @@ const Y_LAWN := 0.06
 const HEDGE_H := 0.35
 const HEDGE_SNOW := 0.03
 
-# Plaza outline: footway centrelines from the steps round to the crossing corner (footways 1104, 1719, 1882, 1103).
-const PLAZA := [Vector2(-346.6, -188.6), Vector2(-342.4, -186.2), Vector2(-318.3, -172.0), Vector2(-305.4, -175.3),
-	Vector2(-310.0, -193.1), Vector2(-332.4, -204.5), Vector2(-335.4, -205.0)]
-# Fan lawns: the triangles between the diagonal footways. The north-east one has its acute corner (at -310, -193.1)
-# cut off by a chord 4 m from it, so no wedge of lawn sticks out beside the deck.
-const LAWN_SW := [Vector2(-318.3, -172.0), Vector2(-351.9, -191.7), Vector2(-347.4, -163.1)]
-const LAWN_NE := [Vector2(-342.3, -209.6), Vector2(-313.56, -194.92), Vector2(-311.14, -196.93), Vector2(-318.9, -223.1)]
+# Entrance axis of the tower
+const TOWER_OUT := Vector3(0.8829476, 0, 0.4694716)
+const TOWER_SIDE := Vector3(-TOWER_OUT.z, 0, TOWER_OUT.x)
+const TOWER_AXIS_S := -14.9
+
+# Plaza outline: long sides parallel to the axis, the front follows the two footways to the crossing corner.
+const PLAZA := [Vector2(-393.5, 12.0), Vector2(-361.3, 12.0), Vector2(-352.0, 3.5), Vector2(-366.1, -12.0),
+	Vector2(-393.5, -12.0)]
+# Fan lawns: the triangles between the diagonal footways, their inner sides at the same distance from the axis.
+const LAWN_SW := [Vector2(-361.4, 12.1), Vector2(-399.7, 12.1), Vector2(-383.3, 34.0)]
+const LAWN_NE := [Vector2(-399.0, -12.1), Vector2(-366.4, -12.1), Vector2(-386.3, -32.4)]
 const HEDGE_INSET := 2.5  # hedge line this far inside the lawn edges
 const HEDGE_SEG := 0.5  # hedge segment length
 const HEDGE_END := 1.45  # no hedge this close to a lawn corner
 const HEDGE_SPAN_TRIM := 2.4  # the hedge stops this much short of the whole edge
-const HEDGE_DECK_GAP := 4.0  # no hedge this close to the deck
 const SPRUCE_SCALE := 0.58  # the game's spruce is 9.5 m tall, so 5.5 m
 const SPRUCES := [Vector2(-331.4, -216.2), Vector2(-327.0, -213.9), Vector2(-322.6, -211.5),
 	Vector2(-318.2, -209.2), Vector2(-313.8, -206.9)]
@@ -44,27 +49,17 @@ const ZONE_MARGIN := 1.5  # clear() reaches this far past the plaza and the lawn
 const SIGN_AT := Vector2(-310.8, -175.5)  # the crossing sign stays: it is by the kerb
 const SIGN_KEEP := 1.0  # radius around SIGN_AT in which the crossing sign is kept
 
-# Axis of the square, from the tower steps to the crossing corner. Computed once, at load.
-const AXIS_FROM := Vector2(-339.0, -197.5)  # in front of the tower steps
-const AXIS_TO := Vector2(-305.4, -175.3)  # the crossing corner
-const AXIS_LEN := 40.27  # |AXIS_TO - AXIS_FROM|
-const AXIS_U := (AXIS_TO - AXIS_FROM) / AXIS_LEN  # along the axis
-const AXIS_N := Vector2(-AXIS_U.y, AXIS_U.x)  # across it, towards the south-west
-
-# Pink frames and bands on the plaza, along the axis (t) and across it
-const FRAME_T := [6.5, 10.5, 14.5, 18.5, 22.5]
+# The enclosure, and the pink frames and bands on the plaza placed symmetrically around it
+const FENCE_AT := -374.2
+const FENCE_CENTRE := TOWER_OUT * FENCE_AT + TOWER_SIDE * TOWER_AXIS_S
+const FRAME_OFFSETS := [-14.0, -9.0, 9.0, 14.0]  # two frames before the enclosure and two behind it
 const FRAME_HALF := 1.3
 const FRAME_W := 0.22
-const PATTERN_T0 := 5.0
-const PATTERN_T1 := 27.0
-const PATTERN_LAT_IN := 4.7
-const PATTERN_LAT_OUT := 5.7
+const BAND_FROM := -389.5
+const BAND_TO := -366.0
+const BAND_LAT_IN := 9.3
+const BAND_LAT_OUT := 10.1
 
-# The enclosure and the furniture follow the entrance axis, not the diagonal paving.
-const TOWER_OUT := Vector3(0.8829476, 0, 0.4694716)
-const TOWER_SIDE := Vector3(-TOWER_OUT.z, 0, TOWER_OUT.x)
-const TOWER_AXIS_S := -14.9
-const FENCE_CENTRE := Vector3(-323.7, 0, -188.2)
 const FENCE_ALONG := 10.0
 const FENCE_ACROSS := 8.0
 const SECTION_LEN := 2.0
@@ -77,11 +72,10 @@ const RING_R := 0.073
 const RING_INNER := 0.052
 const SECTION_BLOCK_T := 0.12
 
-# Coordinates projected onto the tower axes; positive lateral is to the viewer's left.
 const LAMPS := [Vector2(-392, 15.2), Vector2(-377, 15.2), Vector2(-365, 15.2),
 	Vector2(-392, -15.2), Vector2(-377, -15.2), Vector2(-365, -15.2)]
-const BENCHES := [Vector2(-392, 14), Vector2(-378, 14), Vector2(-392, -14), Vector2(-387.3, -14),
-	Vector2(-382.7, -14), Vector2(-378, -14)]
+const BENCHES := [Vector2(-392, 13.7), Vector2(-378, 13.7), Vector2(-392, -13.7), Vector2(-387.3, -13.7),
+	Vector2(-382.7, -13.7), Vector2(-378, -13.7)]  # in front of the hedges
 const BENCH_LEN := 2.0
 const BENCH_H := 0.92
 const BENCH_D := 0.69
@@ -163,18 +157,22 @@ static func build(world: AkademWorld) -> void:
 	var fence_frame := Transform3D(Basis(TOWER_OUT, Vector3.UP, TOWER_SIDE), FENCE_CENTRE)
 	LETTER.block(exclusion, fence_frame, Vector3.UP * 0.75, Vector3(FENCE_ALONG, 1.5, FENCE_ACROSS))
 	var deck_width: float = 2.0 * (LETTER.DECK_R + LETTER.SEAT_DEPTH)
-	LETTER.block(exclusion, Transform3D.IDENTITY, _flat(LETTER.DECK_AT, 0.75), Vector3(deck_width, 1.5, deck_width))
+	LETTER.block(exclusion, LETTER.deck_frame(), Vector3.UP * 0.75, Vector3(deck_width, 1.5, deck_width))
 	world._add_collider(world, PackedVector3Array(exclusion), Game.LAYER_NAV, "NguSquareObstaclesNav")
 
 
-## Point `t` metres from the steps along the axis, `lat` metres to the south-west (+) or north-east (-).
-static func _at(t: float, lat: float) -> Vector3:
-	var p := AXIS_FROM + AXIS_U * t + AXIS_N * lat
-	return Vector3(p.x, 0.0, p.y)
-
-
+## A place Vector2(along, lateral) on the map, at ground level.
 static func _tower_at(p: Vector2) -> Vector3:
 	return TOWER_OUT * p.x + TOWER_SIDE * (TOWER_AXIS_S + p.y)
+
+
+## An outline of (along, lateral) points in map coordinates.
+static func _outline(points: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p: Vector2 in points:
+		var at := _tower_at(p)
+		out.append(Vector2(at.x, at.z))
+	return out
 
 
 static func _flat(p: Vector2, y: float) -> Vector3:
@@ -184,7 +182,8 @@ static func _flat(p: Vector2, y: float) -> Vector3:
 ## Flat rectangle between t0..t1 along the axis and l0..l1 across it.
 static func _rect(b: AkademKit.Builder, t0: float, t1: float, l0: float, l1: float, y: float, col: Color) -> void:
 	var up := Vector3.UP * y
-	b.quad(_at(t0, l0) + up, _at(t1, l0) + up, _at(t1, l1) + up, _at(t0, l1) + up, Vector3.UP, col)
+	b.quad(_tower_at(Vector2(t0, l0)) + up, _tower_at(Vector2(t1, l0)) + up, _tower_at(Vector2(t1, l1)) + up,
+		_tower_at(Vector2(t0, l1)) + up, Vector3.UP, col)
 
 
 static func _frame(b: AkademKit.Builder, t: float) -> void:
@@ -197,21 +196,21 @@ static func _frame(b: AkademKit.Builder, t: float) -> void:
 
 
 static func _plaza(b: AkademKit.Builder) -> void:
-	var poly := PackedVector2Array(PLAZA)
+	var poly := _outline(PLAZA)
 	var idx := Geometry2D.triangulate_polygon(poly)
 	for i in range(0, idx.size(), 3):
 		b.tri(_flat(poly[idx[i]], Y_PLAZA), _flat(poly[idx[i + 1]], Y_PLAZA), _flat(poly[idx[i + 2]], Y_PLAZA),
 			Vector3.UP, PAVE)
-	for t: float in FRAME_T:
-		_frame(b, t)
-	_rect(b, PATTERN_T0, PATTERN_T1, PATTERN_LAT_IN, PATTERN_LAT_OUT, Y_PATTERN, ROSE)
-	_rect(b, PATTERN_T0, PATTERN_T1, -PATTERN_LAT_OUT, -PATTERN_LAT_IN, Y_PATTERN, ROSE)
+	for t: float in FRAME_OFFSETS:
+		_frame(b, FENCE_AT + t)
+	_rect(b, BAND_FROM, BAND_TO, BAND_LAT_IN, BAND_LAT_OUT, Y_PATTERN, ROSE)
+	_rect(b, BAND_FROM, BAND_TO, -BAND_LAT_OUT, -BAND_LAT_IN, Y_PATTERN, ROSE)
 
 
-## One fan lawn (a triangle or the cut-off triangle): snow inside and a low hedge along its sides.
+## One fan lawn: snow inside and a low hedge along its sides.
 ## The hedge is visual only: no collision and no navigation, so the lawn can be crossed.
 static func _lawn(b: AkademKit.Builder, outline: Array) -> void:
-	var poly := PackedVector2Array(outline)
+	var poly := _outline(outline)
 	var inner: PackedVector2Array = Geometry2D.offset_polygon(poly, -HEDGE_INSET, Geometry2D.JOIN_MITER)[0]
 	var idx := Geometry2D.triangulate_polygon(inner)
 	for i in range(0, idx.size(), 3):
@@ -224,8 +223,6 @@ static func _lawn(b: AkademKit.Builder, outline: Array) -> void:
 		var yaw := atan2(-dir.y, dir.x)
 		for j in int((d.length() - HEDGE_SPAN_TRIM) / HEDGE_SEG):
 			var p := a + dir * (HEDGE_END + HEDGE_SEG * j)
-			if p.distance_to(LETTER.DECK_AT) < HEDGE_DECK_GAP:
-				continue
 			var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, Y_LAWN, p.y))
 			b.box(Vector3(0, HEDGE_H * 0.5, 0), Vector3(HEDGE_SEG, HEDGE_H, HEDGE_SEG), HEDGE, xf)
 			b.box(Vector3(0, HEDGE_H + HEDGE_SNOW * 0.5, 0), Vector3(HEDGE_SEG, HEDGE_SNOW, HEDGE_SEG), SNOW, xf)
@@ -320,7 +317,7 @@ static func _porch() -> PackedVector2Array:
 
 static func _zones() -> Array:
 	var out := []
-	for poly in [PackedVector2Array(PLAZA), PackedVector2Array(LAWN_SW), PackedVector2Array(LAWN_NE), _porch()]:
+	for poly in [_outline(PLAZA), _outline(LAWN_SW), _outline(LAWN_NE), _porch()]:
 		out.append_array(Geometry2D.offset_polygon(poly, ZONE_MARGIN, Geometry2D.JOIN_ROUND))
 	return out
 

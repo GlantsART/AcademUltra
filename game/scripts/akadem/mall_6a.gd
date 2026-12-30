@@ -252,7 +252,7 @@ func _arch(p1: Vector2, p2: Vector2, lat: Vector2) -> void:
 		_surface(skin, a0, a1, b1, b0, n, color, kind, Vector2(p.distance_to(q), length))
 	var lat3 := Vector3(lat.x, 0, lat.y)
 	var axis3 := Vector3(axis.x, 0, axis.y)
-	# Front portal: closed door between two glazed strips, arch sign above.
+	# Front portal: closed door between two glazed strips, no sign (the owner's request).
 	var t_front := Transform3D(Basis(lat3, Vector3.UP, -axis3), _point(front, 0.0))
 	_face_poly(t_front, profile, TRIM, PLAIN, true)
 	for side: float in [-1.0, 1.0]:
@@ -262,7 +262,6 @@ func _arch(p1: Vector2, p2: Vector2, lat: Vector2) -> void:
 	_curtain(t_front, -0.55, 0.55, 0.036, 0.55,
 		[[2.22, 3.06, ROUND_GLASS], [3.06, 4.41, ROUND_GLASS]], BLACK)
 	_door(t_front, 0.0, 0.0, 0.05, 1.06, 2.14, BLACK)
-	_sign(t_front, Vector3(0.0, 4.85, 0.0), "KAZANOVA", 2.0, 0.4, WHITE, Color("141414"))
 	# Back portal on the DE side: closed door under a green cross.
 	var t_back := Transform3D(Basis(lat3, Vector3.UP, axis3), _point(back, 0.0))
 	_face_poly(t_back, profile, TRIM, PLAIN, true)
