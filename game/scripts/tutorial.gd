@@ -16,16 +16,15 @@ const TOP := 72.0               # without the objective above it
 const UNDER := 14.0             # below the objective
 ## In the order they are offered; an action in braces stands for its key (Controls.fill). fight: only with grannies about; such a card also takes the place of a calm one.
 const STEPS: Array[Dictionary] = [
-	{"id": "fire", "fight": true, "rows": [["{fire}", "огонь"]], "note": "Одно касание бабки — и конец. Стреляй раньше"},
 	{"id": "reload", "fight": true, "rows": [["{reload}", "перезарядка"]], "note": "Патроны бесконечные"},
 	{"id": "switch", "fight": true, "rows": [["{weapon_1}", "дробовик"], ["{weapon_2}", "АК-74"]], "note": "Можно и колесом мыши"},
 	{"id": "piss", "fight": true, "rows": [["{piss}", "держать: струя"]], "note": "Попади бабке в лицо, и она ослепнет"},
 	{"id": "move", "rows": [["{move_forward} {move_left} {move_back} {move_right}", "ходьба"], ["Мышь", "обзор"]]},
 	{"id": "jump", "rows": [["{jump}", "прыжок"]], "note": "В воздухе у стены — отскок от неё"},
 	{"id": "dash", "rows": [["{dash}", "рывок"]], "note": "Пока летишь, бабка не схватит"},
+	{"id": "blast", "rows": [["{fire}", "выстрел дробовиком под себя"]], "note": "Смотри вниз: отдача подбросит вверх,\nа наискосок ещё и разгонит"},
 	{"id": "slide", "rows": [["{slide}", "на бегу: скольжение"]], "note": "В воздухе — резко вниз"},
 	{"id": "super", "rows": [["{jump} + {dash}", "суперрывок"]], "note": "Нажми вместе. Тратит два заряда"},
-	{"id": "blast", "rows": [["{fire}", "дробовиком под ноги"]], "note": "Отдача подбросит вверх"},
 ]
 
 var seen: Array = []
@@ -211,8 +210,6 @@ func _next() -> Dictionary:
 func _ready_for(id: String) -> bool:
 	var w: Weapons = Game.player.weapons
 	match id:
-		"fire":
-			return _near
 		"reload":
 			return _near and w.current < 2 and w.mags[w.current] * 2 <= int(w.def()["mag"])
 		"switch":
@@ -222,7 +219,7 @@ func _ready_for(id: String) -> bool:
 		"super":
 			return seen.has("dash") and seen.has("slide")
 		"blast":
-			return not _near and Game.kills >= 6 and w.current == 0
+			return w.current == 0 and w.mags[0] > 0
 	return true
 
 
@@ -254,8 +251,6 @@ func _did(id: String, p: Player, w: Weapons) -> bool:
 			return p._dash_super
 		"slide":
 			return p._sliding
-		"fire":
-			return w._flash_t > 0.0
 		"reload":
 			return w._reload_t >= 0.0
 		"switch":

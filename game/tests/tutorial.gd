@@ -103,14 +103,13 @@ func run() -> void:
 	var g := d.spawn_granny(p.global_position + p.forward() * 18.0, 1, Granny.S.WANDER)
 	g.standing = true
 	g.aggro_radius = 0.0
-	check(await comes("fire", 60) and not t.seen.has("dash"), "a granny near: fire comes first, the dash is not lost")
-	await phys(20)
-	await snap("tutorial_fire")
-	p.set_look(p.rotation.y + 1.5, 0.3)
-	await hold("fire", 5)
-	check(t.seen.has("fire"), "the shot is learnt")
+	await phys(40)
+	check(t.current.get("id") == "dash", "a granny near: a full gun needs no card, the dash stays")
 	Game.kills = 3
-	check(await comes("switch"), "then the other gun")
+	check(await comes("switch", 60) and not t.seen.has("dash"), "in a fight the other gun comes first, the dash is not lost")
+	await phys(20)
+	await snap("tutorial_fight")
+	p.weapons.mags[0] = 4
 	p.weapons.reload()
 	await phys(10)
 	check(t.seen.has("reload") and Prefs.hints_seen().has("reload"), "a reload without a card is learnt too, and saved")
@@ -118,7 +117,9 @@ func run() -> void:
 	p.weapons.switch_to(1)
 	await phys(5)
 	check(t.seen.has("switch"), "the other gun is learnt")
+	await phys(30)   # the gun is being raised
 	p.weapons.switch_to(0)
+	check(p.weapons.current == 0, "the shotgun again")
 	# a death: a new node goes on from there
 	var known: Array = t.seen.duplicate()
 	t._card.queue_free()
@@ -129,6 +130,17 @@ func run() -> void:
 	check(await comes("dash"), "the dash comes back")
 	await phys(int(Tutorial.TIME * 60.0) + 10)
 	check(t.seen.has("dash"), "a card nobody obeys goes by itself")
+	check(await comes("blast"), "then the boost with the shotgun")
+	await phys(20)
+	await snap("tutorial_blast")
+	p.set_look(p.rotation.y, 0.2)
+	await hold("fire", 5)
+	await phys(60)
+	check(not t.seen.has("blast"), "an ordinary shot is not a boost")
+	p.set_look(p.rotation.y, -PI * 0.5)
+	await hold("fire", 5)
+	check(t.seen.has("blast") and p.velocity.y > 2.0, "a shot under himself is")
+	p.set_look(p.rotation.y, 0.0)
 	check(await comes("slide"), "the next one")
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_H

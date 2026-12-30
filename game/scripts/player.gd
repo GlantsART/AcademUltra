@@ -5,6 +5,7 @@ extends CharacterBody3D
 signal died(cause: String)
 
 var blast_air := false   # thrown up by his own shotgun, not landed yet
+var super_air := false   # flies on a super dash, not landed yet; both at once: the superboost
 
 const WALK := 9.0
 const ACCEL_GROUND := 80.0
@@ -543,6 +544,8 @@ func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void
 ## Turns the running dash into a super dash (strong, with a lift). The caller pays the charges.
 func _make_super(now: float) -> void:
 	_dash_super = true
+	super_air = true
+	_check_superboost()
 	_dash_t = SUPER_TIME
 	invulnerable_until = maxf(invulnerable_until, now + SUPER_TIME + 0.15)
 	if _dash_blast:
@@ -554,6 +557,12 @@ func _make_super(now: float) -> void:
 	camera.fov = _fov_base + 22.0
 	add_trauma(0.3)
 	Audio.play("dash", 0.0, 0.03)
+
+
+## A super dash and a shotgun blast in one flight, in any order.
+func _check_superboost() -> void:
+	if blast_air and super_air:
+		Achievements.unlock(&"superboost")
 
 
 ## Walking, air control, jumps, wall bounce, fast fall and slide (everything except dashing).
@@ -648,6 +657,7 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 	var hl := hv.length()
 	if on_floor_now:
 		blast_air = false
+		super_air = false
 		# only a real touch of the floor (also during dashes) restores the wall bounce
 		_wall_ready = true
 		_air_carry = false
@@ -880,6 +890,7 @@ func blast_jump(impulse: Vector3) -> void:
 	_blast = impulse   # a dash that starts within INPUT_WINDOW takes it along (see _physics_process)
 	_blast_at = _clock
 	blast_air = true
+	_check_superboost()
 	if _dash_t > 0.0:
 		_push_dash(impulse)
 	else:

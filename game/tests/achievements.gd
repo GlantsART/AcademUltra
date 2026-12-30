@@ -101,7 +101,7 @@ func rules() -> void:
 	var ids := {}
 	for a in Achievements.LIST:
 		ids[a.id] = true
-	check(ids.size() == 22 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 5, "22 different ones, 5 hidden")
+	check(ids.size() == 23 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 5, "23 different ones, 5 hidden")
 
 
 func skill() -> void:
@@ -128,6 +128,7 @@ func skill() -> void:
 	check(has("blast"), "a kill in the flight")
 	await phys(150)
 	check(not p.blast_air and p.is_on_floor(), "landed: the flight is over")
+	await superboost()
 	for i in 9:
 		granny(8.0).blind()
 	var g := granny(8.0)
@@ -147,6 +148,39 @@ func skill() -> void:
 	Achievements.counts.kills = 999
 	kill(1)
 	check(has("kills"), "the thousandth")
+
+
+## The keys as a player presses them: Space + Shift, then a shot straight down.
+func superboost() -> void:
+	p.dash_charges = 3.0
+	await super_dash()
+	check(p.super_air and not has("superboost"), "a super dash alone is not enough")
+	await phys(200)
+	check(not p.super_air and p.is_on_floor(), "landed")
+	p.set_look(p.rotation.y, -PI * 0.5)
+	await shoot()
+	check(p.blast_air and not has("superboost"), "a blast alone is not enough")
+	await phys(200)
+	p.dash_charges = 3.0
+	await super_dash()
+	await shoot()
+	check(has("superboost"), "both in one flight")
+	p.set_look(p.rotation.y, 0.0)
+	await phys(260)
+
+
+func super_dash() -> void:
+	Input.action_press("jump")
+	Input.action_press("dash")
+	await phys(3)
+	Input.action_release("jump")
+	Input.action_release("dash")
+
+
+func shoot() -> void:
+	Input.action_press("fire")
+	await phys(3)
+	Input.action_release("fire")
 
 
 ## The card: one at a time in the corner, under a call, not during the pause.
