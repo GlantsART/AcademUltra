@@ -7,6 +7,8 @@ enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLI
 
 signal limb_shot(part: String)
 
+var hunted := false   # she has chased him on foot: letting her go counts (Achievements.let_go)
+
 const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
 const LIMB_HP := 30.0
 const TORSO_HP := 100.0
@@ -348,6 +350,7 @@ func blind() -> void:
 	if blinded or not is_alive():
 		return
 	blinded = true
+	Achievements.granny_blinded()
 	seated = false
 	wake_delay = -1.0
 	home = global_position
@@ -487,6 +490,7 @@ func run_over(car_velocity: Vector3) -> void:
 			var imp := car_velocity * randf_range(0.5, 0.9) + Vector3(randf_range(-3, 3), randf_range(4, 9), randf_range(-3, 3))
 			_detach(p, imp)
 	_die(car_velocity, true)
+	Achievements.granny_run_over()
 
 
 ## A shotgun blast throws her back (or throws the corpse, if it killed her).
@@ -551,6 +555,8 @@ func start_chase(alarm := false) -> void:
 	standing = false
 	if state == S.WANDER:
 		state = S.CHASE
+		if is_instance_valid(target) and target.vehicle == null:
+			hunted = true
 		_state_t = 0.0
 		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
 	wake_delay = -1.0
@@ -579,6 +585,7 @@ func _die(dir: Vector3, gibbed: bool, quiet := false, credit := true) -> void:
 		Effects.ground_splat(global_position, 2.2)
 	if credit:
 		Game.add_kill()
+		Achievements.granny_killed()
 		if Game.director:
 			Game.director.on_granny_killed(self)
 	_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0

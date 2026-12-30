@@ -604,6 +604,7 @@ func _inspect_step(delta: float) -> void:
 	if _inspect_t < 0.0:
 		return
 	_inspect_t += delta
+	Achievements.inspecting()
 	var ev: Array = Poses.events(current)
 	while _inspect_ev < ev.size() and _inspect_t >= float(ev[_inspect_ev][0]):
 		Audio.play(String(ev[_inspect_ev][1]), float(ev[_inspect_ev][2]), 0.03)

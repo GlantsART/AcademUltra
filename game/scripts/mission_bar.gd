@@ -295,6 +295,7 @@ func arena_cleared() -> void:
 	state = St.SOBER
 	director.player.sober_up(SOBER_TIME)
 	director.scooter = scooter
+	Achievements.unlock(&"bar")
 	Game.hud.flash_message("РЕЙД ОТБИТ!", 3.0)
 	Game.hud.set_objective("Выйди на улицу: у входа жёлтый самокат")
 	_point_marker(scooter.global_position)

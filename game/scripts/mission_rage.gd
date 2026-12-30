@@ -240,6 +240,7 @@ func _shot(_part: String, g: Granny) -> void:
 func _complete(task: int) -> void:
 	hud.completed[task] = true
 	if not hud.completed.has(false):
+		Achievements.unlock(&"revenge")
 		for g: Granny in director._living.duplicate():
 			if g.state != Granny.S.AMBUSH or candidates.has(g):
 				_discard(g)   # no tasks left: none of them stays (the forest ambush is not a task's)

@@ -275,6 +275,7 @@ func arena_cleared() -> void:
 	for g in director.grannies:
 		if is_instance_valid(g):
 			g.goal_override = Vector3.INF
+	Achievements.unlock(&"ticket")
 	Game.hud.flash_message("АВТОМАТ СПАСЁН!", 3.0)
 	Game.hud.set_objective("Забери билет с алтаря")
 	Game.hud.set_objective_sub("")

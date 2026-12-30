@@ -6,7 +6,7 @@ const SIZES := [Vector2i(960,540),Vector2i(1280,720),Vector2i(1366,768),Vector2i
 ## The first is automatic (limit_fps), the last has no limit. The saved value is the index: add new ones at the end.
 const CAPS := [0,30,60,75,90,120,144,165,240,0]
 var values := {"Music":75,"Grannies":75,"Effects":75,"Voices":75,
-	"mouse":100,"fov":80,"size":3,"cap":0,"full":0,"fps":0,"vsync":1}
+	"mouse":100,"fov":80,"size":3,"cap":0,"full":0,"fps":0,"vsync":1,"hints":1}
 var counter := Label.new()
 var config := ConfigFile.new()
 
@@ -33,11 +33,23 @@ func _ready() -> void:
 func change(key:String, value:int) -> void:
 	values[key] = value
 	config.set_value("settings",key,value)
+	if key == "hints":   # on: the whole tutorial again
+		config.set_value("tutorial","seen",[])
 	if config.save(FILE) != OK:
 		push_warning("Не удалось записать настройки")
 	apply()
 	if key in ["size","full","vsync"]:
 		display()
+
+## Cards of the tutorial (tutorial.gd) he knows already: a death does not bring them back.
+func hints_seen() -> Array:
+	var seen = config.get_value("tutorial","seen",[])
+	return seen.duplicate() if seen is Array else []
+
+func save_hints_seen(seen: Array) -> void:
+	config.set_value("tutorial","seen",seen)
+	if config.save(FILE) != OK:
+		push_warning("Не удалось сохранить настройки")
 
 func apply() -> void:
 	for bus in BUSES:

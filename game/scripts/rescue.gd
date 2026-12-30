@@ -74,6 +74,7 @@ func start(player: Player, watch: StuckWatch) -> void:
 	Game.hud._center(_caption, 0.73)
 	Game.hud.root.add_child(_caption)
 	Audio.play("hero_whoosh", -2.0, 0.0)
+	Achievements.unlock(&"arkady")
 	_hero = JudgmentModels.hero()
 	add_child(_hero)
 	_chest_height = _hero.get_node("Body").position.y

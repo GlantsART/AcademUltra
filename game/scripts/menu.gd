@@ -2,7 +2,7 @@ extends CanvasLayer
 
 const ART := preload("res://assets/ui/menu.png")
 const SIZE := Vector2(1672,941)
-const TITLES := ["Начать игру","Продолжить игру","Настройки","О разработчиках","Выйти"]
+const TITLES := ["Начать игру","Продолжить игру","Достижения","Настройки","О разработчиках","Выйти"]
 const Palette := preload("res://scripts/menu_palette.gd")
 const Decor := preload("res://scripts/menu_decor.gd")
 const INK := Palette.INK
@@ -10,13 +10,15 @@ var stage := Control.new()
 var page:Control
 var focus:Button
 var resume_mode := false
+var _inner := false   # a page opened from the pause: it goes back to the pause, not to the game
 const Poster := preload("res://scripts/menu_action.gd")
 const DevMenu := preload("res://scripts/dev_menu.gd")
+const AchievementsPage := preload("res://scripts/achievements_page.gd")
 var action:Poster
 var paint := ShaderMaterial.new()
 var headline := FontVariation.new()
-## Freeze of the five title buttons (0 thawed .. 1 frozen), read by menu.gdshader.
-var frost := PackedFloat32Array([0,0,0,0,0])
+## Freeze of the title buttons (0 thawed .. 1 frozen), read by menu.gdshader.
+var frost := PackedFloat32Array([0,0,0,0,0,0])
 var _buttons: Array[Button] = []
 var _decor: Array = []
 var _black: ColorRect
@@ -65,6 +67,7 @@ func _ready() -> void:
 	paint.shader = preload("res://scripts/menu.gdshader")
 	paint.set_shader_parameter("yard",preload("res://assets/ui/menu_yard.png"))
 	paint.set_shader_parameter("art",ART)
+	paint.set_shader_parameter("word",preload("res://assets/ui/menu_achievements.png"))
 	paint.set_shader_parameter("frost",frost)
 	paint.set_shader_parameter("saved",can_continue)
 	art.material = paint
@@ -78,14 +81,14 @@ func _ready() -> void:
 	art.add_child(front)
 	_decor = [back,front]
 	art.gui_input.connect(_poster_input)
-	var actions := [_start.bind(false),_start.bind(true),_settings,_credits,get_tree().quit]
+	var actions := [_start.bind(false),_start.bind(true),_achievements,_settings,_credits,get_tree().quit]
 	for i in TITLES.size():
 		var b := Button.new()
 		b.name = TITLES[i]
 		b.accessibility_name = TITLES[i]
 		b.flat = true
-		b.position = Vector2(30,354+i*102)
-		b.size = Vector2([408,401,338,410,300][i],88)
+		b.position = Vector2(30,252+i*102)
+		b.size = Vector2([408,401,408,338,410,300][i],88)
 		for state in ["focus","normal","hover","pressed","disabled"]:
 			b.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		b.disabled = i == 1 and not can_continue
@@ -151,6 +154,12 @@ func _unhandled_input(event:InputEvent) -> void:
 		_back()
 
 func _back() -> void:
+	if _inner:
+		_inner = false
+		_show_hud(true)
+		_close_page()
+		_settings()
+		return
 	if action:
 		action.set_overlay(false)
 	for d in _decor:
@@ -159,14 +168,22 @@ func _back() -> void:
 	for child in stage.get_children():
 		if child is Button:
 			child.focus_mode = Control.FOCUS_NONE if child.disabled else Control.FOCUS_ALL
-	page.queue_free()
-	page = null
+	_close_page()
 	if resume_mode:
 		get_tree().paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		queue_free()
 	elif focus:
 		focus.grab_focus(true)
+
+func _show_hud(on: bool) -> void:
+	if is_instance_valid(Game.hud):
+		Game.hud.visible = on
+
+func _close_page() -> void:
+	page.hide()
+	page.queue_free()
+	page = null
 
 func _label(parent:Control, title:String, font_size:int = 27) -> Label:
 	var label := Label.new()
@@ -280,7 +297,7 @@ func _panel(title:String) -> VBoxContainer:
 	stage.add_child(shade)
 	page = shade
 	# the developer panel (pause only) takes the right side: the pause card moves left
-	var dev_side := resume_mode and Game.dev != null
+	var dev_side := resume_mode and Game.dev != null and not _inner
 	var card := Control.new()
 	card.position = Vector2(20,38) if dev_side else Vector2(276,38)
 	card.size = Vector2(1120,865)
@@ -388,12 +405,37 @@ func _footer(box:VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",30)
 	box.add_child(row)
-	_action(row,"ПРОДОЛЖИТЬ" if resume_mode else "НАЗАД   /   ESC",_back).grab_focus(true)
-	if resume_mode:
-		_action(row,"В ГЛАВНОЕ МЕНЮ",_home)
+	if resume_mode and not _inner:
+		row.add_theme_constant_override("separation",21)
+		for item in [["ПРОДОЛЖИТЬ",_back],["ДОСТИЖЕНИЯ",_achievements],["В ГЛАВНОЕ МЕНЮ",_home]]:
+			var b := _action(row,item[0],item[1])
+			b.custom_minimum_size.x = 286   # three of them in the width of the card
+			(b.get_child(1) as Label).add_theme_font_size_override("font_size",23)
+		(row.get_child(0) as Button).grab_focus(true)
+	else:
+		_action(row,"НАЗАД   /   ESC",_back).grab_focus(true)
 
 func _home() -> void:
 	Game.to_menu()
+
+func _achievements() -> void:
+	if resume_mode:
+		_inner = true
+		_show_hud(false)   # it stays over the pause; its sight and objective would lie on the list
+		_close_page()
+	var box := _panel("  ДОСТИЖЕНИЯ")
+	var total := _label(box.get_parent(),"%d из %d" % [Achievements.done.size(),Achievements.LIST.size()],30)
+	total.add_theme_font_override("font",headline)
+	total.add_theme_color_override("font_color",Palette.ICE)
+	total.position = Vector2(690,43)
+	total.size = Vector2(220,54)
+	total.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	total.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# wider than the column of the settings: two columns of rows
+	box.position.x = 80
+	box.size.x = 960
+	box.add_child(AchievementsPage.new(headline))
+	_footer(box)
 
 func _credits() -> void:
 	var box := _panel("О РАЗРАБОТЧИКАХ")
@@ -538,6 +580,7 @@ func _choice(box:Control,key:String,title:String,items:Array) -> void:
 
 func _settings() -> void:
 	var box := _panel("ПАУЗА" if resume_mode else "НАСТРОЙКИ")
+	box.add_theme_constant_override("separation",7)
 	_slider(box,"Music","Музыка",0,100)
 	_slider(box,"Grannies","Бабки",0,100)
 	_slider(box,"Effects","Эффекты и интерфейс",0,100)
@@ -555,4 +598,5 @@ func _settings() -> void:
 	_choice(box,"vsync","Верт. синхронизация",["Выключена","Включена"])
 	_choice(box,"cap","Ограничение FPS",limits)
 	_choice(box,"fps","Счётчик FPS",["Выключен","Включён"])
+	_choice(box,"hints","Подсказки",["Выключены","Включены"])
 	_footer(box)

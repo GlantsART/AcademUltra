@@ -1,6 +1,8 @@
 extends Node3D
 ## Entry point: bright winter day, the real Akademgorodok (AkademMap), player, car, director, HUD.
 
+const Tutorial := preload("res://scripts/tutorial.gd")
+
 var map: MapBuilder
 var player: Player
 var car: GetawayCar
@@ -60,6 +62,11 @@ func _ready() -> void:
 	var cheese := CheeseWatch.new()
 	cheese.name = "CheeseWatch"
 	add_child(cheese)
+
+	if Tutorial.wanted():
+		var tutorial := Tutorial.new()
+		tutorial.name = "Tutorial"
+		add_child(tutorial)
 
 	await Game.load_progress(100)
 	Game.finish_loading()

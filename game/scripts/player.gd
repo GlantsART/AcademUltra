@@ -4,6 +4,8 @@ extends CharacterBody3D
 
 signal died(cause: String)
 
+var blast_air := false   # thrown up by his own shotgun, not landed yet
+
 const WALK := 9.0
 const ACCEL_GROUND := 80.0
 const ACCEL_AIR := 20.0
@@ -645,6 +647,7 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 	var hv := Vector2(velocity.x, velocity.z)  # the real speed left by move_and_slide
 	var hl := hv.length()
 	if on_floor_now:
+		blast_air = false
 		# only a real touch of the floor (also during dashes) restores the wall bounce
 		_wall_ready = true
 		_air_carry = false
@@ -876,6 +879,7 @@ func blast_jump(impulse: Vector3) -> void:
 		return
 	_blast = impulse   # a dash that starts within INPUT_WINDOW takes it along (see _physics_process)
 	_blast_at = _clock
+	blast_air = true
 	if _dash_t > 0.0:
 		_push_dash(impulse)
 	else:

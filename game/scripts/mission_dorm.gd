@@ -705,6 +705,7 @@ func arena_cleared() -> void:
 		if is_instance_valid(g):
 			g.slow = 1.0
 	Game.hud.set_prompt("")
+	Achievements.unlock(&"dorm")
 	Game.hud.flash_message("РЕЙД ОТБИТ!", 3.0)
 	Game.hud.set_objective("Подойди к Ильдару")
 	director._marker.visible = true

@@ -49,10 +49,10 @@ func _hover_checks() -> void:
 	_point(Vector2(2,2))
 	await _step(40)
 	_check(Array(menu.frost).max() == 0.0,"Nothing is frozen when the menu opens")
-	var settings: Button = menu._buttons[2]
+	var settings: Button = menu._buttons[3]
 	_point(settings.get_global_rect().get_center())
 	await _step(40)
-	_check(menu.frost[2] == 1.0 and menu.frost[0] == 0.0,"The button under the mouse freezes")
+	_check(menu.frost[3] == 1.0 and menu.frost[0] == 0.0,"The button under the mouse freezes")
 	_point(Vector2(2,2))
 	await _step(40)
 	_check(Array(menu.frost).max() == 0.0,"It thaws when the mouse leaves")
@@ -62,7 +62,7 @@ func _hover_checks() -> void:
 		key.pressed = pressed
 		get_viewport().push_input(key)
 	await _step(40)
-	_check(menu.frost[3] == 1.0 and menu.frost[2] == 0.0,"The arrow keys freeze the button they reach")
+	_check(menu.frost[4] == 1.0 and menu.frost[3] == 0.0,"The arrow keys freeze the button they reach")
 	menu._settings()
 	await _step(40)
 	_check(Array(menu.frost).max() == 0.0,"Nothing is frozen under a panel")

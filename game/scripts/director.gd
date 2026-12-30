@@ -118,8 +118,9 @@ func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
 	car = c
 
 
-func _record_death(_cause: String) -> void:
+func _record_death(cause: String) -> void:
 	Game.deaths += 1
+	Achievements.died(cause)
 	if not Game.respawn.is_empty():
 		Game.respawn["deaths"] = Game.deaths
 
@@ -162,6 +163,7 @@ func _ready() -> void:
 		player.set_look(saved.yaw)
 		player.controls_enabled = true
 		Game.deaths = int(saved.get("deaths", 0))
+		Game.spared = int(saved.get("spared", -1))
 		Game.kills = int(saved.kills)
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
@@ -376,6 +378,7 @@ func _route_logic() -> void:
 			elif _front_stage:
 				_front_stage = false
 				_front_cleared = true
+				Achievements.unlock(&"store")
 				Game.hud.set_prompt("")
 				# He may already be inside, even standing at the button.
 				_advance()
@@ -599,6 +602,7 @@ func _start_arena(center: Vector3, k: int, front: bool, keep: Array = []) -> voi
 			g.start_chase(false)
 			adopted += 1
 		else:
+			Achievements.let_go(g)
 			g.queue_free()
 	arena_target = adopted + k if not keep.is_empty() else maxi(k, adopted)
 	arena_budget = arena_target - adopted
@@ -646,7 +650,10 @@ func _advance() -> void:
 	_show_waypoint()
 	match previous:
 		"tsvetnoy_stop":
+			Achievements.unlock(&"stop")
 			Dialogue.call_agent(self, ["call_yard"])
+		"tsvetnoy":
+			Achievements.unlock(&"yards")
 		"ngu_new":
 			Dialogue.call_agent(self, ["call_dorm"])
 
@@ -668,7 +675,7 @@ func _save_route() -> void:
 	var at := StoryStart.checkpoint(self)
 	var pos: Vector3 = at.pos
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
-		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":at.yaw,"kills":Game.kills,"deaths":Game.deaths,"time":Game.play_time,
+		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":at.yaw,"kills":Game.kills,"deaths":Game.deaths,"spared":Game.spared,"time":Game.play_time,
 		"difficulty":Game.Difficulty.LEVELS[Game.difficulty].id}
 	# story flags come from the state, so that a new save (a level or a checkpoints switch) keeps them:
 	# the escape while it runs, the revenge while its tasks are still to do
@@ -1004,6 +1011,7 @@ func _spawn_avenue_entry(at: Vector3, ahead: Vector3, side: Vector3, pos: Vector
 		return null
 	var g := spawn_granny(spot)
 	g.on_avenue = true
+	g.hunted = true
 	g.look_at(Vector3(at.x, spot.y, at.z))
 	g.run_out(exit)
 	return g
@@ -1079,6 +1087,7 @@ func _despawn_strays(delta: float) -> void:
 		# on the scooter the street runs straight: those left behind stay in plain sight but he rides away from them
 		var left_behind: bool = player.vehicle != null and d > RIDE_BEHIND and _is_behind(g.global_position)
 		if left_behind or (far and not _visible_from_player(g.global_position)):
+			Achievements.let_go(g)
 			_remove_granny(g)
 			g.queue_free()
 			return   # one per tick is plenty
@@ -1573,8 +1582,11 @@ func on_interact() -> void:
 
 func _press_button() -> void:
 	phase = Phase.ESCAPE_FOOT
+	for g in _living:
+		Achievements.let_go(g)   # from here on he only runs: the crowd at the car does not count
 	if not Game.respawn.is_empty():
 		Game.respawn["escape"] = true
+		Game.respawn["spared"] = Game.spared
 	Game.hud.set_prompt("")
 	Audio.play("button_press", 2.0, 0.0)
 	var tw := map.red_button.create_tween()
@@ -1682,6 +1694,7 @@ func _enter_car() -> void:
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	player.collision_layer = 0
 	car.enter()
+	Achievements.drive_started()
 	map.open_exit()
 	_start_drive()
 	Audio.play("car_door", 0.0, 0.0)
@@ -1852,6 +1865,7 @@ func _finish(won: bool) -> void:
 		if is_instance_valid(g):
 			g.set_physics_process(false)
 	if won:
+		Achievements.escaped()
 		Game.respawn = {}   # the story is over: a click starts it anew
 		Game.set_state(Game.State.ENDING)
 		EndingSequence.play(get_parent(), map, car, true)

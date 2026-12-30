@@ -1,12 +1,18 @@
 shader_type canvas_item;
-// The poster. The title is ice; each of the five buttons freezes when it is chosen (frost[row] 0..1).
-uniform float frost[5];
+// The poster. The title is ice; each of the six buttons freezes when it is chosen (frost[row] 0..1).
+// The artwork has five buttons. One more row stands above them: the captions of the first two moved up by a row,
+// and the third row, free now, takes its caption from "word".
+uniform float frost[6];
 uniform bool saved = false;
 uniform sampler2D yard : source_color, filter_linear;
 // The poster itself, read raw for the masks (same image as TEXTURE).
 uniform sampler2D art : filter_linear;
+uniform sampler2D word : filter_linear;
 
 const vec2 SIZE = vec2(1672., 941.);
+const int ROWS = 6;
+const float TOP = 296.;   // the middle line of the first row
+const float STEP = 102.;
 const vec3 SNOW = vec3(.949, .980, 1.);
 const vec3 FROST = vec3(.788, .925, 1.);
 const vec3 ICE = vec3(.361, .769, .961);
@@ -107,7 +113,7 @@ vec3 title_ice(vec2 p, vec3 base, vec2 uv) {
 }
 
 float row_width(int r) {
-	return r == 2 ? 362. : (r == 4 ? 327. : 440.);
+	return r == 3 ? 362. : (r == 5 ? 327. : 440.);
 }
 
 // Red-stroke mask of row r at poster point q: every row takes the shape of the first stroke.
@@ -115,7 +121,7 @@ float row_width(int r) {
 float stroke_at(vec2 q, int r) {
 	float w = row_width(r);
 	float x = q.x * 440. / w;
-	float m = smoothstep(.12, .83, texture(art, vec2(x, q.y - float(r) * 102.) / SIZE).r);
+	float m = smoothstep(.12, .83, texture(art, vec2(x, q.y - float(r - 1) * STEP) / SIZE).r);
 	return m * (1. - smoothstep(w + 2., w + 8., q.x)) * smoothstep(-2., 2., q.x);
 }
 
@@ -142,7 +148,7 @@ vec2 icicle_at(vec2 q, int r) {
 	if (frost[r] < .6) {
 		return vec2(0.);
 	}
-	float cy = 398. + float(r) * 102.;
+	float cy = TOP + float(r) * STEP;
 	float cell = 22.;
 	float id = floor(q.x / cell);
 	float h = hash(vec2(id, float(r) + .5));
@@ -161,8 +167,12 @@ vec2 icicle_at(vec2 q, int r) {
 	return vec2(1. - smoothstep(-.2, .6, dx), tn);
 }
 
-float glyph(vec2 q) {
-	return smoothstep(.14, .92, texture(art, q / SIZE).g);
+// Coverage of the caption of row r at poster point q; low, high: how bright its letters are in the artwork.
+float glyph(vec2 q, int r, float low, float high) {
+	if (r == 2) {
+		return texture(word, vec2(q.x / 440., (q.y - TOP - 2. * STEP) / 88. + .5)).r;
+	}
+	return smoothstep(low, high, texture(art, (r < 2 ? q + vec2(0., STEP) : q) / SIZE).g);
 }
 
 void fragment() {
@@ -174,18 +184,15 @@ void fragment() {
 	if (p.y < 156. && p.x > 150. && p.x < 1580.) {
 		c.rgb = title_ice(p, c.rgb, UV);
 	}
-	if (p.x < 470. && p.y > 340. && p.y < 880.) {
-		int row = clamp(int((p.y - 347.) / 102.), 0, 4);
-		float cy = 398. + float(row) * 102.;
+	if (p.x < 470. && p.y > 238. && p.y < 880.) {
+		int row = clamp(int((p.y - TOP + 51.) / STEP), 0, ROWS - 1);
+		float cy = TOP + float(row) * STEP;
 		float dy = p.y - cy;
 		float width = row_width(row);
 		float stroke = stroke_at(p, row);
 		float fr = frost[row];
-		float letters = glyph(p);
+		float letters = row == 1 ? glyph(p, 1, .18, .41) : glyph(p, row, .14, .92);
 		if (row == 1) {
-			letters = smoothstep(.18, .41, c.g);
-		}
-		if (row == 0) {
 			// Neutralise the baked scarlet fringe, including antialiased edges.
 			c.rgb = unred(mix(c.rgb, vec3(.025), smoothstep(.03, .32, c.r - c.b)));
 		}
@@ -205,8 +212,8 @@ void fragment() {
 				paint = mix(paint, SNOW, step(ph, .3) * exp(-q * q) * b.a * .6);
 			}
 			c.rgb = mix(c.rgb, paint, stroke);
-			float halo = max(max(glyph(p + vec2(2.5, 0.)), glyph(p - vec2(2.5, 0.))),
-				max(glyph(p + vec2(0., 2.5)), glyph(p - vec2(0., 2.5))));
+			float halo = max(max(glyph(p + vec2(2.5, 0.), row, .14, .92), glyph(p - vec2(2.5, 0.), row, .14, .92)),
+				max(glyph(p + vec2(0., 2.5), row, .14, .92), glyph(p - vec2(0., 2.5), row, .14, .92)));
 			// dark blue outline around the letters
 			c.rgb = mix(c.rgb, OUTLINE, clamp(halo - letters, 0., 1.) * stroke * .85);
 		}

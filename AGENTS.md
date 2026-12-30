@@ -30,7 +30,7 @@ Godot 4.7.2 (GDScript, Forward+), проект игры — в `game/`. Линт
 - Тест без параметров после `--` может затереть сохранение игрока `user://route.json`. Запускать с отдельным `APPDATA` (пустая папка).
 - `--script` (например, `checkpoints.gd`): имена классов, которые обращаются к автозагрузке `Game`, в типах не писать — не скомпилируется.
 - Строка `SCRIPT ERROR` или `Parse Error` в выводе — результат недействителен, даже если тест дошёл до конца.
-- Что гонять: бабки — `granny_jump`, `crowd_regression`, `bugfix_regression`; игрок — `movement_regression`, `combat_smoke`, `inspect`, `marks`; город — `building_collision`, `plot_border`, `stuck_rescue`; меню — `menu_action`, `dev_mode`, `difficulty`; сюжет — `missions_ngu_dorm`, `mission_*`, `ending_sequence`, `checkpoints.gd`.
+- Что гонять: бабки — `granny_jump`, `crowd_regression`, `bugfix_regression`; игрок — `movement_regression`, `combat_smoke`, `inspect`, `marks`; город — `building_collision`, `plot_border`, `stuck_rescue`; меню — `menu_action`, `dev_mode`, `difficulty`; достижения и обучение — `achievements`, `tutorial`; сюжет — `missions_ngu_dorm`, `mission_*`, `ending_sequence`, `checkpoints.gd`.
 
 ## Устройство
 
@@ -38,6 +38,7 @@ Godot 4.7.2 (GDScript, Forward+), проект игры — в `game/`. Линт
 - `director.gd` — сюжет, спавн, арены, чекпоинты (места — `StoryStart.SPOTS`); `granny.gd` — ИИ бабок; `mission_*.gd` — этапы.
 - `Game.dev` — `null` в обычной игре; читы проверять через `Game.cheat(&"имя")`. С режимом разработчика и с параметрами запуска `route.json` не пишется.
 - Город строит кодом `akadem/akadem_world.gd` из `game/data/akadem/akadem_proto.json`. JSON создаёт `tools/akadem/build_akadem.py`, руками его не править. Ручные доработки зданий (`ngu_*.gd`, `lecture_hall.gd`) меняют `world.data` до постройки. Место без деревьев и предметов — `world._clear`, добавлять до `_build_props` и `_build_trees`.
+- Достижения выдаёт автозагрузка `Achievements` (`achievements.gd`), обучение — `tutorial.gd`. Оба работают только при `Game.ordinary_run()`: без режима разработчика, параметров и тестов.
 - Старая карта (`map_layout.json`, `tools/map`) в игре не используется.
 - Слои — в начале `game.gd`. Навигация печётся по `LAYER_NAV`; стволов деревьев и крыш в ней нет. Секции `fence_section` сквозные: тело только на `LAYER_BREAKABLE`.
 - `map.is_nav_ready` становится true через ~2 с после загрузки, до этого пути и `_snap_nav` ненадёжны.

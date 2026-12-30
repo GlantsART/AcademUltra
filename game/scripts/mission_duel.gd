@@ -406,6 +406,7 @@ func _lose() -> void:
 
 func _down() -> void:
 	stage = Stage.DOWN
+	Achievements.unlock(&"duel")
 	time = 0
 	view.visible = false
 	Game.hud.duel_health(0)
