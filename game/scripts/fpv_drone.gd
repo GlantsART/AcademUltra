@@ -42,6 +42,7 @@ func _ready() -> void:
 	_led = JudgmentModels.drone_part(_model, "Led")
 	_buzz = AudioStreamPlayer3D.new()
 	_buzz.name = "Buzz"
+	_buzz.bus = "Effects"
 	_buzz.stream = Audio.get_stream("drone_buzz_loop", true)
 	_buzz.unit_size = 28.0   # audible from 60 m
 	_buzz.max_distance = 300.0

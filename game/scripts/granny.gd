@@ -350,6 +350,8 @@ func blind() -> void:
 	if blinded or not is_alive():
 		return
 	blinded = true
+	if raider and standing and crowd and crowd.raid:
+		crowd.alert_store_guards()
 	Achievements.granny_blinded()
 	seated = false
 	wake_delay = -1.0
@@ -672,6 +674,8 @@ func _physics_process(delta: float) -> void:
 				Audio.play_at("granny_jump", global_position, 2.0, 0.1)
 			if state == S.CHASE and is_on_floor():
 				_look_for_jump(delta, goal, dist)
+		S.WINDUP when legs_left() == 0:   # shot off while she crouched: she only crawls
+			state = S.CHASE
 		S.WINDUP:
 			velocity.x = lerpf(velocity.x, 0.0, delta * 10.0)
 			velocity.z = lerpf(velocity.z, 0.0, delta * 10.0)
@@ -1473,7 +1477,7 @@ func _prep(delta: float) -> float:
 	if _prep_t < _prep_dur:
 		return 0.0
 	var plan := {}
-	if not _prof.is_empty():
+	if not _prof.is_empty() and legs_left() == 2:   # a leg may have been shot off meanwhile
 		plan = _plan_now(_jump_dir, 0.0, 0.6)
 	if plan.is_empty():
 		state = S.CHASE

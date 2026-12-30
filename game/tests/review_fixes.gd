@@ -27,6 +27,8 @@ func clear() -> void:
 
 
 func _ready() -> void:
+	if load("res://tests/test_exit.gd").players_folder(get_tree()):
+		return
 	seed(11)
 	run.call_deferred()
 
@@ -51,6 +53,11 @@ func run() -> void:
 	await dorm()
 	await car()
 	await stump()
+	await legs()
+	await slam()
+	await store()
+	await hunters()
+	drone()
 	await death_music()
 	print("REVIEW FIXES FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)
@@ -133,8 +140,20 @@ func bar() -> void:
 				closest = minf(closest, g.global_position.distance_to(p.global_position))
 				unfair += int(not d.fair_spot(g.global_position))
 			clear()
-		check(made > 75 and closest >= MissionBar.NEAR_PLAYER - 0.5 and unfair == 0, "raid of the bar, level %d: %d came, the closest at %.1f m, behind his back %d" % [level, made, closest, unfair])
+		check(made >= 145 and closest >= MissionBar.NEAR_PLAYER - 0.5 and unfair == 0, "raid of the bar, level %d: %d came, the closest at %.1f m, behind his back %d" % [level, made, closest, unfair])
+	# one lost behind the house while he stands at the door: back into the street, not beside him
 	Game.difficulty = Difficulty.NORMAL
+	p.global_position = d._snap_nav(door + out * 2.0)
+	p.set_look(atan2(-out.x, -out.z), 0.0)
+	await phys(3)
+	var lost := d.spawn_granny(door - out * 45.0, 1, Granny.S.AMBUSH)
+	lost.arena = true
+	lost.set_meta("raid_t", d.elapsed - 100.0)
+	await phys(1)
+	m._return_strays()
+	var gap := lost.global_position.distance_to(p.global_position)
+	check(lost.global_position.distance_to(door - out * 45.0) > 5.0 and gap >= 15.5, "a stray comes back with him at the door, %.1f m away" % gap)
+	clear()
 	d.mission.free()
 	d.mission = null
 
@@ -155,7 +174,7 @@ func dorm() -> void:
 			made += 1
 			closest = minf(closest, (d._living[-1] as Granny).global_position.distance_to(p.global_position))
 		clear()
-	check(made > 75 and closest >= 15.5, "raid of the dormitory: %d came, the closest at %.1f m" % [made, closest])
+	check(made >= 145 and closest >= 15.5, "raid of the dormitory: %d came, the closest at %.1f m" % [made, closest])
 	d.mission.free()
 	d.mission = null
 
@@ -176,10 +195,16 @@ func car() -> void:
 	for i in 30:   # far away on the avenue
 		d.spawn_granny(d.car.global_position + Vector3(300, 0, 0)).set_physics_process(false)
 	var before := d.alive_count()
-	for i in 6:
+	d._press_button()
+	for i in 80:
 		d._spawn_t = 0.0
 		d._escape_trickle(0.1)
-	check(d.alive_count() > before, "reinforcements come: %d" % (d.alive_count() - before))
+		for g: Granny in d._living:   # he leads the crowd away from the car
+			g.set_physics_process(false)
+			g.global_position = d.car.global_position + Vector3(300, 0, 0)
+	var came := d.alive_count() - before
+	var limit := Game.crowd(Director.CROWD_SIZE + Director.CROWD_MORE)
+	check(came >= limit and came <= limit + 1, "reinforcements come, but not without end: %d of %d" % [came, limit])
 	clear()
 
 
@@ -196,14 +221,135 @@ func stump() -> void:
 	clear()
 
 
+## Legs shot off in the crouch: no leap at him.
+func legs() -> void:
+	StoryStart.place(p, d.store_capture_point(), Vector3.FORWARD, d.map.yarche_door)
+	await phys(10)
+	var g := d.spawn_granny(d._snap_nav(p.global_position + p.forward() * 5.0), 1)
+	await phys(2)
+	g.state = Granny.S.WINDUP
+	g._state_t = 0.0
+	g.take_hit("Leg_L", 500.0, Vector3.FORWARD, g.global_position)
+	g.take_hit("Leg_R", 500.0, Vector3.FORWARD, g.global_position)
+	var leapt := false
+	for i in 90:
+		await phys(1)
+		leapt = leapt or g.state == Granny.S.LEAP
+	check(g.is_alive() and not leapt, "no legs: no leap")
+	clear()
+
+
+## A shot under his feet and Ctrl in the next tick.
+func slam() -> void:
+	StoryStart.place(p, d.store_capture_point(), Vector3.FORWARD, d.map.yarche_door)
+	await phys(30)
+	check(p.is_on_floor(), "he stands")
+	Input.action_press("slide")   # the player sees the press in the next tick
+	await phys(1)
+	p.blast_jump(Vector3(6, 6, 0))
+	await phys(1)
+	check(p.is_on_floor() and not p._blast_carry, "the slam has cut the flight off at once")
+	Input.action_release("slide")
+	await phys(5)
+	check(not p._slam, "the hard landing is over on the ground")
+	# at a gun taken in the fall he is not on a height any more
+	var watch: Node = get_tree().root.find_children("*", "CheeseWatch", true, false)[0]
+	var gun: Node3D = Game.map.mission_props.dorm.minigun
+	Game.dev.god = false
+	p.invulnerable_until = INF
+	p.global_position = gun.seat_position() + Vector3.UP * 2.0
+	await phys(2)
+	watch.elevated = true
+	gun.mount(p)
+	await phys(3)
+	check(not p.is_on_floor() and not watch.elevated, "at the minigun taken in the air: no cheese")
+	gun.dismount()
+	p.invulnerable_until = 0.0
+	Game.dev.god = true
+	await phys(60)
+
+
+## The sentries of the store and the button behind the wall.
+func store() -> void:
+	d.phase = Director.Phase.ROUTE
+	d._front_cleared = false
+	d.wp_index = Game.map.waypoints.size() - 1
+	d._show_waypoint()
+	var guards := d._living.filter(func(g: Granny) -> bool: return g.raider)
+	var shop: Node3D = d.map.yarche
+	p.global_position = shop.to_global(Vector3(-30, 0.2, -30))
+	d._route_logic()
+	check(guards.size() >= 9 and not d.raid.guards_alerted, "far aside: %d guards stand" % guards.size())
+	guards[0].blind()
+	check(d.raid.guards_alerted and guards[1].state == Granny.S.CHASE and guards[0].state == Granny.S.BLIND, "one blinded: the others charge")
+	d.raid.guards_alerted = false
+	var last: Granny = guards.reduce(func(a: Granny, b: Granny) -> Granny: return a if shop.to_local(a.global_position).x < shop.to_local(b.global_position).x else b)
+	p.global_position = last.global_position - shop.global_basis.x.normalized() * 9.0
+	check(Director._flat_dist(p.global_position, d.store_capture_point()) > Director.STORE_CAPTURE_RADIUS + 1.0, "past the mark")
+	d._route_logic()
+	check(d.raid.guards_alerted, "9 m from a guard: they see him")
+	clear()
+	d.phase = Director.Phase.BUTTON
+	var button: Vector3 = d.map.red_button.global_position
+	var local := shop.to_local(button)
+	p.global_position = shop.to_global(Vector3(local.x, 0.0, d.map.yarche_box.end.z + 0.4))
+	check(p.global_position.distance_to(button) < 2.8 and not d._at_button(), "behind the back wall, %.2f m from the button: no" % p.global_position.distance_to(button))
+	p.global_position = shop.to_global(Vector3(local.x, 0.0, local.z - 1.2))
+	check(d._at_button(), "in front of it: yes")
+
+
+## Those still chasing him at the button come back with the checkpoint.
+func hunters() -> void:
+	clear()
+	var from := d.store_capture_point()
+	p.global_position = from + Vector3.UP * 0.1
+	for i in 3:
+		var g := d.spawn_granny(from + Vector3(3.0 + i * 2.0, 0.1, 0))
+		g.hunted = true
+	d.spawn_granny(from + Vector3(0, 0.1, 5))
+	var spots := d._hunter_spots()
+	clear()
+	d._hunters = JSON.parse_string(JSON.stringify(spots))
+	check(Achievements.hunt_status().ends_with("живы: 3"), "they count before they are placed")
+	d._return_hunters()
+	var near := INF
+	for g: Granny in d._living:
+		near = minf(near, g.global_position.distance_to(p.global_position))
+	check(spots.size() == 3 and d.alive_count() == 3 and d._living.all(func(g: Granny) -> bool: return g.hunted) and near > 30.0 and d._hunters.is_empty(), "three chasers come back, the nearest at %.1f m" % near)
+	clear()
+
+
+func drone() -> void:
+	var it: Node3D = load("res://scripts/fpv_drone.gd").new()
+	add_child(it)
+	check(it._buzz.bus == &"Effects", "the drone obeys the volume")
+	it.free()
+
+
 ## Dead, and out to the menu at once: the music of death does not follow.
 func death_music() -> void:
 	Game.dev.god = false
 	p.invulnerable_until = 0.0
 	p.controls_enabled = true
 	var heard := [false]
+	# with the glass in his hand and the phone on the screen
+	d.phase = Director.Phase.ROUTE
+	for i in Game.map.waypoints.size():
+		if Game.map.waypoints[i].get("mission", "") == "bar":
+			d.wp_index = i
+	d._show_waypoint()
+	d.mission._drink()
+	Game.hud.show_phone_line("...", "...")
+	Game.respawn = {"wp": 3, "deaths": 0}
+	Game.deaths = 4
+	Game.dev = null
 	p.kill("granny")
 	await phys(10)
+	check(not is_instance_valid(d.mission._glass), "no glass before the camera of the dead")
+	check(not Game.hud._phone.visible, "no phone either")
+	check(int(JSON.parse_string(FileAccess.get_file_as_string(Game.SAVE)).deaths) == 5, "the death is in the file at once")
+	Game.respawn = {}
+	DirAccess.remove_absolute(Game.SAVE)
 	d.get_parent().free()   # what the change of the scene does
 	Audio.stop_all()
 	for i in 240:

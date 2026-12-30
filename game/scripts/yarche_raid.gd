@@ -13,6 +13,7 @@ const PACKS := [[0, 0, 0, 0], [0, 0, 1, 0, 1], [1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]
 const SIZES := [5, 5, 6, 7]
 const MAX_ACTIVE := 15
 const MIN_DISTANCE := 34.0
+const GUARD_SIGHT := 11.0   # the sentries see him from this close, whichever way he comes
 const LANES := [
 	Vector2(-25, -37), Vector2(34, -46),
 	Vector2(-32, -40), Vector2(41, -49),
@@ -73,6 +74,10 @@ func alert_guards() -> void:
 	for g in d._living:
 		if g.raider:
 			g.start_chase()
+
+
+func guard_near(p: Vector3) -> bool:
+	return d.nearby_grannies(p, GUARD_SIGHT).any(func(g: Granny) -> bool: return g.raider)
 
 
 func begin() -> void:

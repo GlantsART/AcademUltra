@@ -174,7 +174,10 @@ func run() -> void:
 	await phys(3)
 	check(Prefs.values.hints == 0 and not t._card.visible, "past the yards a started tutorial ends")
 	t.seen = ["move", "jump"]
+	t._show({"id": "off", "rows": [], "note": ""})
+	t._walked = 9.0
 	Prefs.change("hints", 1)   # in the pause, far along the route
+	check(t.current.is_empty() and t._walked == 0.0, "the card about switching off goes at once")
 	await phys(60)
 	check(Prefs.values.hints == 1 and not t._card.visible and Prefs.hints_seen().is_empty(), "switched on past the yards: stays on and waits for a new game")
 	Game.dev = DevMode.new()

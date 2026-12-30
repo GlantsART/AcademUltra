@@ -381,6 +381,12 @@ func _physics_process(dt: float) -> void:
 	if missile.visible:
 		_fly(dt)
 		return
+	if gunner.blinded:   # she has dropped the launcher and stumbles about like the others
+		if tube.visible:
+			tube.hide()
+			round_mesh.hide()
+			Game.hud.set_objective_sub("Ослепла! Добей её")
+		return
 	var old := loading
 	loading = minf(RELOAD, loading+dt)
 	var aim := player.global_position + Vector3.UP*0.72
@@ -452,7 +458,7 @@ func _fly(dt: float) -> void:
 
 func mourn(finished: Callable) -> void:
 	set_physics_process(false)
-	Game.hud.set_objective_sub("")
+	Game.hud._obj_panel.hide()   # "kill the granny with the launcher" is done
 	round_mesh.hide()
 	missile.hide()
 	exhaust.emitting = false

@@ -54,6 +54,10 @@ func setup(d: Director, wp: Dictionary, kit: Dictionary) -> void:
 func _ready() -> void:
 	name = "MissionBar"
 	_point_marker(_kit["door_out"])
+	# the glass hangs on the camera, which flies off with his head
+	director.player.died.connect(func(_cause: String) -> void:
+		if is_instance_valid(_glass):
+			_glass.queue_free())
 
 
 func wants_ambient() -> bool:
@@ -261,11 +265,15 @@ func _return_strays() -> void:
 			continue
 		if _flat(g.global_position, door) < STRAY_R or director._visible_from_player(g.global_position):
 			continue
-		var s := director._snap_nav(door + (_kit["out"] as Vector3) * randf_range(4.0, 7.0)
-			+ (_kit["along"] as Vector3) * randf_range(-3.0, 3.0))
-		var pp := director.player.global_position
-		if s != Vector3.INF and s.y > -0.5 and (director.map.in_cellar(pp) or s.distance_to(pp) >= NEAR_PLAYER):
+		var s: Vector3
+		if director.map.in_cellar(director.player.global_position):
+			s = director._snap_nav(door + (_kit["out"] as Vector3) * randf_range(4.0, 7.0)
+				+ (_kit["along"] as Vector3) * randf_range(-3.0, 3.0))
+		else:   # he is in the street himself: not beside him
+			s = _street_spot(randf())
+		if s != Vector3.INF and s.y > -0.5:
 			g.global_position = s
+			g.home = s
 			g.velocity = Vector3.ZERO
 			g.set_meta("raid_t", now)
 			return   # one at a time
@@ -273,9 +281,21 @@ func _return_strays() -> void:
 
 ## One granny of the raid: out in the street in front of the porch, the pack from about the same side.
 func _spawn_one(base: float) -> bool:
+	var s := _street_spot(fposmod(base, TAU) / TAU)
+	if s == Vector3.INF:
+		return false
+	var g := director.spawn_granny(s)
+	g.arena = true
+	g.set_meta("raid_t", director.elapsed)
+	var to: Vector3 = _kit["door_out"] - s
+	g.rotation.y = atan2(to.x, to.z) + PI
+	return true
+
+
+## A free place in front of the porch, t = 0..1 across the street; not by the player. INF: none found.
+func _street_spot(t: float) -> Vector3:
 	var out: Vector3 = _kit["out"]
 	var from: Vector3 = _kit["door_out"]
-	var t := fposmod(base, TAU) / TAU
 	var p0 := director.player.global_position
 	var outside := not director.map.in_cellar(p0)
 	for attempt in 16:
@@ -288,13 +308,8 @@ func _spawn_one(base: float) -> bool:
 		if s == Vector3.INF or s.y < -0.5 or (outside and (s.distance_to(p0) < NEAR_PLAYER or not director.fair_spot(s))):
 			t = randf()
 			continue
-		var g := director.spawn_granny(s)
-		g.arena = true
-		g.set_meta("raid_t", director.elapsed)
-		var to := from - s
-		g.rotation.y = atan2(to.x, to.z) + PI
-		return true
-	return false
+		return s
+	return Vector3.INF
 
 
 ## The director's arena is over: the raid is beaten. He sobers up slowly, in waves.

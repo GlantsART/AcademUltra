@@ -530,6 +530,7 @@ func hide_gameplay() -> void:
 ## Death screen with the given caption.
 func show_death(text: String, delay := 2.6) -> void:
 	hide_gameplay()
+	hide_phone()
 	_end_to_menu = false
 	var tw := create_tween()
 	tw.tween_interval(delay)

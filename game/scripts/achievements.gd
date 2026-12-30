@@ -207,7 +207,7 @@ func hunt_status() -> String:
 	var d := Game.director
 	if d == null or not is_instance_valid(d) or Game.spared < 0 or d.phase > d.Phase.BUTTON:
 		return ""
-	var alive: int = d._living.filter(func(g): return g.hunted).size()
+	var alive: int = d._living.filter(func(g): return g.hunted).size() + d._hunters.size()
 	return "ушло: %d, ещё живы: %d" % [Game.spared, alive]
 
 

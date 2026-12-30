@@ -27,6 +27,9 @@ func _init(menu: CanvasLayer) -> void:
 	draw.connect(_paint)
 
 
+var _teleports := {}   # button -> kind of its row
+
+
 func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.position = Vector2(20, 20)
@@ -128,6 +131,10 @@ func _refresh() -> void:
 		var on := bool(Game.dev.get(item[0]))
 		_set_caption(_switch_buttons[item[0]], "%s:   %s" % [item[1], "ВКЛ" if on else "ВЫКЛ"], Palette.FROST if on else Palette.DIM)
 	_set_caption(_level_button, "Сложность:   " + Game.Difficulty.LEVELS[Game.difficulty].title)
+	for tp: Button in _teleports:   # immortality opens them in an ambush
+		tp.disabled = _teleports[tp] == "rage" or not _on_foot()
+		_set_caption(tp, "Телепорт", Color.WHITE if not tp.disabled else Color(Palette.DIM, 0.35))
+		tp.queue_redraw()
 
 
 func _toggle(key: String) -> void:
@@ -192,8 +199,7 @@ func _add_row(row: Dictionary) -> void:
 	line.add_child(caption)
 	var tp := _button("Телепорт", _teleport.bind(row), 16)
 	tp.custom_minimum_size = Vector2(104, 40)
-	tp.disabled = row.kind == "rage" or not _on_foot()
-	_set_caption(tp, "Телепорт", Color.WHITE if not tp.disabled else Color(Palette.DIM, 0.35))
+	_teleports[tp] = row.kind   # _refresh switches them
 	line.add_child(tp)
 	var start := _button("Миссия", _start_at.bind(row), 16)
 	start.custom_minimum_size = Vector2(104, 40)

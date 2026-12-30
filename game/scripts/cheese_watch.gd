@@ -47,7 +47,7 @@ func _physics_process(delta: float) -> void:
 
 ## The elevation follows the floor touched in the current tick; in the air the last touch stays.
 func _refresh_floor(p: Player) -> void:
-	if p.is_on_floor():
+	if p.is_on_floor() or p.mount:   # behind a gun nothing moves the body: is_on_floor() keeps its old answer
 		elevated = p.global_position.y > HEIGHT
 
 

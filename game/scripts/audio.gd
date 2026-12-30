@@ -153,6 +153,14 @@ func play(sound: String, volume_db := 0.0, pitch_var := 0.06) -> void:
 	p.play()
 
 
+## Cuts off a one-shot that play() started (a line of the phone call).
+func stop_sound(sound: String) -> void:
+	var s := get_stream(sound)
+	for p in _pool2d:
+		if s and p.stream == s:
+			p.stop()
+
+
 func play_at(sound: String, pos: Vector3, volume_db := 0.0, pitch_var := 0.08) -> void:
 	var s := get_stream(sound)
 	if s == null:

@@ -671,7 +671,7 @@ func _return_strays() -> void:
 		for attempt in 12:
 			var dir := _front.rotated(Vector3.UP, randf_range(-0.2, 0.35))
 			var spot := director._snap_nav(_spawn_from + dir * randf_range(19.0, 30.0))
-			if spot == Vector3.INF or spot.distance_to(director.player.global_position) < 14.0:
+			if spot == Vector3.INF or spot.distance_to(director.player.global_position) < 16.0 or not director.fair_spot(spot):
 				continue
 			if not _clear_spawn(spot) or not _in_fire_lane(spot + Vector3.UP * 0.65):
 				continue

@@ -29,7 +29,7 @@ const AVENUE_GROUP_DISTANCE := 24.0
 const AVENUE_DEPTH := Vector2(28.0, 52.0)   # they come from behind the houses this far up the road
 const AVENUE_WAY := 0.75         # her run out onto his way, at most this share of its distance from him
 const CROWD_SIZE := 12           # waiting outside when the player leaves the store
-const TRICKLE_R := 60.0         # the crowd at the car: those within this
+const TRICKLE_R := 60.0         # those left behind on the way to the store count as the crowd at the car within this
 const CROWD_MORE := 4            # reinforcements stop at CROWD_SIZE + this
 # the drive out: groups come out on the road ahead of the car, to be run over
 const DRIVE_FIRST := 60.0        # the first group, metres along the road
@@ -104,10 +104,12 @@ var _drive_next := DRIVE_FIRST
 var _intro_lines: Array = []
 var _intro_i := -1
 var _intro_t := 0.0
+var _intro_sound := "phone_ring"
 var _beep_t := 0.0
 var _mutter: AudioStreamPlayer
 var _spot_used := {}        # bench spot index -> msec when grannies were last seated there
 var _meeting: Array = []    # grannies of the meeting at the current route point, until the fight starts
+var _hunters: Array = []    # [x, z] of those who chased him at the last checkpoint, until they are put back
 var _meeting_wp := -1       # route point whose meeting has been placed
 var _meeting_shot := false  # he fired in sight of the meeting
 var _ride_t := 2.0
@@ -124,6 +126,9 @@ func _record_death(cause: String) -> void:
 	Achievements.died(cause)
 	if not Game.respawn.is_empty():
 		Game.respawn["deaths"] = Game.deaths
+		_write_route()   # he may leave for the menu from the death screen
+	if phase == Phase.INTRO:
+		Audio.stop_sound(_intro_sound)
 
 
 func _ready() -> void:
@@ -169,6 +174,7 @@ func _ready() -> void:
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
 		_front_cleared = saved.front
+		_hunters = saved.get("hunters", []).duplicate()
 		_mission_reached = saved.get("reached", false) == true
 		if died and (saved.has("rage") or saved.has("escape")):
 			_come_back(saved)
@@ -244,6 +250,7 @@ func _next_line() -> void:
 	if f != "":
 		var snd := f.trim_prefix("res://assets/audio/").trim_suffix(".wav")
 		Audio.play(snd, 0.0, 0.0)
+		_intro_sound = snd
 	Game.hud.show_phone_line(String(line.get("text", "")), String(line.get("speaker", "СПЕЦАГЕНТ")))
 
 
@@ -345,7 +352,9 @@ func _process(delta: float) -> void:
 			_forest_check(delta)
 		Phase.BUTTON:
 			# the store is quiet: nobody spawns until the button is pressed and he is back outside
-			var near := player.global_position.distance_to(map.red_button.global_position) < 2.8
+			if not _hunters.is_empty() and map.is_nav_ready:
+				_return_hunters()
+			var near := _at_button()
 			var prompt := raid.prompt() if raid else ""
 			Game.hud.set_prompt("[{interact}] Нажать красную кнопку" if near else prompt)
 			_forest_check(delta)
@@ -409,7 +418,7 @@ func _route_logic() -> void:
 			Game.hud.set_objective_sub("Спецоружие на кассе слева от входа")
 		elif not raid.guards_alerted:
 			var distance := _flat_dist(player.global_position, store_capture_point())
-			if distance < STORE_CAPTURE_RADIUS:
+			if distance < STORE_CAPTURE_RADIUS or raid.guard_near(player.global_position):
 				alert_store_guards()
 			else:
 				Game.hud.set_objective_sub("%d м" % int(distance))
@@ -450,8 +459,11 @@ func start_duel(skip_intro_lines := false) -> void:
 	_marker.visible = false
 	for g in grannies:
 		if is_instance_valid(g):
+			Achievements.let_go(g)
 			g.set_physics_process(false)
 			g.queue_free()
+	if not Game.respawn.is_empty():
+		Game.respawn["spared"] = Game.spared   # they do not come back after a death
 	player.dismount()
 	var wp: Dictionary = map.waypoints[wp_index]
 	var center := MapBuilder.v3(wp.pos)
@@ -687,6 +699,44 @@ func _save_route() -> void:
 		Game.respawn["rage"] = true
 	if _is_ride_wp():
 		Game.respawn["riding"] = true   # the scooter ride to this point (and on from it)
+	# at the button nobody new comes: those still chasing him have to come back with the checkpoint
+	if wp_index >= map.waypoints.size():
+		Game.respawn["hunters"] = _hunter_spots()
+	_write_route()
+
+
+func _hunter_spots() -> Array:
+	var spots := _hunters.duplicate()
+	for g in _living:
+		if g.hunted:
+			spots.append([g.global_position.x, g.global_position.z])
+	return spots
+
+
+## The chasers of the checkpoint, about where they were, but not right by him.
+func _return_hunters() -> void:
+	var pp := player.global_position
+	for spot in _hunters:
+		var way := (Vector3(spot[0], 0.0, spot[1]) - pp) * Vector3(1, 0, 1)
+		if way.length() < FAIR_DIST:
+			way = (way if way.length() > 0.5 else Vector3.FORWARD).normalized() * (FAIR_DIST + 1.0)
+		for attempt in 24:
+			var at := pp * Vector3(1, 0, 1) + way.rotated(Vector3.UP, randf_range(-0.13, 0.13) * attempt)
+			if not map.in_town(at) or map.in_yarche(at, 3.0):
+				continue
+			var s := _snap_nav(at)
+			if s == Vector3.INF:
+				continue
+			var g := spawn_granny(s)
+			g.on_avenue = true
+			g.hunted = true
+			g.leash = INF
+			break
+	_hunters.clear()
+
+
+## The checkpoint goes into the file of "Continue".
+func _write_route() -> void:
 	# Command-line and developer runs have their own in-memory checkpoint, never overwrite Continue.
 	if not OS.get_cmdline_user_args().is_empty() or Game.dev != null:
 		return
@@ -1578,17 +1628,27 @@ func on_interact() -> void:
 		return
 	if phase == Phase.ROUTE and _scooter_interact():
 		return
-	if phase == Phase.BUTTON and player.global_position.distance_to(map.red_button.global_position) < 2.8:
+	if phase == Phase.BUTTON and _at_button():
 		_press_button()
 	elif phase == Phase.ESCAPE_FOOT and player.global_position.distance_to(car.global_position) < 4.2:
 		_enter_car()
+
+
+## Within reach of the red button, on its side of the wall.
+func _at_button() -> bool:
+	return map.in_yarche(player.global_position) and player.global_position.distance_to(map.red_button.global_position) < 2.8
 
 
 func _press_button() -> void:
 	phase = Phase.ESCAPE_FOOT
 	for g in _living:
 		Achievements.let_go(g)   # from here on he only runs: the crowd at the car does not count
+		g.set_meta("left_behind", true)
+	if Game.spared >= 0:
+		Game.spared += _hunters.size()
+	_hunters.clear()
 	if not Game.respawn.is_empty():
+		Game.respawn.erase("hunters")
 		Game.respawn["escape"] = true
 		Game.respawn["spared"] = Game.spared
 	Game.hud.set_prompt("")
@@ -1666,8 +1726,10 @@ func _escape_trickle(delta: float) -> void:
 		return
 	_spawn_t = randf_range(3.5, 4.5)
 	var car_p := car.global_position
-	# only those about the car: the ones he has left behind on the avenue are still alive somewhere
-	if nearby_grannies(car_p, TRICKLE_R).size() >= Game.crowd(CROWD_SIZE + CROWD_MORE):
+	# the ones he has left behind on the avenue are still alive somewhere: they do not take the places
+	var crowd := _living.filter(func(g: Granny) -> bool:
+		return not g.has_meta("left_behind") or g.global_position.distance_to(car_p) < TRICKLE_R)
+	if crowd.size() >= Game.crowd(CROWD_SIZE + CROWD_MORE):
 		return
 	var near := _spots_near(car_p, 26.0, 55.0).filter(func(i: int) -> bool: return fair_spot(map.spots[i][0]))
 	if not near.is_empty():

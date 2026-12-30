@@ -292,9 +292,10 @@ func roof_player() -> void:
 
 
 ## 8. A knockback while she crouches (PREP) or flies (VAULT): no hanging in the air. A death: on the ground 3 s later.
+## A leg shot off in the crouch: she stays on the ground.
 func interrupted() -> void:
 	var cases := [[state_prep, "knockback", "PREP"], [state_vault, "knockback", "VAULT"],
-		[state_prep, "death", "PREP"], [state_vault, "death", "VAULT"]]
+		[state_prep, "death", "PREP"], [state_vault, "death", "VAULT"], [state_prep, "leg", "PREP"]]
 	for c in cases:
 		block(Vector3(0.1, 3.0, 10.0), FIELD + Vector3(0.0, 1.5, 0.0))
 		p.global_position = FIELD + Vector3(-4.0, 0.05, 0.0)
@@ -307,6 +308,8 @@ func interrupted() -> void:
 		var reached: bool = g.state == c[0]
 		if c[1] == "knockback":
 			g.knockback(Vector3.RIGHT, 12.0)
+		elif c[1] == "leg":
+			g.take_hit("Leg_L", 150.0, Vector3.FORWARD, g.global_position)
 		else:
 			g.take_hit("Torso", 150.0, Vector3.FORWARD, g.global_position + Vector3.UP)
 		# longest airborne stretch (feet above 5 cm) in the 3 s, and whether she touched the ground again
@@ -326,6 +329,8 @@ func interrupted() -> void:
 		if c[1] == "knockback":
 			check(reached and longest < 1.5 * 60 and landed, "knockback in %s: no hanging in the air" % c[2],
 				"state %s, feet %.2f, longest airborne %.2f s, landed %s, reached %s" % [Granny.S.find_key(st), g.global_position.y, longest / 60.0, landed, reached])
+		elif c[1] == "leg":
+			check(reached and g.jumps == 0 and g.is_alive(), "a leg shot off in PREP: she does not jump", "jumps %d, reached %s" % [g.jumps, reached])
 		else:
 			check(reached and st == Granny.S.DEAD and on_ground, "death in %s: lies on the ground 3 s later" % c[2],
 				"state %s, feet %.2f, reached %s" % [Granny.S.find_key(st), g.global_position.y, reached])

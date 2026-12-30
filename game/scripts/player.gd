@@ -681,7 +681,8 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 		if (hl < _slide_speed or is_on_wall()) and hl > 0.1:
 			_slide_dir = Vector3(hv.x, 0, hv.y) / hl
 		_slide_speed = minf(_slide_speed, hl)
-	var landed := on_floor_now and not _was_on_floor
+	# a slam begun in the tick after a shot under his feet never leaves the floor: it has landed too
+	var landed := on_floor_now and (_slam or not _was_on_floor)
 	if landed:
 		if _slam:
 			_slam = false

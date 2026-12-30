@@ -201,6 +201,19 @@ func run() -> void:
 	check(p.duel == null and p.weapons.visible and p.controls_enabled and p.camera.current and m.stage == Encounter.Stage.LAUNCHER, "weapons and control restored")
 	check(d.wp_index == 6 and not Game.hud.subtitle_text().contains("как же так"), "no grief or route advance before shooter dies")
 	check(p.global_position.distance_to(center) > 160, "ejected down the avenue")
+	if "--blind" in OS.get_cmdline_user_args():
+		await wait_frames(120)
+		shooter.blind()
+		var fired := false
+		for i in 900:
+			await wait_frames(1)
+			fired = fired or scene.missile.visible
+		check(not fired and not scene.tube.visible and not scene.round_mesh.visible and not p.is_dead, "blinded: no more rockets")
+		shooter.take_hit("Head", 500.0, Vector3.FORWARD, shooter.global_position)
+		await wait_frames(12)
+		check(m.stage == Encounter.Stage.GRIEF, "killed blind: the story goes on")
+		TestExit.quit(get_tree(), errors, p)
+		return
 	await wait_frames(300)
 	check(scene.round_mesh.visible and not scene.missile.visible and not p.is_dead, "slow reload before next shot")
 	await wait_frames(130)
@@ -241,6 +254,7 @@ func run() -> void:
 	check(not shooter.is_alive(), "Anton can shoot the launcher with his AK")
 	await wait_frames(12)
 	check(m.stage == Encounter.Stage.GRIEF and Game.hud.subtitle_text().contains("как же так") and d.wp_index == 6, "Anton grieves only after launcher kill")
+	check(not Game.hud._obj_panel.visible, "the old objective is gone")
 	check(p.rage == null and not Game.hud.rage.panel.visible and not d._marker.visible, "no tasks during farewell")
 	await wait_frames(560)
 	check(d.mission == m and m.stage == Encounter.Stage.RAGE and d.wp_index == 6 and not d._marker.visible and not Game.hud._arrow.visible, "farewell alone cannot unlock Yarche")
