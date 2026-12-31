@@ -19,6 +19,7 @@ const DASH_SPEED := 20.0
 const DASH_TIME := 0.18
 const DASH_EXIT_SPEED := WALK * 1.4  # speed an air dash is braked down to (at ACCEL_GROUND) once it ends
 const DASH_CHARGES := 3
+const MIRED_DASH := 0.6    # brine (mire): a dash in it has this much of the speed, a super dash does not work
 const DASH_REGEN := 1.25  # seconds per charge (regen is delta / DASH_REGEN)
 const EYE_HEIGHT := 1.62
 const STAND_HEIGHT := 1.8
@@ -133,6 +134,7 @@ var _yaw := 0.0
 var _pitch := 0.0
 var _dash_t := 0.0
 var _mired_t := 0.0
+var _dash_weak := false    # begun in brine
 var _dash_dir := Vector3.ZERO
 var _step_acc := 0.0
 var _bob_t := 0.0
@@ -495,13 +497,13 @@ func _act(delta: float, dash_ended: bool) -> void:
 func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y: Basis, now: float) -> bool:
 	var upgrade := jump_pressed and _dash_t > 0.0 and not _dash_super and _dash_paid_from >= SUPER_COST \
 		and _in_window(_dash_press_at)
-	if is_mired():
-		if dash_pressed or upgrade:
-			Audio.play("dry_fire", -22.0)
+	var no_super := is_mired() or _dash_weak and _dash_t > 0.0
+	if upgrade and no_super:
+		Audio.play("dry_fire", -22.0)
 		return jump_pressed
 	if dash_pressed and dash_charges >= 1.0:
 		var owned := dash_charges
-		var is_super := owned >= SUPER_COST and _in_window(_jump_press_at)
+		var is_super := owned >= SUPER_COST and _in_window(_jump_press_at) and not no_super
 		dash_charges -= SUPER_COST if is_super else 1.0
 		_dash_paid_from = owned
 		_begin_dash(wish, basis_y, now, is_super)
@@ -529,7 +531,7 @@ func _dash_step(delta: float, slide_held: bool) -> void:
 		# after a blast the real velocity (collisions included) goes on, under gravity
 		velocity.y -= GRAVITY * (SUPER_GRAVITY if _dash_super else 1.0) * delta
 	else:
-		var spd := SUPER_SPEED if _dash_super else DASH_SPEED
+		var spd := SUPER_SPEED if _dash_super else DASH_SPEED * (MIRED_DASH if _dash_weak else 1.0)
 		velocity.x = _dash_dir.x * spd
 		velocity.z = _dash_dir.z * spd
 		if _dash_super:
@@ -561,6 +563,7 @@ func _begin_dash(wish: Vector3, basis_y: Basis, now: float, quiet: bool) -> void
 	_post_dash = false
 	_dash_press_at = _clock
 	_dash_t = DASH_TIME
+	_dash_weak = is_mired()
 	_dash_dir = wish.normalized() if wish.length() > 0.1 else -(basis_y.z)
 	invulnerable_until = maxf(invulnerable_until, now + DASH_TIME + 0.12)
 	if not quiet:  # a super dash plays its own sound
@@ -960,6 +963,7 @@ func is_invulnerable() -> bool:
 	return Time.get_ticks_msec() / 1000.0 < invulnerable_until or is_dead or not controls_enabled or Game.cheat(&"god")
 
 
+## Brine under his feet: half the walk, weak dashes, no super dash, no slide.
 func mire(seconds: float) -> void:
 	if is_dead or not controls_enabled or duel or rage or mount or vehicle or Game.flying():
 		return

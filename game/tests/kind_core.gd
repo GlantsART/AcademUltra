@@ -2,7 +2,6 @@ extends Node3D
 ## godot --headless --fixed-fps 60 --path game res://tests/kind_core.tscn
 
 const TestExit := preload("res://tests/test_exit.gd")
-const DevMode := preload("res://scripts/dev_mode.gd")
 const DT := 1.0 / 60.0
 const WISH := Vector3.FORWARD
 
@@ -147,15 +146,24 @@ func _test_mire() -> void:
 	get_tree().paused = false
 	_check(left > 0.0 and player._mired_t == left, "pause preserves brine")
 	var charges := player.dash_charges
-	player._dash_input(true, false, WISH, Basis.IDENTITY, 0.0)
-	_check(player._dash_t == 0.0 and player.dash_charges == charges, "dash blocked without spending a charge")
-	player._jump_press_at = player._clock
-	var jump := player._dash_input(true, true, WISH, Basis.IDENTITY, 0.0)
-	_check(jump and player._dash_t == 0.0 and player.dash_charges == charges, "Space+Shift blocked without consuming jump or charge")
-	player._begin_dash(WISH, Basis.IDENTITY, 0.0, true)
-	player._dash_paid_from = charges
+	var jump := player._dash_input(true, false, WISH, Basis.IDENTITY, 0.0)
+	player._dash_step(DT, false)
+	_check(player._dash_t > 0.0 and player.dash_charges == charges - 1.0 and is_equal_approx(absf(player.velocity.z), 12.0),
+		"a dash in brine has 60 % of the speed for a whole charge")
 	jump = player._dash_input(false, true, WISH, Basis.IDENTITY, 0.0)
-	_check(jump and not player._dash_super and player.dash_charges == charges, "brine prevents a running dash upgrade")
+	_check(jump and not player._dash_super and player.dash_charges == charges - 1.0, "Space cannot upgrade it")
+	player._mired_t = 0.0
+	jump = player._dash_input(false, true, WISH, Basis.IDENTITY, 0.0)
+	_check(jump and not player._dash_super, "not even when it has carried him out of the brine")
+	player.mire(left)
+	player._dash_t = 0.0
+	player.dash_charges = charges
+	player._jump_press_at = player._clock
+	jump = player._dash_input(true, true, WISH, Basis.IDENTITY, 0.0)
+	_check(jump and player._dash_t > 0.0 and not player._dash_super and player.dash_charges == charges - 1.0,
+		"Space+Shift in brine is a weak dash for one charge")
+	player.dash_charges = charges
+	player._jump_press_at = -100.0
 	player._dash_t = 0.0
 	player._locomotion(DT, WISH, false, true, true)
 	_check(not player._sliding and player._slide_cd == 0.0, "Ctrl slide blocked on the ground")
@@ -164,13 +172,12 @@ func _test_mire() -> void:
 	_check(not player._sliding and player._slide_cd == 0.0, "held Ctrl slide blocked when landing")
 	player._locomotion(DT, WISH, jump, false, false)
 	_check(is_equal_approx(player.velocity.y, Player.JUMP_V), "ordinary jump works in brine")
-	Game.dev = DevMode.new()
-	Game.dev.endless_dash = true
-	Input.action_press("dash")
-	await _step()
-	Input.action_release("dash")
-	_check(player._dash_t == 0.0 and player.dash_charges == Player.DASH_CHARGES, "endless dash does not bypass brine")
-	Game.dev = null
+	player._mired_t = 0.0
+	player._begin_dash(WISH, Basis.IDENTITY, 0.0, true)
+	player._dash_step(DT, false)
+	_check(is_equal_approx(absf(player.velocity.z), Player.DASH_SPEED), "out of brine the dash is as strong as ever")
+	player._dash_t = 0.0
+	player.mire(0.3)
 	await _step(45)
 	Input.action_release("move_forward")
 	_check(not player.is_mired() and is_equal_approx(absf(player.velocity.z), walk), "brine wears off")

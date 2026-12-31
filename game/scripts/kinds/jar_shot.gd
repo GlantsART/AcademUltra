@@ -5,7 +5,7 @@ extends Node3D
 const CENTER := Vector3(0.0, -0.101, -0.039)  # the jar's centre in the frame of its Weapon (grip = origin)
 const GRAVITY := 20.0
 const CHEST_HIT := 0.55    # a jar this close to his chest breaks on him
-const PUDDLE_R := 5.1      # brine slows him inside this radius (mire) while his feet are in it
+const PUDDLE_R := 3.4      # brine slows him inside this radius (mire) while his feet are in it
 const PUDDLE_LIFE := 6.0
 const PUDDLE_MELT := 1.5   # the last seconds it fades out
 const MAX_PUDDLES := 6

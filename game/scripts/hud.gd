@@ -364,7 +364,7 @@ func _process(delta: float) -> void:
 	var p: Player = Game.player as Player
 	if p:
 		var mired := p.is_mired()
-		var dash_text := "РАССОЛ" if mired else "РЫВОК [{dash}]"
+		var dash_text := "РАССОЛ: СЛАБЫЙ РЫВОК [{dash}]" if mired else "РЫВОК [{dash}]"
 		if _dash_label.get_meta("raw") != dash_text:
 			_put(_dash_label, dash_text)
 			_dash_label.add_theme_color_override("font_color", Color(0.82, 0.9, 0.35) if mired else Color(0.7, 0.9, 1.0))
