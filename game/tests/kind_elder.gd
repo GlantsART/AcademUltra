@@ -70,6 +70,7 @@ func _scenes() -> void:
 	await _t_alone()
 	await _t_knockback()
 	await _t_budget()
+	await _t_pace()
 
 
 # ------------------------------------------------------------------ scenes
@@ -264,6 +265,17 @@ func _t_budget() -> void:
 	_check(not k._retired, "a pause does not count as chase")
 	await _step(2 * 60 + 12)
 	_check(k._retired and is_equal_approx(e.leap_range, Granny.LEAP_RANGE), "after 40 s of chase she is an ordinary granny")
+
+
+## On the hardest level grannies are fast already: with the shout they still do not outrun his walk on average.
+func _t_pace() -> void:
+	await _clear()
+	var e := _elder(Vector3(0.0, 0.1, -22.0))
+	var m := _mate(Vector3(0.0, 0.1, -9.0))
+	m.pace = 1.25
+	e.kind._cry_cd = 0.0
+	await _until(func() -> bool: return m.rally > 1.0)
+	_check(m.rally > 1.1 and 5.65 * m.pace * m.rally < Player.WALK, "the hardest level: rally %.2f" % m.rally)
 
 
 # ------------------------------------------------------------------ pictures

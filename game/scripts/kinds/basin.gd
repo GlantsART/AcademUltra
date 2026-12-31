@@ -64,8 +64,6 @@ func _guard() -> void:
 
 func joined_raid() -> void:
 	if _basin:
-		if g.steroid:  # Only a heavy raider gets a new speed.
-			g.speed *= LOAD
 		_guard()
 
 

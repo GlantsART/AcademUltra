@@ -9,6 +9,7 @@ const CRY_EVERY := 6.0              # s between shouts
 const CRY_RANGE := 14.0             # m: who the rally reaches
 const CRY_SOUND := "megaphone"
 const RALLY := 1.3
+const RALLY_PACE := 1.45            # the level's pace and the rally together at most: on the hardest one he could not walk away
 const RALLY_TIME := 5.0             # s
 const HOLD_MIN := 16.0              # m from him
 const HOLD_MAX := 24.0
@@ -134,6 +135,8 @@ func act(delta: float, _goal: Vector3, _dist: float) -> float:
 
 func blinded() -> void:
 	_release_all()
+	if _weapon:
+		_weapon.visible = false   # both hands at her eyes
 
 
 func died() -> void:
@@ -193,7 +196,7 @@ func _rallyable(o: Granny) -> bool:
 ## The last elder to shout owns the rally: only she takes it back.
 func _rally(o: Granny) -> void:
 	o.set_meta("rally_owner", g.get_instance_id())
-	o.rally = RALLY
+	o.rally = minf(RALLY, RALLY_PACE / o.pace)
 	_rallied[o] = RALLY_TIME
 	RallyFx.show_mark(o, true)
 
