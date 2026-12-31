@@ -189,13 +189,19 @@ func _test_no_throw_without_hand() -> void:
 	await _clear()
 
 
-## Brine: slows him in it, lets go outside it at once, fades out after 6 s, six at most, not on walls, not without floor.
+## Brine: slows him out to its visible edge (5 m), lets go outside it at once, fades out after 6 s, six at most, not on walls, not without floor.
 func _test_puddle() -> void:
 	var t0 := Engine.get_physics_frames()
 	JarShot.spill(Vector3.ZERO, Vector3.UP, player)
 	var pud = JarShot.puddles().back()
 	await _step(2)
 	_check(player.is_mired(), "brine slows him where he stands in it")
+	player.global_position = Vector3(4.8, 0.0, 0.0)
+	await _step(20)
+	_check(player.is_mired(), "and 4.8 m from its middle")
+	player.global_position = Vector3(5.6, 0.0, 0.0)
+	await _step(20)
+	_check(not player.is_mired(), "not 5.6 m from it")
 	_check((pud.decal.cull_mask & Models.MOVING) == 0, "the decal does not paint grannies and hands")
 	player.global_position = Vector3(10.0, 0.0, 0.0)
 	await _step(20)

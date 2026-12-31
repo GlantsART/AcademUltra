@@ -4,6 +4,10 @@ const FX := preload("res://scripts/rescue_fx.gd")
 const BELLY := Vector3(0, -0.229, -0.014)
 const WICK := Vector3(0.105, 0.136, -0.040)
 const CHAIN_TIME := 0.15
+const FALL_TIME := 0.8         # s a dead body takes to lie down (Granny._process_dead)
+const DROP_MIN := 0.5          # s before a bottle torn out of her hand may go off: time to step back
+const DROP_MAX := 1.5          # it lies on something that is no ground
+const FALL_LIMIT := 10.0
 const PLAYER_RADIUS := 3.2
 const GRANNY_RADIUS := 4.5
 const SOLID := Game.LAYER_WORLD | Game.LAYER_VEHICLE
@@ -43,6 +47,8 @@ var _smoke: CPUParticles3D
 var _hiss: AudioStreamPlayer3D
 var _fuse_duration := 0.0
 var _chain := false
+var _falling := false          # she is dead: it goes off on the ground
+var _fall_t := 0.0
 
 
 func _ready() -> void:
@@ -95,6 +101,26 @@ func chain() -> void:
 	if not _chain:
 		_chain = true
 		ignite(CHAIN_TIME)
+
+
+## She died with it. held: still in her hand, it falls with her body.
+func fall(held: bool) -> void:
+	_falling = true
+	if not _chain:
+		by_shot = true   # his kill, not her fuse
+	if not burning():
+		ignite(FALL_LIMIT)
+	if not held:
+		drop()
+
+
+func _landed() -> bool:
+	if not _debris:
+		return not is_instance_valid(source) or source.state == Granny.S.DEAD
+	if _fall_t < DROP_MIN:
+		return false
+	var at := mesh.to_global(BELLY)
+	return _fall_t > DROP_MAX or not clear_ray(get_world_3d().direct_space_state, at, at + Vector3.DOWN * 0.3)
 
 
 func extinguish() -> void:
@@ -158,8 +184,14 @@ static func _pack_plume(particles: CPUParticles3D) -> PackedScene:
 	return scene
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	var progress := clampf(1.0 - _timer.time_left / _fuse_duration, 0.0, 1.0)
+	if _falling:
+		_fall_t += delta
+		if _landed():
+			explode()
+			return
+		progress = maxf(progress, minf(_fall_t / FALL_TIME, 1.0))
 	var pulse := 0.5 + 0.5 * cos(TAU * (1.7 * progress + 4.6 * progress * progress))
 	mesh.set_instance_shader_parameter(&"glow", 0.65 + pulse * lerpf(1.7, 5.5, progress))
 	_flame.scale.y = lerpf(0.7, 1.25, pulse)
@@ -214,8 +246,11 @@ func explode() -> void:
 				source.crowd = director
 				source._catch_player()
 				source.crowd = crowd
-		if not _debris:
-			source.shatter(Vector3.UP, at)
+		if source.is_alive():
+			if not _debris:
+				source.shatter(Vector3.UP, at)
+		elif at.distance_to(source.global_position) < GRANNY_RADIUS:
+			_tear_apart()
 	if director:
 		for other: Granny in director.nearby_grannies(at, GRANNY_RADIUS + 2.0):
 			var torso := other.parts["Torso"] as Node3D
@@ -236,6 +271,15 @@ func explode() -> void:
 	else:
 		mesh.hide()
 		mesh.queue_free()
+
+
+## Her body on the ground: the torso last, so that its debris does not carry the rest.
+func _tear_apart() -> void:
+	if source.parts.is_empty():
+		return
+	Effects.blood_burst(source.global_position + Vector3.UP * 0.4, Vector3.UP, 60, true)
+	for part in ["Head", "Arm_L", "Arm_R", "Leg_L", "Leg_R", "Torso"]:
+		source._detach(part, Vector3(randf_range(-4.0, 4.0), randf_range(4.0, 8.0), randf_range(-4.0, 4.0)))
 
 
 static func _blast_fx(at: Vector3) -> void:

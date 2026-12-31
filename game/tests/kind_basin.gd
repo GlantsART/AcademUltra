@@ -77,6 +77,10 @@ func _face() -> Vector3:
 	return g.parts.Head.to_global(Vector3(0, 0.15, -0.08))
 
 
+func _chest() -> Vector3:
+	return g.parts.Torso.to_global(Vector3(0, 0.19, -0.12))
+
+
 func _dropped() -> bool:
 	return not g.hitboxes.has("Weapon") and basin.get_parent() is RigidBody3D and not basin.has_node("Hit_Weapon")
 
@@ -98,18 +102,18 @@ func _run() -> void:
 
 
 func _shots() -> void:
-	_check(_ray(EYE, _face(), 34) == "Weapon" and g.is_alive(), "front head protected")
+	_check(_ray(EYE, _face()) == "Head", "the head shows over the basin")
 	var chest := g.parts.Torso.to_global(Vector3(0, 0.19, -0.12))
 	_check(_ray(EYE, chest, 34) == "Weapon" and g.torso_hp == Granny.TORSO_HP, "chest protected")
 	var leg := g.parts.Leg_L.to_global(Vector3(0, -0.59, 0))
 	_check(_ray(EYE, leg, 34) == "Leg_L" and g.legs_left() == 1, "leg exposed")
 	_pose(Granny.S.CHASE)
-	_check(_ray(EYE, _face()) == "Weapon", "still guards on one leg")
+	_check(_ray(EYE, _chest()) == "Weapon", "still guards on one leg")
 	g.take_hit("Leg_R", 34, Vector3.BACK, g.position)
 	_pose(Granny.S.CHASE, 60)
 	g.blind()
 	_check(_dropped() and is_equal_approx(g.speed, 1.6), "crawl speed survives drop")
-	for side: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3.UP]:
+	for side: Vector3 in [Vector3.FORWARD, Vector3.RIGHT, Vector3.BACK, Vector3.UP]:
 		await get_tree().physics_frame
 		_spawn()
 		var at := _face()
@@ -121,11 +125,9 @@ func _shots() -> void:
 	_pose(Granny.S.LEAP)
 	_check(_ray(EYE, _face()) == "Head", "leap exposes face")
 	_pose(Granny.S.RECOVER)
-	_check(_ray(EYE, _face()) == "Weapon", "guard after landing")
-	var splash := basin.to_local(_jet(Vector3.FORWARD))
-	_check(is_equal_approx(splash.x, 0.07) and not g.blinded, "jet blocked")
-	_jet(Vector3.RIGHT)
-	_check(g.blinded and _dropped(), "jet from side blinds")
+	_check(_ray(EYE, _chest()) == "Weapon", "guard after landing")
+	_jet(Vector3.FORWARD)
+	_check(g.blinded and _dropped(), "a jet in the face blinds her")
 
 
 func _damage() -> void:
@@ -150,7 +152,7 @@ func _damage() -> void:
 		g._physics_process(DT)
 	for area: Area3D in g.hitboxes.values():
 		area.force_update_transform()
-	_check(g.state == Granny.S.CHASE and _ray(EYE, _face()) == "Weapon", "guard after stagger")
+	_check(g.state == Granny.S.CHASE and _ray(EYE, _chest()) == "Weapon", "guard after stagger")
 	_ray(EYE, basin.global_position, 130)
 	_check(_dropped() and is_equal_approx(g.speed, loaded / 0.72) and g.leap_range == 4.5
 		and g.windup_time == 0.52, "130 in one shot, raid stats restored")
@@ -197,12 +199,13 @@ func _grip() -> void:
 		var handle := basin.to_global(Vector3(-0.062, 0.264, -0.352))
 		var palm := g.parts.Arm_R.to_global(Vector3(0.138, -0.437, -0.21))
 		gap = maxf(gap, palm.distance_to(handle))
-	_check(gap < 0.02 and _ray(EYE, _face()) == "Weapon", "raises by the handle in 0.3 s")
+	_check(gap < 0.02 and _ray(EYE, _chest()) == "Weapon", "raises by the handle in 0.3 s")
 	var protected := true
 	for i in 60:
 		_pose(Granny.S.CHASE, 1)
-		protected = protected and _ray(EYE, _face()) == "Weapon"
-	_check(protected, "guard through the stride")
+		for from: Vector3 in [EYE, EYE * Vector3(1, 1, 3)]:
+			protected = protected and _ray(from, _chest()) == "Weapon" and _ray(from, _face()) == "Head"
+	_check(protected, "through the stride the chest is guarded, the face is not")
 
 
 func _check(ok: bool, message: String) -> void:

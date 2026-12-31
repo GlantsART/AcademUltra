@@ -1,4 +1,5 @@
 extends GrannyKind
+## The basin (variant 7) stops bullets at her body. Her head looks out over the rim, her legs show below.
 
 const LOAD := 0.72
 const LIMIT := 340.0
@@ -6,7 +7,7 @@ const RIGHT_GRIP := Vector3(-0.062, 0.264, -0.352)
 const LEFT_GRIP := Vector3(-0.062, -0.264, 0.352)
 const PALM := Vector3(0.138, -0.437, -0.21)
 const ROLL := 2.498092  # Turn the upper handle to her right.
-const JUMPS := [Granny.S.WINDUP, Granny.S.LEAP, Granny.S.PREP, Granny.S.VAULT]
+const HEIGHT := 0.02     # of its centre in the torso's space: the rim is under her chin
 
 static var _shapes: Dictionary[String, BoxShape3D] = {}
 
@@ -16,7 +17,6 @@ var _damage := 0.0
 var _clang := 0.0
 var _kick := 0.0
 var _lift := 0.0
-var _lower := 0.0
 
 
 func setup() -> void:
@@ -127,14 +127,12 @@ func animate(delta: float) -> void:
 	var idle := g.state == Granny.S.WANDER or g.state == Granny.S.AMBUSH
 	var crawl := g.legs_left() == 0
 	_lift = move_toward(_lift, 0.0 if idle or crawl else 1.0, delta / 0.3)
-	_lower = move_toward(_lower, 1.0 if g.state in JUMPS else 0.0, delta * 8.0)
 	var lift := smoothstep(0.0, 1.0, _lift)
 	var lean := clampf(g.parts.Torso.basis.z.y, 0.0, 0.45)
 	var one := float(g.lost.has("Arm_L")) - float(g.lost.has("Arm_R"))
 	var shake := _kick * sin(_kick * TAU)
 	var wobble := 0.11 * sin(g._phase * 1.7) if _damage >= LIMIT * 0.5 else 0.0
-	var height := 0.32 + lean * 0.33 - absf(one) * 0.24
-	var at := Vector3(-one * 0.12, lerpf(height, 0.06, _lower), -0.43)
+	var at := Vector3(-one * 0.12, HEIGHT, -0.43)
 	at.z += shake * 0.035
 	var pitch := lean * 0.5 + shake * 0.12
 	if g.state == Granny.S.LEAP:

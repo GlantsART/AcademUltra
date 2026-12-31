@@ -131,8 +131,13 @@ func _ordinary() -> void:
 		g._state_t = 0.0
 
 
+## Dead with the bottle: it goes off when she hits the ground (or when it does, torn out of her hand).
 func died() -> void:
-	_drop()
+	if not _bottle or _bottle.spent:
+		return
+	var bottle := _bottle
+	_bottle = null
+	bottle.fall(g.parts.has("Arm_R"))
 
 
 func _drop() -> void:
@@ -143,5 +148,4 @@ func _drop() -> void:
 	if g.hitboxes.has("Weapon"):
 		g.hitboxes["Weapon"].queue_free()
 		g.hitboxes.erase("Weapon")
-	if not bottle.spent:
-		bottle.drop()
+	bottle.drop()

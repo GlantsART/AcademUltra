@@ -5,11 +5,11 @@ extends Node3D
 const CENTER := Vector3(0.0, -0.101, -0.039)  # the jar's centre in the frame of its Weapon (grip = origin)
 const GRAVITY := 20.0
 const CHEST_HIT := 0.55    # a jar this close to his chest breaks on him
-const PUDDLE_R := 1.7      # brine slows him inside this radius (mire) while his feet are in it
+const PUDDLE_R := 5.1      # brine slows him inside this radius (mire) while his feet are in it
 const PUDDLE_LIFE := 6.0
 const PUDDLE_MELT := 1.5   # the last seconds it fades out
 const MAX_PUDDLES := 6
-const SHARDS := 6
+const SHARDS := 18
 
 static var _puddles: Array[Node3D] = []
 static var _tex: Texture2D
@@ -118,7 +118,7 @@ static func _puddle(root: Node3D, at: Vector3, p: Player) -> void:
 	node.global_position = at + Vector3.UP * 0.02
 	var d := Decal.new()
 	d.texture_albedo = _texture()
-	d.size = Vector3(PUDDLE_R * 2.0 + 0.3, 0.5, PUDDLE_R * 2.0 + 0.3)
+	d.size = Vector3(PUDDLE_R * 2.2, 0.5, PUDDLE_R * 2.2)
 	d.cull_mask = 1 | BarSet.VIS_IN   # the ground and still things: not Models.MOVING (grannies, hands)
 	d.normal_fade = 0.0
 	d.upper_fade = 0.2
@@ -133,7 +133,7 @@ static func _puddle(root: Node3D, at: Vector3, p: Player) -> void:
 	shards.instance_count = SHARDS
 	for i in SHARDS:
 		var a := randf() * TAU
-		var r := sqrt(randf()) * 1.1
+		var r := sqrt(randf()) * PUDDLE_R * 0.7
 		var b := Basis.from_euler(Vector3(randf_range(-0.2, 0.2), randf() * TAU, randf_range(-0.2, 0.2)))
 		shards.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, 0.01, sin(a) * r)))
 	var mmi := MultiMeshInstance3D.new()
@@ -190,32 +190,31 @@ static func _shard_mesh() -> BoxMesh:
 	return _shard
 
 
-## One brine blob with splashes around it, painted once (same idea as Effects._make_splat).
+## One brine blob with splashes around it, painted once (same idea as Effects._make_splat). The solid part reaches
+## 0.9 of PUDDLE_R, the tongues go on to its edge: he is slowed where he sees the brine.
 static func _texture() -> Texture2D:
 	if _tex == null:
-		var size := 128
-		var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0, 0, 0, 0))
+		var size := 256
+		var mid := Vector2.ONE * size * 0.5
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 4217
-		var blobs: Array = [[Vector2(64, 64), 42.0]]
-		for i in 22:   # tongues and drops round the edge
-			var a := TAU * i / 22.0 + rng.randf_range(-0.12, 0.12)
-			var rr := rng.randf_range(3.0, 14.0)
-			blobs.append([Vector2(64, 64) + Vector2(cos(a), sin(a)) * rng.randf_range(38.0, 60.0 - rr), rr])
-		for y in size:
-			for x in size:
-				var v := 0.0
-				for b in blobs:
-					var c: Vector2 = b[0]
-					var r: float = b[1]
-					v = maxf(v, clampf((r - Vector2(x, y).distance_to(c)) / 3.0 + 0.5, 0.0, 1.0))
-				if v > 0.0:
-					var shade := 0.8 + 0.2 * rng.randf()
-					img.set_pixel(x, y, Color(0.6 * shade, 0.66 * shade, 0.16, v * 0.85))
+		var blobs: Array = [[mid, 105.0]]
+		for i in 26:   # tongues and drops round the edge
+			var r := rng.randf_range(5.0, 20.0)
+			var a := TAU * i / 26.0 + rng.randf_range(-0.1, 0.1)
+			blobs.append([mid + Vector2.from_angle(a) * rng.randf_range(98.0, 124.0 - r), r])
+		var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+		for b in blobs:
+			var c: Vector2 = b[0]
+			var r: float = b[1]
+			for y in range(maxi(int(c.y - r) - 2, 0), mini(int(c.y + r) + 3, size)):
+				for x in range(maxi(int(c.x - r) - 2, 0), mini(int(c.x + r) + 3, size)):
+					var alpha := clampf((r - Vector2(x, y).distance_to(c)) / 3.0 + 0.5, 0.0, 1.0) * 0.85
+					if alpha > img.get_pixel(x, y).a:
+						var shade := 0.94 + 0.06 * rng.randf()
+						img.set_pixel(x, y, Color(0.68 * shade, 0.66 * shade, 0.16, alpha))
 		_tex = ImageTexture.create_from_image(img)
 	return _tex
-
 
 ## The brine on the floor: fades in its last seconds, slows whoever stands in it, frees itself after PUDDLE_LIFE.
 class Puddle extends Node3D:
