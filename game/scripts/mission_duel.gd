@@ -353,6 +353,8 @@ func _box(dt: float, wish: Vector3) -> void:
 	duel.command(Input.is_action_just_pressed("fire"), Input.is_action_pressed("fire"),
 		Input.is_action_pressed("block"), kick, dash)
 	kick = false
+	if h.age == 0:   # begun in this step
+		board.done(h.action)
 	if h.action == M.DODGE and h.age == 0:
 		_dash_wait = 0.0
 		player.dash_charges -= 1

@@ -158,7 +158,7 @@ func run() -> void:
 	check(m.board.amount.text == "300 / 300" and not Game.hud._obj_panel.visible, "opponent health visible")
 	var bar := (m.board.title.get_parent() as Control).get_global_rect()
 	check(absf(bar.get_center().x - p.get_viewport().get_visible_rect().size.x * 0.5) < 1.0 and not bar.intersects(m.board.cards.get_global_rect())
-		and m.board.cards.get_child_count() == 4, "her bar in the middle of the top, clear of the cards")
+		and m.board.cards.get_child_count() == 5, "her bar in the middle of the top, clear of the cards")
 	# Test clean hits independently of the AI's randomly chosen guard or dodge.
 	m.duel.rival.start(M.IDLE)
 	m.duel.hero.start(M.JAB, 0.14)
@@ -197,7 +197,21 @@ func run() -> void:
 		await wait_frames(1)
 		dashed = dashed or m.duel.hero.action == M.DODGE
 	check(dashed, "a dash pressed while stunned is not lost")
-	await wait_frames(30)
+	await wait_frames(75)
+	check(m.board.cards.get_child_count() == 4 and not m.board._left.has(M.DODGE), "the dodge is done: its card is gone, the others stay")
+	for action in ["fire", "block"]:   # a tap: a jab, then the guard
+		Input.action_press(action)
+		await wait_frames(4)
+		Input.action_release(action)
+		await wait_frames(50)
+	Input.action_press("fire")
+	await wait_frames(50)
+	check(m.board._left.has(M.HEAVY) and m.board._left.size() == 2, "a held button is not yet a heavy blow")
+	Input.action_release("fire")
+	await wait_frames(60)
+	m.kick = true
+	await wait_frames(75)
+	check(m.board._left.is_empty() and m.board.cards.get_child_count() == 0, "every move made: no cards left")
 	p.dash_charges = 3.0
 	check(m.ring.all(func(g): return absf(g.global_position.distance_to(center) - (Encounter.RADIUS + 0.62)) < 0.01), "closed circle")
 	if "--lose" in OS.get_cmdline_user_args():

@@ -1,20 +1,25 @@
 extends Control
-## The duel on the screen: her big red health bar at the top, the moves on blue cards at the left.
+## The duel on the screen: her big red health bar at the top, the moves on blue cards at the left. A card goes once
+## its move has been made, like in the tutorial.
 
 const HintCard := preload("res://scripts/hint_card.gd")
+const M := preload("res://scripts/duel.gd").Move
+const DONE_TIME := 0.55   # the card stays as ice, then fades
 const BAR := Vector2(720, 38)   # clear of the cards and of an achievement in the right corner
 const TOP := 58.0
 const PAD := 5.0
 const MOVES := [
-	["{fire}", "удар", "Держи до «ПРОБИТИЕ!» и отпусти:\nпробивает блок"],
-	["{block}", "блок", "Не спасает от тяжёлого удара"],
-	["{kick}", "пинок", "Отталкивает бабку"],
-	["{dash}", "уклонение", "Увернулся от удара — сразу {fire}:\nконтрудар"],
+	[M.JAB, "{fire}", "удар", ""],
+	[M.HEAVY, "{fire}", "держать: тяжёлый удар", "Отпусти на «ПРОБИТИЕ!»:\nпробивает блок"],
+	[M.GUARD, "{block}", "блок", "Не спасает от тяжёлого удара"],
+	[M.KICK, "{kick}", "пинок", "Отталкивает бабку"],
+	[M.DODGE, "{dash}", "уклонение", "Увернулся от удара — сразу {fire}:\nконтрудар"],
 ]
 
 var title: Label
 var amount: Label
 var cards := VBoxContainer.new()
+var _left := {}                # move -> its card, still to be done
 var _fill := ColorRect.new()
 var _lost := ColorRect.new()   # the part just knocked off, drains after the blow
 
@@ -71,7 +76,8 @@ func _ready() -> void:
 	for move: Array in MOVES:
 		var card := HintCard.new()
 		cards.add_child(card)
-		card.fill([[move[0], move[1]]], move[2])
+		card.fill([[move[1], move[2]]], move[3])
+		_left[move[0]] = card
 
 
 func _caption(text: String, font_size: int, font: Font) -> Label:
@@ -84,6 +90,29 @@ func _caption(text: String, font_size: int, font: Font) -> Label:
 func health(hp: int, full: int) -> void:
 	amount.text = "%d / %d" % [hp, full]
 	_fill.size.x = (BAR.x - PAD * 2.0) * hp / full
+
+
+## Anton has made this move: its card turns to ice and goes, those below slide up.
+func done(move: int) -> void:
+	if not _left.has(move):
+		return
+	var card: HintCard = _left[move]
+	_left.erase(move)
+	card.freeze()
+	var tw := card.create_tween()
+	tw.tween_interval(DONE_TIME)
+	tw.tween_property(card, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(func() -> void:
+		var gap := Control.new()
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gap.custom_minimum_size.y = card.size.y
+		cards.add_child(gap)
+		cards.move_child(gap, card.get_index())
+		card.hide()
+		card.queue_free()
+		var close := gap.create_tween()
+		close.tween_property(gap, "custom_minimum_size:y", 0.0, 0.2)
+		close.tween_callback(gap.queue_free))
 
 
 ## Her second half: she is angry, the bar burns brighter.
