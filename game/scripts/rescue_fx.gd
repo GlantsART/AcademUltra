@@ -29,6 +29,21 @@ static func launcher(g: Granny) -> Node3D:
 	return tube
 
 
+## The bag behind her left hip, where the grenades come from. In the granny's space, scale 1.
+static func grenade_bag(g: Granny) -> Node3D:
+	var b := B.new()
+	var cloth := Color("6b5a3a")
+	b.box(Vector3(0, 0, 0), Vector3(0.34, 0.31, 0.24), cloth, Transform3D.IDENTITY, false)
+	b.box(Vector3(0, 0.10, 0.125), Vector3(0.36, 0.14, 0.02), Color("54452b"))
+	b.box(Vector3(0, 0.05, 0.14), Vector3(0.05, 0.06, 0.02), Color("b99a55"))
+	for side in [-1.0, 1.0]:   # spare ones look out
+		Driver.rod(b, Vector3(side*0.085, 0.12, 0), Vector3(side*0.085, 0.31, 0), 0.075, 0.004, Color("728549"))
+	var bag := Driver.mesh_on(g, b)
+	bag.position = Vector3(-0.26, 0.56, 0.27) * g.model.scale.y
+	bag.rotation.y = -0.35
+	return bag
+
+
 static func warhead(root: Node3D, fired := false) -> Node3D:
 	var b := B.new()
 	Driver.rod(b, Vector3.BACK*0.24, Vector3.ZERO, 0.075, 0.143, Color("647229"))

@@ -292,6 +292,8 @@ func run() -> void:
 		return
 	await wait_frames(300)
 	check(scene.round_mesh.visible and not scene.missile.visible and not p.is_dead, "slow reload before next shot")
+	var seat := scene.tube.to_global(Vector3.FORWARD * scene.Rig.SEAT)
+	check(scene.round_mesh.global_position.distance_to(seat) < 0.02 and scene.round_mesh.scale.is_equal_approx(Vector3.ONE), "the grenade sits in the muzzle")
 	await wait_frames(130)
 	check(scene.missile.visible and not p.is_dead, "shot fired at Anton")
 	if "--rocket" in OS.get_cmdline_user_args():

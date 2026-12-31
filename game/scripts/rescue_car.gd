@@ -87,6 +87,9 @@ func _shell() -> void:
 	# Sloping rear glass
 	b.quad(Vector3(-0.75, 1.312, 0.80), Vector3(0.75, 1.312, 0.8), Vector3(0.9, 0.83, 1.67),
 		Vector3(-0.9, 0.83, 1.67), Vector3(0, 0.86, 0.5), Color("273450"))
+	for s in [-1.0, 1.0]:
+		_arch(b, s, -1.39, 0.44)
+		_arch(b, s, 1.42, 0.455)
 	var shell := Driver.mesh_on(body, b)
 	var paint := AkademKit.material().duplicate() as StandardMaterial3D
 	paint.roughness = 0.33
@@ -96,6 +99,25 @@ func _shell() -> void:
 	var mat := AkademKit.material().duplicate() as StandardMaterial3D
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.material_override = mat
+
+
+## A flared wing over a wheel: the hood and the deck are lower than the wheel's crest. It slopes into the body on
+## the inside, the well behind the wheel is dark. `r`: the opening, 7 cm more than the wheel for the springs.
+func _arch(b: B, s: float, z: float, r: float) -> void:
+	const PARTS := 14
+	for i in PARTS:
+		var u := []
+		for a: float in [lerpf(-0.22, PI + 0.22, float(i) / PARTS), lerpf(-0.22, PI + 0.22, (i + 1.0) / PARTS)]:
+			u.append(Vector3(0, sin(a), cos(a)))
+		var n: Vector3 = (u[0] + u[1]).normalized()
+		var at := func(x: float, radius: float, k: int) -> Vector3:
+			return Vector3(s*x, 0.371, z) + u[k]*radius
+		var outer := r + 0.032
+		b.quad(at.call(0.83, outer, 0), at.call(1.17, outer, 0), at.call(1.17, outer, 1), at.call(0.83, outer, 1), n, RED)
+		b.quad(at.call(0.58, 0.34, 0), at.call(0.83, outer, 0), at.call(0.83, outer, 1), at.call(0.58, 0.34, 1), (n - Vector3(s*0.5, 0, 0)).normalized(), RED)
+		b.quad(at.call(1.17, r, 0), at.call(1.17, outer, 0), at.call(1.17, outer, 1), at.call(1.17, r, 1), Vector3(s, 0, 0), PINK)
+		b.quad(at.call(1.035, r, 0), at.call(1.17, r, 0), at.call(1.17, r, 1), at.call(1.035, r, 1), -n, CARBON)
+		b.tri(Vector3(s*1.035, 0.371, z), at.call(1.035, r, 0), at.call(1.035, r, 1), Vector3(s, 0, 0), CARBON)
 
 
 func _doors() -> void:
@@ -183,5 +205,9 @@ func burn() -> void:
 	for piece in body.get_children():
 		if piece is MeshInstance3D:
 			piece.material_override = charred
+	# burnt down to the rims: the body has sunk, the wheels stay under the wings
+	for wheel in wheels:
+		wheel.scale = Vector3.ONE * 0.86
+		wheel.position.y = 0.3
 	body.rotation.z = -0.1
 	body.position.y = -0.095

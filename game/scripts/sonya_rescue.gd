@@ -3,6 +3,7 @@ extends Node3D
 ## One local physics clock for the stunt. No global slow motion or changes to other missions.
 const Coupe := preload("res://scripts/rescue_car.gd")
 const FX := preload("res://scripts/rescue_fx.gd")
+const Rig := preload("res://scripts/launcher_rig.gd")
 const LAND := 3.68
 const SEAT := 7.38
 const SHOVE := 15.3
@@ -31,10 +32,11 @@ var motor := AudioStreamPlayer.new()
 var impact := false
 var muzzle: Vector3
 var speech: Dialogue
-const RELOAD := 7.5
+const RELOAD := Rig.TIME
 var loading := 0.0
 var target := Vector3.ZERO
 var round_mesh: Node3D
+var rig: Rig
 
 
 func begin(d: Director, center: Vector3, front: Vector3, ring: Array[Granny]) -> void:
@@ -61,15 +63,13 @@ func begin(d: Director, center: Vector3, front: Vector3, ring: Array[Granny]) ->
 	gunner = d.spawn_granny(to_global(GUN), 2, Granny.S.AMBUSH)
 	gunner.look_at(to_global(WRECK))
 	gunner.set_physics_process(false)
-	for arm in ["Arm_L", "Arm_R"]:
-		var tr: Transform3D = gunner.rest[arm]
-		tr.basis = Basis.from_euler(Vector3(1.62, -0.71 if arm == "Arm_L" else 0.08, 0.0)) * tr.basis
-		gunner.parts[arm].transform = tr
 	tube = FX.launcher(gunner)
+
 	missile = FX.rocket(self)
 	missile.hide()
 	round_mesh = FX.warhead(self)
-	round_mesh.hide()
+	rig = Rig.new(gunner, tube, round_mesh)
+	rig.pose(0.0, to_global(WRECK + Vector3.UP*0.85))
 	exhaust = FX.plume(self, Color(0.77, 0.74, 0.71, 0.78), 0.178, 0.62, 0.96, 96)
 	motor.stream = Audio.get_stream("car_engine_loop", true)
 	motor.bus = "Effects"
@@ -208,8 +208,9 @@ func _slide(dt: float) -> void:
 	car.position = Vector3(-6.4, 0, 0).bezier_interpolate(Vector3(-10.19, 0, -0.17), Vector3(-10.28, 0, -2.71), STOP, k)
 	car.rotation = Vector3.ZERO
 	car.rotation.y = -0.21 + 0.855*sin(k*PI)*(1-k*0.42) + 0.21*k
-	car.body.position.y = -0.137*sin(age*25.0)*exp(-age*6)
-	car.body.rotation.z = 0.139*sin(age*13.0)*exp(-age*3.7)
+	# no deeper than the arches over the wheels allow (rescue_car.gd)
+	car.body.position.y = -0.07*sin(age*25.0)*exp(-age*6)
+	car.body.rotation.z = 0.06*sin(age*13.0)*exp(-age*3.7)
 	car.drive(dt, old.distance_to(car.position)/dt, -0.53*(1-k))
 	motor.pitch_scale = 1.61 - k*0.78
 	motor.volume_db = -4 - 12*k
@@ -300,9 +301,8 @@ func _road(dt: float) -> void:
 		car.drive(dt, 11.48 - 4.88*k, 0.0)
 		motor.pitch_scale = 1.28 + 0.36*k
 		motor.volume_db = -7
-		tube.look_at(to_global(WRECK+Vector3.UP*0.85))
+		rig.pose(RELOAD, to_global(WRECK+Vector3.UP*0.85))
 		round_mesh.visible = t < FIRE
-		round_mesh.global_transform = tube.global_transform.translated_local(Vector3.FORWARD*1.01)
 		if _cue(FIRE):
 			muzzle = to_local(tube.to_global(Vector3.FORWARD*0.92))
 			missile.show()
@@ -372,7 +372,7 @@ func _blast() -> void:
 	var turn := smoothstep(18.88, 19.91, t)
 	var aim := to_global(WRECK).lerp(player.global_position, turn)
 	gunner.look_at(aim)
-	tube.look_at(aim + Vector3.UP*1.03)
+	rig.pose(0.0, aim + Vector3.UP*1.03)
 
 
 func _physics_process(dt: float) -> void:
@@ -393,18 +393,7 @@ func _physics_process(dt: float) -> void:
 	var flat := Vector3(aim.x, gunner.global_position.y, aim.z)
 	if gunner.global_position.distance_squared_to(flat) > 0.01:
 		gunner.look_at(flat)
-	var lift := smoothstep(0, 1.3, loading) - smoothstep(5.2, 6.6, loading)
-	tube.look_at(aim)
-	tube.rotate_object_local(Vector3.RIGHT, 0.83*lift)
-	round_mesh.visible = loading >= 1.4
-	var insert := smoothstep(1.4, 5.2, loading)
-	round_mesh.global_transform = tube.global_transform.translated_local(Vector3(0.41*(1-insert), -0.85*(1-insert), -1.58+0.57*insert))
-	for arm in ["Arm_L", "Arm_R"]:
-		if gunner.parts.has(arm):
-			var tr: Transform3D = gunner.rest[arm]
-			var reach := 1.6 + (0.94*insert if arm == "Arm_L" else 0.51)*lift
-			tr.basis = Basis.from_euler(Vector3(reach, -0.71 if arm == "Arm_L" else 0.08, 0)) * tr.basis
-			gunner.parts[arm].transform = tr
+	rig.pose(loading, aim)
 	if old < 4.6 and loading >= 4.6:
 		Audio.play_at("ak_reload", gunner.global_position, 2)
 	Game.hud.set_objective_sub("Перезарядка   %.1f с" % (RELOAD-loading) if loading < 6.5 else "Прицелилась! Уклоняйся!")
