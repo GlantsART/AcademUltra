@@ -5,7 +5,7 @@ extends Node
 
 const TestExit := preload("res://tests/test_exit.gd")
 const MAX_TICKS := 60 * 600
-const PLACES := ["tsvetnoy", "ngu_new", "dorm4", "comein", "yarche"]
+const PLACES := ["tsvetnoy_stop", "tsvetnoy", "ngu_new", "dorm4", "comein", "yarche"]
 const PICKS := 60
 
 var _d: Director
@@ -72,6 +72,8 @@ func _run() -> void:
 	await _test_every_fifth()
 	await _test_limits()
 	await _test_zero_places()
+	await _test_street()
+	await _test_meeting()
 	_test_spawn_default()
 	await _test_steroids_in_raid()
 	await _test_goal_override()
@@ -142,9 +144,9 @@ func _test_kinds_in_table() -> void:
 				first.append(v)
 		var expected := []
 		for n in range(1, PICKS + 1):
-			if n % 5 == 2:
+			if n % (4 if place.begins_with("tsvetnoy") else 5) == 2:   # the first two fights have more of them
 				expected.append(n)
-		_check(bad == 0 and new_at == expected, "%s: only its kinds, every fifth from the second" % place,
+		_check(bad == 0 and new_at == expected, "%s: only its kinds, every fourth or fifth from the second" % place,
 			"new at %s" % str(new_at.slice(0, 4)))
 		_check(first.size() == table.size() and _all_different(first), "%s: its kinds in turn" % place, str(first))
 		await _clear_made()
@@ -210,9 +212,9 @@ func _test_limits() -> void:
 	_check(worst == "", "live grannies of a kind never exceed its limit", worst)
 
 
-## At the stop, in the drive and on the avenue (no arena, or no route phase) nobody is a new kind.
+## On the scooter's way, in the drive and on the avenue (no arena, or no route phase) nobody is a new kind.
 func _test_zero_places() -> void:
-	_set_route("tsvetnoy_stop", true)
+	_set_route("ilyich", true)
 	var stop := _picks(PICKS)
 	_set_route("yarche", true)
 	_d.phase = Director.Phase.DRIVE
@@ -220,9 +222,45 @@ func _test_zero_places() -> void:
 	_set_route("yarche", false)
 	var avenue := _picks(PICKS)
 	_d.phase = Director.Phase.ROUTE
-	_check(stop == 0 and drive == 0 and avenue == 0, "stop, drive and avenue: always 0",
-		"stop %d drive %d avenue %d" % [stop, drive, avenue])
+	_check(stop == 0 and drive == 0 and avenue == 0, "ride, drive and avenue: always 0",
+		"ride %d drive %d avenue %d" % [stop, drive, avenue])
 	await _step(1)
+
+
+## Between the fights: one in eight, only the kinds from the points behind him.
+func _test_street() -> void:
+	var met := {"tsvetnoy_stop": [], "tsvetnoy": [7], "ngu_new": [7, 4], "comein": [7, 4, 5]}
+	for place: String in met:
+		_set_route(place, false)
+		var seen := {}
+		var count := 0
+		for n in 80:
+			var v := _d.street_variant()
+			if v != 0:
+				seen[v] = true
+				count += 1
+		_check(count == (0 if met[place].is_empty() else 10) and seen.size() == met[place].size() and seen.keys().all(func(v: int) -> bool: return met[place].has(v)),
+			"the street before %s: %d of 80, kinds %s" % [place, count, seen.keys()])
+	await _step(1)
+
+
+## One of each kind of the yard stands in the meeting and joins the fight.
+func _test_meeting() -> void:
+	_set_route("tsvetnoy", false)
+	var at := MapBuilder.v3(_d.map.waypoints[_d.wp_index]["pos"])
+	_d._spawn_meeting(at, 12)
+	var kinds := _d._meeting.map(func(g: Granny) -> int: return g.variant).filter(func(v: int) -> bool: return v > 3)
+	kinds.sort()
+	_check(kinds == [GrannyKind.JAR, GrannyKind.BASIN], "a jar and a basin in the meeting of %d" % _d._meeting.size(), str(kinds))
+	await _step(30)
+	_check(not _d._meeting_alarmed(at, 1000.0), "they stand and talk like the rest")
+	for g: Granny in _d._meeting:
+		if g.variant == GrannyKind.BASIN:
+			g.take_hit("Weapon", 34.0, Vector3.FORWARD, g.global_position + Vector3.UP)
+	_check(_d._meeting_alarmed(at, 1000.0), "a bullet in the basin starts the fight")
+	_made.append_array(_d._meeting)
+	_d._meeting.clear()
+	await _clear_made()
 
 
 ## Outside the places (and by default) a spawn is an ordinary granny, 1-3.
@@ -371,6 +409,6 @@ func _test_arena_pass() -> void:
 			var to := g.global_position - _p.global_position
 			left.append("%d@%.0fm" % [g.variant, Vector2(to.x, to.z).length()])
 	_check(not _d.arena_active, "the yard's arena ends by itself", "budget %d, left %s" % [_d.arena_budget, str(left)])
-	_check(kinds_seen.has(GrannyKind.JAR), "the yard has its jars", str(kinds_seen.keys()))
+	_check(kinds_seen.has(GrannyKind.JAR) and kinds_seen.has(GrannyKind.BASIN), "the yard has its jars and basins", str(kinds_seen.keys()))
 	_d.set_process(false)
 	_d.arena_budget = 0

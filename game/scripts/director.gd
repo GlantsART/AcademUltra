@@ -52,12 +52,15 @@ const SCOOTER_R := 2.3           # E gets on from this close
 const SCOOTER_FETCH := 45.0      # left further than this (and out of sight), it is brought to him
 # new kinds in the arenas: route point id -> its kinds in turn; most of each kind alive at once
 const VARIANT_PLACES := {
-	"tsvetnoy": [GrannyKind.JAR],
+	"tsvetnoy_stop": [GrannyKind.BASIN],
+	"tsvetnoy": [GrannyKind.JAR, GrannyKind.BASIN],
 	"ngu_new": [GrannyKind.BASIN, GrannyKind.JAR],
 	"dorm4": [GrannyKind.MOON, GrannyKind.BASIN],
 	"comein": [GrannyKind.BASIN, GrannyKind.MOON],
 	"yarche": [GrannyKind.ELDER, GrannyKind.MOON, GrannyKind.BASIN, GrannyKind.JAR],
 }
+const VARIANT_EVERY := {"tsvetnoy_stop": 4, "tsvetnoy": 4}   # one arena granny in so many is a new kind; elsewhere one in 5
+const VARIANT_STREET := 8        # between the fights one in so many, of the kinds he has already met
 const VARIANT_LIMIT := {GrannyKind.ELDER: 1, GrannyKind.JAR: 2, GrannyKind.MOON: 3, GrannyKind.BASIN: 3}
 
 var map: MapBuilder
@@ -123,8 +126,9 @@ var _meeting_wp := -1       # route point whose meeting has been placed
 var _meeting_shot := false  # he fired in sight of the meeting
 var _ride_t := 2.0
 var _variant_wp := -1        # the route point the count of new kinds below is for
-var _variant_n := 0          # its arena grannies asked for so far: every fifth, from the second, is a new kind
+var _variant_n := 0          # its arena grannies asked for so far: one in VARIANT_EVERY, the second first, is a new kind
 var _variant_turn := 0       # the next kind of that point to try
+var _street_n := 0           # the same for the grannies in the streets
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -507,6 +511,7 @@ func _spawn_meeting(center: Vector3, n: int) -> void:
 	_meeting.clear()
 	var a0 := randf() * TAU
 	var ring := MEETING_RADIUS * Game.crowd_scale()
+	var kinds: Array = VARIANT_PLACES.get(String(map.waypoints[wp_index].get("id", "")), [])
 	for i in n:
 		var a := a0 + TAU * i / n
 		var s := Vector3.INF
@@ -516,7 +521,8 @@ func _spawn_meeting(center: Vector3, n: int) -> void:
 				break
 		if s == Vector3.INF:
 			continue
-		var g := spawn_granny(s, 0, Granny.S.WANDER)
+		var turn := i * kinds.size()   # one of each kind of this point, spread round the circle
+		var g := spawn_granny(s, kinds[turn / n] if turn % n < kinds.size() else 0, Granny.S.WANDER)
 		g.standing = true
 		g.aggro_radius = 0.0   # the director decides when the meeting notices him (_meeting_alarmed)
 		g.leash = INF
@@ -947,7 +953,11 @@ func dev_clear_random() -> int:
 	for g in _living.duplicate():
 		if not is_instance_valid(g) or g.arena or g.raider or g.state == Granny.S.AMBUSH or _meeting.has(g):
 			continue
-		g._die(Vector3.ZERO, false, true, false)
+		if g.variant == GrannyKind.MOON:   # her bottle would go off
+			_remove_granny(g)
+			g.queue_free()
+		else:
+			g._die(Vector3.ZERO, false, true, false)
 		n += 1
 	return n
 
@@ -974,7 +984,7 @@ func _ambient_spawn(delta: float) -> void:
 	var group := mini(Game.crowd(randi_range(1, 2) + (1 if randf() < t else 0)), cap - alive)
 	var spot := _pick_spot(obj)
 	if spot >= 0:
-		_spawn_at_spot(spot, group, Granny.S.WANDER)
+		_spawn_at_spot(spot, group, Granny.S.WANDER, false, true)
 		return
 	var p := _pick_spawn_point(obj)
 	if p == Vector3.INF:
@@ -982,7 +992,7 @@ func _ambient_spawn(delta: float) -> void:
 	for i in group:
 		var s := _snap_nav(p + Vector3(randf_range(-3.0, 3.0), 0, randf_range(-3.0, 3.0)))
 		if s != Vector3.INF:
-			spawn_granny(s, 0, Granny.S.WANDER)
+			spawn_granny(s, street_variant(), Granny.S.WANDER)
 
 
 ## Spawn the next encounter once Anton has made room for it along the route.
@@ -1327,7 +1337,7 @@ func _spots_near(center: Vector3, rmin: float, rmax: float) -> Array[int]:
 
 ## Up to n grannies at a spot: out of a house door one after another, or (WANDER) sitting on a bench
 ## side by side. Returns how many appeared.
-func _spawn_at_spot(i: int, n: int, start_state: int, arena := false) -> int:
+func _spawn_at_spot(i: int, n: int, start_state: int, arena := false, street := false) -> int:
 	var sp: Array = map.spots[i]
 	var p: Vector3 = sp[0]
 	var yaw: float = sp[1]
@@ -1351,7 +1361,7 @@ func _spawn_at_spot(i: int, n: int, start_state: int, arena := false) -> int:
 		var exact := Vector3(pos.x, s.y, pos.z)
 		if bench and s.distance_to(exact) < 1.5 and not map.in_building(exact, Granny.BODY_RADIUS):
 			s = exact   # keep her exactly in front of the seat (unless that spot is inside a house)
-		var g := spawn_granny(s, pick_variant() if arena else 0, start_state)
+		var g := spawn_granny(s, pick_variant() if arena else street_variant() if street and not bench else 0, start_state)
 		g.arena = arena
 		if bench and start_state == Granny.S.WANDER:
 			g.seated = true
@@ -1497,7 +1507,7 @@ func spawn_arena_granny(pos: Vector3, variant := 0) -> Granny:
 
 
 ## Kind (variant) of the next arena granny at the current route point; 0 is an ordinary one. Call it only
-## once her place is found, so a failed placement does not use up the count. Every fifth granny of a point is
+## once her place is found, so a failed placement does not use up the count. One granny in VARIANT_EVERY is
 ## a new kind, the second one first. A due kind that finds every kind full stays due for the next granny.
 func pick_variant() -> int:
 	if phase != Phase.ROUTE or not arena_active or wp_index >= map.waypoints.size():
@@ -1507,17 +1517,37 @@ func pick_variant() -> int:
 		_variant_n = 0
 		_variant_turn = 0
 	var n := _variant_n + 1
-	var kinds: Array = VARIANT_PLACES.get(String(map.waypoints[wp_index].get("id", "")), [])
-	if kinds.is_empty() or n % 5 != 2:
-		_variant_n = n
+	var id := String(map.waypoints[wp_index].get("id", ""))
+	var kinds: Array = VARIANT_PLACES.get(id, [])
+	if not kinds.is_empty() and n % int(VARIANT_EVERY.get(id, 5)) == 2:
+		var v := _free_variant(kinds)
+		if v > 0:
+			_variant_n = n
+		return v
+	_variant_n = n
+	return 0
+
+
+## The same for a stray in the street between the fights: only kinds from the points behind him.
+func street_variant() -> int:
+	var met := []
+	for i in mini(wp_index, map.waypoints.size()):
+		for v: int in VARIANT_PLACES.get(String(map.waypoints[i].get("id", "")), []):
+			if not met.has(v):
+				met.append(v)
+	if met.is_empty():
 		return 0
+	_street_n += 1
+	return _free_variant(met) if _street_n % VARIANT_STREET == 2 else 0
+
+
+## The next of these kinds, in turn, that has room for one more alive; 0: none.
+func _free_variant(kinds: Array) -> int:
 	for i in kinds.size():
 		var at := (_variant_turn + i) % kinds.size()
-		var v: int = kinds[at]
-		if _alive_variant(v) < VARIANT_LIMIT[v]:
+		if _alive_variant(kinds[at]) < VARIANT_LIMIT[kinds[at]]:
 			_variant_turn = at + 1
-			_variant_n = n
-			return v
+			return kinds[at]
 	return 0
 
 
