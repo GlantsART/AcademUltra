@@ -70,6 +70,11 @@ func run() -> void:
 	await phys(5)
 	check(help.marks.size() == 1, "too far away: no mark")
 	await clear()
+	# Almost level with the camera: on the screen's plane she is half a million pixels away, too far to draw there.
+	granny(Vector2(58.0, 0.05))
+	await phys(5)
+	check(help.marks.is_empty(), "far at his side, off the screen: no mark")
+	await clear()
 
 	granny(Vector2(0.5, -3.0))
 	await phys(10)
