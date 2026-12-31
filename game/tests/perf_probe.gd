@@ -129,11 +129,16 @@ func _begin() -> void:
 		"fight", "blood":
 			for i in 20:
 				var a := TAU * i / 20.0
-				Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * randf_range(9.0, 16.0))
+				Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * randf_range(9.0, 16.0), _variant(i))
 		"drive":
 			Game.director.phase = Director.Phase.ESCAPE_FOOT
 			p.global_position = Game.car.global_position + Vector3(2, 0, 0)
 			Game.director.on_interact()
+
+
+## --kinds: every fifth granny of the fight is a new kind, as in the arenas.
+func _variant(i: int) -> int:
+	return GrannyKind.JAR + (i / 5) % 4 if i % 5 == 1 and "--kinds" in OS.get_cmdline_user_args() else 0
 
 
 func _step(delta: float) -> void:
@@ -158,7 +163,7 @@ func _step(delta: float) -> void:
 						break
 				if Game.director.alive_count() < 16:
 					var a := randf() * TAU
-					Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * 12.0)
+					Game.director.spawn_granny(p.global_position + Vector3(cos(a), 0.05, sin(a)) * 12.0, _variant(Game.kills))
 		"play":
 			p.set_look(t * 0.9, -0.08)
 			alive = maxi(alive, Game.director.alive_count())
