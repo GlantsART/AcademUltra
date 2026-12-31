@@ -4,8 +4,7 @@ extends Node
 ## never shown. The key of "hide_hints" (H) switches them off, the settings bring them back (Prefs "hints": 1 while there is something to
 ## show; a started tutorial switches itself off past the yards or after the last card).
 
-const Palette := preload("res://scripts/menu_palette.gd")
-const Controls := preload("res://scripts/controls.gd")
+const HintCard := preload("res://scripts/hint_card.gd")
 const LAST_WAYPOINT := 1        # the yards
 const TIME := 14.0              # a card nobody obeys
 const PAUSE := 0.9              # between two cards
@@ -34,11 +33,7 @@ var _won := -1.0              # seconds since the shown step was done
 var _walked := 0.0
 var _look_t := 0.0
 var _near := false            # a granny within DANGER_DIST
-var _card: PanelContainer
-var _style: StyleBoxFlat
-var _rows: VBoxContainer
-var _note: Label
-var _foot: Label
+var _card: HintCard
 
 
 ## Not in tests and debug launches, they have their own things on the screen (--tutorial brings it back).
@@ -59,75 +54,17 @@ func _ready() -> void:
 
 
 func _build() -> void:
-	_card = PanelContainer.new()
+	_card = HintCard.new()
 	_card.position = Vector2(X, TOP)
-	_card.custom_minimum_size = Vector2(330, 0)
-	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_style = StyleBoxFlat.new()
-	_style.bg_color = Color(0.05, 0.07, 0.12, 0.72)
-	_style.border_color = Palette.ICE
-	_style.border_width_left = 5
-	_style.set_corner_radius_all(4)
-	_style.content_margin_left = 16
-	_style.content_margin_right = 16
-	_style.content_margin_top = 12
-	_style.content_margin_bottom = 10
-	_card.add_theme_stylebox_override("panel", _style)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 7)
-	_card.add_child(box)
-	_rows = VBoxContainer.new()
-	_rows.add_theme_constant_override("separation", 7)
-	box.add_child(_rows)
-	_note = Game.hud._label("", 18, Palette.FROST, Game.hud._font_text)
-	box.add_child(_note)
-	_foot = Game.hud._label("", 14, Palette.DIM, Game.hud._font_text)
-	box.add_child(_foot)
 	_card.hide()
 	Game.hud.root.add_child(_card)
-
-
-func _key(text: String) -> PanelContainer:
-	var cap := PanelContainer.new()
-	var look := StyleBoxFlat.new()
-	look.bg_color = Palette.FROST
-	look.border_color = Palette.ICE.darkened(0.25)
-	look.border_width_bottom = 4
-	look.set_corner_radius_all(5)
-	look.content_margin_left = 11
-	look.content_margin_right = 11
-	look.content_margin_top = 1
-	look.content_margin_bottom = 4
-	cap.add_theme_stylebox_override("panel", look)
-	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cap.custom_minimum_size.x = 38
-	var label: Label = Game.hud._label(text, 21, Palette.INK, Game.hud._font_text)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cap.add_child(label)
-	return cap
 
 
 func _show(step: Dictionary) -> void:
 	current = step
 	_t = 0.0
 	_won = -1.0
-	for row in _rows.get_children():
-		_rows.remove_child(row)
-		row.queue_free()
-	for item: Array in step.rows:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		row.add_child(_key(Controls.fill(item[0])))
-		row.add_child(Game.hud._label(item[1], 23, Color.WHITE, Game.hud._font_text))
-		_rows.add_child(row)
-	_note.text = step.get("note", "")
-	_note.visible = _note.text != ""
-	_rows.visible = not step.rows.is_empty()
-	_foot.visible = _rows.visible
-	_foot.text = Controls.fill("{hide_hints} — выключить подсказки")
-	_style.border_color = Palette.ICE
-	_style.bg_color = Color(0.05, 0.07, 0.12, 0.72)
-	_card.reset_size()
+	_card.fill(step.rows, step.get("note", ""), "" if step.rows.is_empty() else "{hide_hints} — выключить подсказки")
 
 
 func _hide() -> void:
@@ -171,8 +108,7 @@ func _physics_process(delta: float) -> void:
 				_hide()
 		elif seen.has(current.id):
 			_won = 0.0
-			_style.border_color = Palette.FROST
-			_style.bg_color = Color(Palette.DEEP, 0.85)
+			_card.freeze()
 		elif _t > TIME:
 			_learn(current.id)
 			_hide()

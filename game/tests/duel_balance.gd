@@ -1,13 +1,20 @@
 extends SceneTree
 ## Headless combat sample at boxing distance. No perfect play or frame-by-frame lookahead.
 ## godot --headless --path game --script res://tests/duel_balance.gd
-const Duel := preload("res://scripts/duel.gd")
-const M := Duel.Move
+## The rules use the Game autoload: they are loaded at run time, --script mode cannot compile them earlier.
+var Duel: GDScript
+var M: Dictionary
 const DT := 1.0 / 60.0
 const RUNS := 100
 
 
-func _init() -> void:
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func run() -> void:
+	Duel = load("res://scripts/duel.gd")
+	M = Duel.Move
 	for style in ["mixed", "mash", "idle"]:
 		var total := 0.0
 		var wins := 0
@@ -24,16 +31,16 @@ func _init() -> void:
 
 
 func sample(style: String) -> float:
-	var d := Duel.new()
-	var h := d.hero
-	var b := d.rival
+	var d = Duel.new()
+	var h = d.hero
+	var b = d.rival
 	var think := 0.4
 	var hold := 0.0
 	var guard := false
 	var responded := false
 	for tick in 10800:
 		h.advance(DT)
-		b.advance(DT)
+		b.advance(DT * d.tempo())
 		think -= DT
 		hold -= DT
 		var press := false
@@ -62,7 +69,7 @@ func sample(style: String) -> float:
 		elif style == "mash":
 			press = tick % 10 == 0
 		d.command(press, hold > 0, guard, kick, dash)
-		d.decide(DT, 1.65)
+		d.decide(DT * d.tempo(), 1.65)
 		if h.strikes():
 			d.contact(h, b, 1.65, randf() < 0.95)
 		if b.strikes():

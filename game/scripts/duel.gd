@@ -59,6 +59,7 @@ class Fighter:
 
 var hero := Fighter.new(100)
 const RIVAL_HP := 300
+const CALM_TEMPO := 0.85   # her first phase: everything she does is this much slower
 var rival := Fighter.new(RIVAL_HP)
 var think := 0.55
 var guard_time := 0.0
@@ -72,9 +73,27 @@ var previous := Move.IDLE
 var repeats := 0
 
 
+## The first half of her health: slower and without dashes. Then she fights in earnest.
+func phase() -> int:
+	return 1 if rival.hp * 2 > RIVAL_HP else 2
+
+
+## Her clock against the hero's: multiply the time given to rival.advance() and decide().
+func tempo() -> float:
+	return CALM_TEMPO if phase() == 1 else 1.0
+
+
+func _can_dodge() -> bool:
+	return phase() == 2 and rival.dodge_cd <= 0 and last_choice != Move.DODGE
+
+
 func command(pressed: bool, held: bool, guard: bool, kick: bool, dash: bool) -> void:
 	if hero.counter > 0 and pressed:
 		hero.start(Move.COUNTER, 0.075)
+		return
+	# A dash also breaks off a wind-up and the recovery of a blow that has already landed.
+	if dash and hero.dodge_cd <= 0 and (hero.ready() or hero.action == Move.CHARGE or (hero.windup > 0 and hero.landed)):
+		hero.start(Move.DODGE)
 		return
 	if hero.action == Move.CHARGE:
 		if not held:
@@ -82,11 +101,10 @@ func command(pressed: bool, held: bool, guard: bool, kick: bool, dash: bool) -> 
 		return
 	if not hero.ready():
 		return
-	if dash and hero.dodge_cd <= 0:
-		hero.start(Move.DODGE)
-	elif kick:
+	if kick:
 		hero.start(Move.KICK, 0.28)
-	elif pressed:
+	# The button is enough while held: a wind-up knocked down by her, or asked for too early, begins as soon as it can.
+	elif pressed or (held and not guard and hero.counter <= 0):
 		hero.start(Move.CHARGE if held else Move.JAB, 0.0 if held else 0.14)
 	elif guard != (hero.action == Move.GUARD):
 		hero.start(Move.GUARD if guard else Move.IDLE)
@@ -134,7 +152,7 @@ func decide(dt: float, distance: float) -> void:
 			if rival.ready() and distance < 2.6 and randf() < (0.88 if repeats >= 2 else 0.69):
 				if hero.action == Move.CHARGE and hero.age > 0.12 and last_attack != Move.JAB and randf() < 0.55:
 					_choose(Move.JAB)
-				elif last_choice != Move.DODGE and rival.dodge_cd <= 0 and (randf() < 0.42 or last_choice == Move.GUARD):
+				elif _can_dodge() and (randf() < 0.42 or last_choice == Move.GUARD):
 					_choose(Move.DODGE)
 				elif last_choice != Move.GUARD:
 					_choose(Move.GUARD)
@@ -145,7 +163,7 @@ func decide(dt: float, distance: float) -> void:
 	# When Anton keeps throwing the same punch, anticipate the next one instead
 	# of starting a long wind-up in the middle of his flurry.
 	if repeats >= 2 and previous in [Move.JAB, Move.KICK] and randf() < 0.78:
-		if rival.dodge_cd <= 0 and last_choice != Move.DODGE:
+		if _can_dodge():
 			_choose(Move.DODGE)
 			return
 		if last_choice != Move.GUARD:
@@ -156,7 +174,7 @@ func decide(dt: float, distance: float) -> void:
 		options.append_array([Move.HEAVY, Move.HEAVY, Move.KICK])
 	elif last_choice != Move.GUARD and repeats < 2:
 		options.append(Move.GUARD)
-	if rival.dodge_cd <= 0 and last_choice != Move.DODGE:
+	if _can_dodge():
 		options.append(Move.DODGE)
 	options = options.filter(func(m): return m != last_attack)
 	_choose(options.pick_random())

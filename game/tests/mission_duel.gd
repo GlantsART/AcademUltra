@@ -43,6 +43,34 @@ func rules() -> void:
 	b.start(M.KICK, 0.4)
 	d.contact(b, h, 1.5, true)
 	check(h.action == M.STUN, "kick interrupts wind-up")
+	h.advance(0.2)
+	d.command(false, true, false, false, false)
+	check(h.action == M.CHARGE and h.age == 0.0, "the button still held: a broken wind-up begins again")
+	h.start(M.JAB, 0.14)
+	d.command(true, true, false, false, false)
+	h.advance(0.6)
+	d.command(false, true, false, false, false)
+	check(h.action == M.CHARGE, "pressed during the last punch and held: the wind-up begins after it")
+	h.start(M.CHARGE)
+	h.dodge_cd = 0.0
+	d.command(false, true, false, false, true)
+	check(h.action == M.DODGE, "a dash breaks off the wind-up")
+	h.start(M.KICK, 0.28)
+	h.dodge_cd = 0.0
+	d.command(false, false, false, false, true)
+	check(h.action == M.KICK, "no dash before the blow has landed")
+	h.landed = true
+	d.command(false, false, false, false, true)
+	check(h.action == M.DODGE, "a dash cuts short the recovery of a blow")
+	h.dodge_cd = 0.0
+	h.start(M.DODGE)
+	h.counter = 0.3
+	h.advance(0.32)
+	h.counter = 0.1
+	d.command(false, true, false, false, false)
+	check(h.action != M.CHARGE, "a held button does not waste the counter")
+	h.start(M.IDLE)
+	h.counter = 0.0
 	h.start(M.DODGE)
 	h.advance(0.1)
 	b.start(M.KICK, 0.45)
@@ -67,6 +95,19 @@ func rules() -> void:
 			moves[last] = true
 			b.landed = true
 	check(moves.size() == 3, "AI uses all three attacks")
+	for half in [1, 2]:
+		b.hp = Duel.RIVAL_HP if half == 1 else Duel.RIVAL_HP / 2
+		b.start(M.IDLE)
+		var dodges := 0
+		for i in 6000:
+			b.advance(0.0167 * d.tempo())
+			d.decide(0.0167 * d.tempo(), 1.65)
+			b.landed = b.landed or b.strikes()
+			dodges += int(b.action == M.DODGE and b.age == 0.0)
+			if i % 40 == 0:   # Anton keeps punching: that is what she dodges
+				h.start(M.JAB, 0.3)
+			h.advance(0.0167)
+		check(d.phase() == half and (d.tempo() < 1.0) == (half == 1) and (dodges == 0) == (half == 1), "phase %d: %d dodges" % [half, dodges])
 
 
 func run() -> void:
@@ -114,15 +155,50 @@ func run() -> void:
 					await get_tree().process_frame
 	await wait_frames(120)
 	check(m.stage == Encounter.Stage.FIGHT and p.duel == m and not p.weapons.visible, "fight starts")
-	check(Game.hud._obj_text.text.contains("300 / 300"), "opponent health visible")
+	check(m.board.amount.text == "300 / 300" and not Game.hud._obj_panel.visible, "opponent health visible")
+	var bar := (m.board.title.get_parent() as Control).get_global_rect()
+	check(absf(bar.get_center().x - p.get_viewport().get_visible_rect().size.x * 0.5) < 1.0 and not bar.intersects(m.board.cards.get_global_rect())
+		and m.board.cards.get_child_count() == 4, "her bar in the middle of the top, clear of the cards")
 	# Test clean hits independently of the AI's randomly chosen guard or dodge.
 	m.duel.rival.start(M.IDLE)
 	m.duel.hero.start(M.JAB, 0.14)
 	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
-	check(Game.hud._obj_text.text.contains("293 / 300"), "jab deals 7 damage and updates opponent health")
+	check(m.board.amount.text == "293 / 300", "jab deals 7 damage and updates opponent health")
 	m.duel.hero.start(M.KICK, 0.28)
 	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
-	check(Game.hud._obj_text.text.contains("282 / 300"), "kick deals 11 damage and updates opponent health")
+	check(m.board.amount.text == "282 / 300", "kick deals 11 damage and updates opponent health")
+	# Her blow is felt: the view rocks, the screen reddens, both pass.
+	p._trauma = 0.0
+	Game.hud._blood.color.a = 0.0
+	m.duel.hero.start(M.IDLE)
+	m.duel.rival.start(M.JAB, 0.3)
+	m._hit(m.duel.rival, m.duel.hero, 1.5, true, -m.front)
+	m.duel.rival.start(M.STUN, 5.0)
+	var rocked := 0.0
+	for i in 6:
+		await wait_frames(1)
+		rocked = maxf(rocked, p.camera.rotation.length())
+	check(rocked > 0.025 and Game.hud._blood.color.a > 0.1, "her blow rocks the view and reddens the screen: %.3f" % rocked)
+	await wait_frames(60)
+	check(absf(p.camera.rotation.x) + absf(p.camera.rotation.y) < 0.001 and Game.hud._blood.color.a == 0.0, "the view comes to rest")
+	m.duel.rival.hp = Duel.RIVAL_HP / 2 + 3
+	m.duel.rival.start(M.IDLE)
+	m.duel.hero.start(M.JAB, 0.14)
+	m._hit(m.duel.hero, m.duel.rival, 1.5, true, m.front)
+	check(m.duel.phase() == 2 and m._phase == 2 and m.board.title.text.contains("ЯРОСТИ"), "half of her health gone: the second phase")
+	m.duel.rival.start(M.STUN, 5.0)
+	# Real input: a dash asked for while stunned comes right after it.
+	m.duel.hero.start(M.STUN, 0.2)
+	Input.action_press("dash")
+	await wait_frames(2)
+	Input.action_release("dash")
+	var dashed := false
+	for i in 20:
+		await wait_frames(1)
+		dashed = dashed or m.duel.hero.action == M.DODGE
+	check(dashed, "a dash pressed while stunned is not lost")
+	await wait_frames(30)
+	p.dash_charges = 3.0
 	check(m.ring.all(func(g): return absf(g.global_position.distance_to(center) - (Encounter.RADIUS + 0.62)) < 0.01), "closed circle")
 	if "--lose" in OS.get_cmdline_user_args():
 		m.duel.hero.hp = 1
