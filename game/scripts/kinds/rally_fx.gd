@@ -75,6 +75,15 @@ static func beat(o: Granny, t: float) -> void:
 	m.scale = Vector3.ONE * (1.0 + 0.1 * sin(t * 40.0 + float(o.get_instance_id() % 17)))
 
 
+## Both looks are drawn once while the level loads.
+static func warm(root: Node3D) -> void:
+	for look: Array in [[_ring_mesh(), _ring_material()], [_dash_mesh(), _dash_material()]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = look[0]
+		mi.material_override = look[1]
+		root.add_child(mi)
+
+
 static func _ring_mesh() -> ArrayMesh:
 	if _ring_mesh_cache == null:
 		var st := SurfaceTool.new()

@@ -597,7 +597,8 @@ func _die(dir: Vector3, gibbed: bool, quiet := false, credit := true) -> void:
 	collision_layer = 0
 	collision_mask = Game.LAYER_WORLD  # мёртвые тела не упираются в машину
 	for h in hitboxes.values():
-		h.queue_free()
+		if is_instance_valid(h):
+			h.queue_free()
 	hitboxes.clear()
 	if not quiet:
 		Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)

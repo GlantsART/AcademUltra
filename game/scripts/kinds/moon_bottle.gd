@@ -29,6 +29,9 @@ static var _sparks_scene: PackedScene
 static var _smoke_scene: PackedScene
 static var _blast_scene: PackedScene
 
+static var self_lit := false   # a blast of her own fuse is running: not his kills from a height (cheese_watch.gd)
+
+var by_shot := false
 var source: Granny
 var mesh: MeshInstance3D
 var spent := false
@@ -194,6 +197,7 @@ func explode() -> void:
 			or Effects.root.is_queued_for_deletion() or not Effects.root.is_ancestor_of(self):
 		return
 	spent = true
+	self_lit = not by_shot
 	extinguish()
 	var at := _center()
 	var space := get_world_3d().direct_space_state
@@ -222,8 +226,10 @@ func explode() -> void:
 			if area:
 				var bottle := area.get_parent().get_node_or_null("MoonBottle")
 				if bottle:
+					bottle.by_shot = by_shot
 					bottle.chain()
 			other.shatter(at.direction_to(point), point)
+	self_lit = false
 	_blast_fx(at)
 	if _debris:
 		_debris.queue_free()
@@ -238,6 +244,20 @@ static func _blast_fx(at: Vector3) -> void:
 	Effects.root.add_child(burst, true)
 	burst.global_position = at
 	Audio.play_at("moon_blast", at)
+	_fire(burst).emitting = true
+	Effects.sparks(at, Vector3.UP)
+	var light := OmniLight3D.new()
+	light.light_color = Color("ffa53f")
+	light.light_energy = 45.0
+	light.omni_range = 9.0
+	burst.add_child(light)
+	var fade := burst.create_tween()
+	fade.tween_property(light, "light_energy", 0.0, 0.36)
+	fade.tween_interval(0.5)
+	fade.tween_callback(burst.queue_free)
+
+
+static func _fire(burst: Node3D) -> CPUParticles3D:
 	var fire: CPUParticles3D
 	if not _blast_scene:
 		fire = FX.plume(burst, Color("ff6414"), 0.63, 8.0, 0.64, 55, true)
@@ -253,14 +273,16 @@ static func _blast_fx(at: Vector3) -> void:
 	else:
 		fire = _blast_scene.instantiate()
 		burst.add_child(fire)
-	fire.emitting = true
-	Effects.sparks(at, Vector3.UP)
-	var light := OmniLight3D.new()
-	light.light_color = Color("ffa53f")
-	light.light_energy = 45.0
-	light.omni_range = 9.0
-	burst.add_child(light)
-	var fade := burst.create_tween()
-	fade.tween_property(light, "light_energy", 0.0, 0.36)
-	fade.tween_interval(0.5)
-	fade.tween_callback(burst.queue_free)
+	return fire
+
+
+## Her bottle, the fuse and the blast, drawn once while the level loads: the first one in a fight would stop a frame.
+static func warm(root: Node3D) -> void:
+	var model := Models.instance("granny_5")
+	root.add_child(model)
+	var bottle := new()
+	Models.find(model, "Weapon").add_child(bottle)
+	bottle._fuse_fx()
+	bottle._sparks.emitting = true
+	bottle._smoke.emitting = true
+	_fire(root).emitting = true

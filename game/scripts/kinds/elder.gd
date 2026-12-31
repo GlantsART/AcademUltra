@@ -14,6 +14,7 @@ const HOLD_MIN := 16.0              # m from him
 const HOLD_MAX := 24.0
 const HOLD_FAR := 12.0              # m: farther than this from her place, the navigation takes her
 const ASIDE := 4.5                  # m off the line through the crowd: he must be able to see and shoot her
+const BACK_OFF := 12.0              # m: closer than this she walks away from him
 const GROUP_RANGE := 10.0           # m: the crowd she stands behind
 const WALK := 2.2                   # m/s: a stroll, not a stand
 const SEE_RANGE := 30.0
@@ -89,17 +90,21 @@ func chase(delta: float, _goal: Vector3, _dist: float) -> bool:
 	var at := _hold + Vector3(-_dir.z, 0.0, _dir.x) * sin(_sway * 0.7)
 	var to := _flat(at - me)
 	var d := to.length()
-	if d > HOLD_FAR:
+	var close := to_p.length() < BACK_OFF
+	if d > HOLD_FAR and not close:
 		return false   # a long way round the houses: the ordinary run
 	var step := Vector3.ZERO
+	var walk := WALK * g.pace * g.slow
 	if d > 0.4:
 		step = to / d + g._separation() * 0.5
+		if close:
+			step -= _norm(to_p) * 1.5   # away from him first
 		if step.length() > 0.01:
 			step = step.normalized()
 		if not g._clear_to(me + step):
 			return false   # a wall in the way: the navigation takes her round
-	g.velocity.x = lerpf(g.velocity.x, step.x * WALK, delta * 6.0)
-	g.velocity.z = lerpf(g.velocity.z, step.z * WALK, delta * 6.0)
+	g.velocity.x = lerpf(g.velocity.x, step.x * walk, delta * 6.0)
+	g.velocity.z = lerpf(g.velocity.z, step.z * walk, delta * 6.0)
 	g._face(step if step != Vector3.ZERO else to_p, delta * 6.0)
 	g._grab(to_p)
 	return true

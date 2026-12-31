@@ -223,7 +223,7 @@ func _spawn_one(base: float) -> bool:
 			continue
 		var s := director._snap_nav(p)
 		if s != Vector3.INF:
-			var g := director.spawn_granny(s)
+			var g := director.spawn_granny(s, director.pick_variant())
 			g.arena = true
 			return true
 	return false

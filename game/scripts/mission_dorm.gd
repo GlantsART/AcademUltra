@@ -439,7 +439,7 @@ func _spawn_one(base: float) -> bool:
 		if s == Vector3.INF or behind_bus(s) or not _clear_spawn(s) or s.distance_to(p0) < 16.0 or not director.fair_spot(s):
 			t = randf()
 			continue
-		var g := director.spawn_granny(s)
+		var g := director.spawn_granny(s, director.pick_variant())
 		g.arena = true
 		g.can_jump = false   # the unseen navigation walls, the barricade and the minigun keep her balance
 		var to := _spawn_from - s

@@ -101,7 +101,8 @@ func _drop() -> void:
 		return
 	g.limb_shot.disconnect(_limb_shot)
 	g.hitboxes.erase("Weapon")
-	_area.free()
+	_basin.remove_child(_area)
+	_area.queue_free()   # not at once: the laser goes through a list of the hitboxes it met
 	Audio.play_at("basin_drop", _basin.global_position)
 	var torso := _basin.get_parent()
 	var push := g.velocity * 0.5 + g.global_basis * Vector3(2, 3, -2)

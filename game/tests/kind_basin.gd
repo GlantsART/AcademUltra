@@ -173,6 +173,7 @@ func _losses() -> void:
 		_check(_dropped() and g.is_alive(), "both arms gone")
 	for car: bool in [false, true]:
 		_spawn()
+		var area: Area3D = g.hitboxes.Weapon
 		var torso := g.parts.Torso
 		if car:
 			g.run_over(Vector3.BACK * 10.0)
@@ -183,6 +184,7 @@ func _losses() -> void:
 		_check(_dropped() and not g.is_alive() and basin.get_parent() != torso.get_parent()
 			and cs.shape.size.is_equal_approx(box.size) and cs.position.is_equal_approx(box.get_center()),
 			"separate debris: " + ("car" if car else "shatter"))
+		_check(is_instance_valid(area) and area.get_meta("granny") == g, "the laser may still read the basin's hitbox")
 
 
 func _grip() -> void:

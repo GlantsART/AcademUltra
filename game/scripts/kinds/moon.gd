@@ -98,6 +98,7 @@ func animate(delta: float) -> void:
 func hit(part: String, _damage: float, _dir: Vector3, _point: Vector3) -> bool:
 	if part != "Weapon" or not _bottle:
 		return false
+	_bottle.by_shot = true
 	_bottle.explode()
 	return true
 
@@ -107,9 +108,8 @@ func wet() -> void:
 		return
 	_wet = true
 	_bottle.extinguish()
-	if g.state == Granny.S.ACT:
-		g.state = Granny.S.CHASE
-		g._state_t = 0.0
+	_ordinary()
+	g._leap_cd = maxf(g._leap_cd, 1.5)   # taken aback: no jump the moment the fuse is out
 
 
 func blinded() -> void:
@@ -120,6 +120,12 @@ func _limb_shot(part: String) -> void:
 	if part != "Arm_R":
 		return
 	_drop()
+	_ordinary()
+
+
+## No fuse any more: she jumps at him like the others.
+func _ordinary() -> void:
+	g.leap_range = 4.5 if g.raider else Granny.LEAP_RANGE
 	if g.state == Granny.S.ACT:
 		g.state = Granny.S.CHASE
 		g._state_t = 0.0

@@ -75,7 +75,7 @@ func chase(delta: float, _goal: Vector3, _dist: float) -> bool:
 		return true
 	var dn := to / d
 	var side := Vector3(-dn.z, 0.0, dn.x) * _stance
-	var run := g.speed * g.pace * g.slow
+	var run := g.speed * g.pace * g.slow * g.rally
 	var want := Vector3.ZERO
 	var stuck := false
 	if d < NEAR:
@@ -143,7 +143,10 @@ func hit(part: String, _damage: float, dir: Vector3, point: Vector3) -> bool:
 func animate(delta: float) -> void:
 	_cool = maxf(_cool - delta, 0.0)
 	_throw_t = maxf(_throw_t - delta, 0.0)
-	if g.lost.has("Arm_R") and not done:
+	if g.lost.has("Arm_R") and _hitbox:   # it flies off with the arm and is freed with it
+		g.hitboxes.erase("Weapon")
+		_hitbox.queue_free()
+		_hitbox = null
 		_finish()
 	if g.state == Granny.S.ACT:
 		_aim_arm(g.global_position + Vector3.UP * 2.4 + _aim_dir * 0.25)   # straight up over her head
@@ -233,12 +236,14 @@ func _arc_clear(from: Vector3, v: Vector3, T: float) -> bool:
 	return true
 
 
-## A wall, roof or beam within 1 m of her chest in direction dir (horizontal, unit).
+## Something solid within 1 m in direction dir (horizontal, unit), at her chest or her knees.
 func _blocked(dir: Vector3) -> bool:
-	var o := g.global_position + Vector3.UP * 0.9
-	var q := PhysicsRayQueryParameters3D.create(o, o + dir, Game.LAYER_WORLD | Game.LAYER_VEHICLE)
-	q.exclude = [g.get_rid()]
-	return not g.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+	for h: float in [0.35, 0.9]:
+		var o := g.global_position + Vector3.UP * h
+		var q := PhysicsRayQueryParameters3D.create(o, o + dir, Game.LAYER_WORLD | Game.LAYER_VEHICLE)
+		if not g.get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+			return true
+	return false
 
 
 func _aim_arm(target: Vector3) -> void:

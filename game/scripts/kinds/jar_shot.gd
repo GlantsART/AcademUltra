@@ -171,6 +171,14 @@ static func _splash(root: Node3D, at: Vector3) -> void:
 	root.get_tree().create_timer(1.0, false).timeout.connect(p.queue_free)
 
 
+## Paints and builds what a break needs while the level loads: the texture alone takes 50 ms.
+static func warm(root: Node3D) -> void:
+	_texture()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _shard_mesh()
+	root.add_child(mi)
+
+
 static func _shard_mesh() -> BoxMesh:
 	if _shard == null:
 		_shard_mat = StandardMaterial3D.new()
@@ -227,5 +235,11 @@ class Puddle extends Node3D:
 		if not is_instance_valid(player):
 			return
 		var d := player.global_position - global_position
-		if absf(d.y) < 0.5 and Vector2(d.x, d.z).length() < PUDDLE_R:
+		if absf(d.y) < 0.5 and Vector2(d.x, d.z).length() < PUDDLE_R and _open():
 			player.mire(0.25)
+
+	## No wall between the middle of the puddle and him.
+	func _open() -> bool:
+		var up := Vector3.UP * 0.5
+		return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
+			global_position + up, player.global_position + up, Game.LAYER_WORLD | Game.LAYER_VEHICLE)).is_empty()

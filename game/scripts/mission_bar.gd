@@ -284,7 +284,7 @@ func _spawn_one(base: float) -> bool:
 	var s := _street_spot(fposmod(base, TAU) / TAU)
 	if s == Vector3.INF:
 		return false
-	var g := director.spawn_granny(s)
+	var g := director.spawn_granny(s, director.pick_variant())
 	g.arena = true
 	g.set_meta("raid_t", director.elapsed)
 	var to: Vector3 = _kit["door_out"] - s

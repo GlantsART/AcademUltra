@@ -42,6 +42,7 @@ func _run() -> void:
 	await _chain(true)
 	await _dorm()
 	await _raid()
+	await _height()
 	await _fresh()
 	var grab := _spawn(Vector3(0, 0.01, -0.8))
 	await _step(2)
@@ -195,6 +196,7 @@ func _extinguish(method: String) -> void:
 	_check(granny.is_alive() and Game.kills == 0, "%s prevents the held blast" % method)
 	if method == "arm":
 		_check(_blasts() == 1, "severed arm's fuse expires in the dropped bottle")
+		_check(granny.leap_range == Granny.LEAP_RANGE, "without the bottle she jumps like the others")
 	else:
 		_check(not player.is_dead and not bottle.burning() and _blasts() == 0, "%s prevents relighting" % method)
 		player.position = Vector3(0, 0, 9)
@@ -335,6 +337,22 @@ func _raid() -> void:
 	granny.join_raid(false)
 	granny.take_hit("Weapon", 34, Vector3.FORWARD, _bottle(granny).global_position)
 	_check(player.is_dead and director.raid.escapes == 1, "raid: one more blast is lethal after the bar is spent")
+
+
+## From a roof: her own fuse is not his "cheese" (cheese_watch.gd), a bullet in the bottle is.
+func _height() -> void:
+	for shot: bool in [false, true]:
+		await _fresh()
+		var watch := CheeseWatch.new()
+		level.add_child(watch)
+		watch.elevated = true
+		player.position = Vector3(0, 5, 0)
+		var granny := _spawn(Vector3(0, 0.01, -12))
+		if shot:
+			granny.take_hit("Weapon", 34, Vector3.FORWARD, granny.position)
+		else:
+			_bottle(granny).explode()
+		_check(not granny.is_alive() and Game.kills == 1 and watch.cheese_kills == int(shot), "height: %s" % ("a shot counts" if shot else "her own fuse does not"))
 
 
 func _photos(folder: String) -> void:

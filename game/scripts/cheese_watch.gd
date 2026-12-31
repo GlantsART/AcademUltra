@@ -7,6 +7,7 @@ extends Node
 ## The clock stands still while the feet are above HEIGHT without a high floor under them (jumping towards a roof)
 ## and restarts from zero on every touch of a high floor.
 
+const Bottle := preload("res://scripts/kinds/moon_bottle.gd")
 const HEIGHT := 2.5       # feet above this on the floor = high ground (porch canopies start at 2.8: grannies cannot reach him there)
 const KILLS := 5          # kills from a height that call the drone
 const RESET_TIME := 5.0   # seconds away from high ground that clear the counter
@@ -62,7 +63,7 @@ func _tick_reset(delta: float) -> void:
 
 
 func _on_kills_changed(_kills: int) -> void:
-	if _exempt():
+	if _exempt() or Bottle.self_lit:   # a moonshiner that blew herself up is not his doing
 		return
 	var p := _player()
 	if Game.state != Game.State.PLAY or p == null:

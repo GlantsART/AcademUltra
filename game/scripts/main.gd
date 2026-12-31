@@ -2,6 +2,9 @@ extends Node3D
 ## Entry point: bright winter day, the real Akademgorodok (AkademMap), player, car, director, HUD.
 
 const Tutorial := preload("res://scripts/tutorial.gd")
+# loaded with the level, not in a fight
+const KINDS := [preload("res://scripts/kinds/jar.gd"), preload("res://scripts/kinds/moon.gd"), preload("res://scripts/kinds/elder.gd"), preload("res://scripts/kinds/basin.gd")]
+const KIND_LOOKS := [preload("res://scripts/kinds/jar_shot.gd"), preload("res://scripts/kinds/moon_bottle.gd"), preload("res://scripts/kinds/rally_fx.gd")]
 
 var map: MapBuilder
 var player: Player
@@ -100,6 +103,12 @@ func _warm_bar() -> void:
 	glass.material_override = MissionBar._view_mat()
 	glass.position.z = -1.0
 	camera.add_child(glass)
+	# what the new kinds of grannies bring along: the same
+	var looks := Node3D.new()
+	looks.position.z = -4.0
+	camera.add_child(looks)
+	for kind: GDScript in KIND_LOOKS:
+		kind.warm(looks)
 	RenderingServer.frame_post_draw.connect(view.queue_free, CONNECT_ONE_SHOT)
 
 

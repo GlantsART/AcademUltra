@@ -151,8 +151,9 @@ func tick(dt: float) -> void:
 		delay = 0.35
 		return
 	for i in size:
-		var g := d.spawn_arena_granny(spots[i])
-		g.join_raid(i < packs[wave][group])
+		var big: bool = i < packs[wave][group]   # the steroid ones stay ordinary
+		var g := d.spawn_arena_granny(spots[i], 0 if big else d.pick_variant())
+		g.join_raid(big)
 		g.raid_lane_offset = randf_range(-2.2, 2.2)
 		_guide(g, shop.to_local(d.player.global_position))
 		g.look_at(Vector3(d.player.global_position.x, spots[i].y, d.player.global_position.z))

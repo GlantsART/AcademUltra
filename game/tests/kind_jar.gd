@@ -72,6 +72,7 @@ func _test_all() -> void:
 	await _test_no_throw_without_hand()
 	await _test_puddle()
 	await _test_jar_does_not_kill()
+	await _test_cover()
 
 
 ## Backs off from 6 m into 12-20 m, and throws there.
@@ -245,6 +246,33 @@ func _test_jar_does_not_kill() -> void:
 		"and its brine is at his feet")
 	player.invulnerable_until = 1.0e9
 	src.queue_free()
+	await _clear()
+
+
+## Brine behind a wall does not hold him; a low ledge behind her does not stop her throws; the arm that flew off
+## with the jar is freed long before she dies.
+func _test_cover() -> void:
+	for old in JarShot.puddles():
+		old.queue_free()
+	_wall(Vector3(1.0, 1.0, 0.0), Vector3(0.2, 2.0, 6.0))
+	await _step(30)
+	JarShot.spill(Vector3(1.6, 0.0, 0.0), Vector3.UP, player)
+	await _step(3)
+	_check(not player.is_mired(), "brine behind a wall does not hold him")
+	await _clear()
+	for x: float in [-9.0, 9.0]:   # a corner: no way back, no way aside
+		_wall(Vector3(x * 0.1, 0.35, -8.0), Vector3(0.3, 0.7, 4.0))
+	_wall(Vector3(0.0, 0.35, -8.7), Vector3(4.0, 0.7, 0.3))
+	var g := _spawn(Vector3(0.0, 0.0, -8.0))
+	var k = g.kind
+	var ok := await _until(func(): return k.throws >= 1, 400)
+	_check(ok, "boxed in by a low ledge she throws from there")
+	g._detach("Arm_R", Vector3.ZERO)
+	var arm: Node = k.weapon.get_parent()
+	await _step(2)
+	arm.free()
+	g.take_hit("Head", 40.0, Vector3.FORWARD, g.global_position)
+	_check(not g.is_alive() and g.hitboxes.is_empty(), "dies cleanly long after losing the arm")
 	await _clear()
 
 
