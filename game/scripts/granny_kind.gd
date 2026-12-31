@@ -57,5 +57,9 @@ func blinded() -> void:
 	pass
 
 
+func wet() -> void:
+	pass
+
+
 func died() -> void:
 	pass

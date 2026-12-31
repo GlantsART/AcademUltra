@@ -255,6 +255,8 @@ func _impact(collider: Object, at: Vector3, normal: Vector3) -> void:
 		if is_instance_valid(granny) and granny.state == Granny.S.DEAD:
 			soaked.emit(granny, _dt)
 			return
+		if not weapons.player.duel and is_instance_valid(granny) and granny.kind:
+			granny.kind.wet()
 		if not weapons.player.duel and is_instance_valid(granny) and granny.above_chest(collider.get_meta("part"), at):
 			granny.blind()
 		return

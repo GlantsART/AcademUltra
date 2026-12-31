@@ -385,6 +385,8 @@ func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void
 	if not is_alive() or lost.has(part):
 		return
 	if kind != null and kind.hit(part, damage, dir, point):
+		if state == S.WANDER:
+			start_chase(true)
 		return
 	if part not in PARTS:
 		return
