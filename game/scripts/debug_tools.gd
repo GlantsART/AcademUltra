@@ -3,6 +3,7 @@ extends Node
 ##   --shot=<abs path.png>  --frames=N  --view=player|top|yarche|car|grannies|forest|store|bench|door
 ##   --shots=45,67,112  additional frames saved next to --shot with a frame number
 ##   --skipintro  --cartest  --grannies=N  --shoot  --kill  --win  --novsync (FPS checks)
+##   --kind=jar|moon|elder|basin or 4..7  with --grannies: spawn only this kind
 ##   --stuck=under|building|wedge (skips the intro and exercises the stuck detector)
 ##   --drone (frame 20: the FPV drone of the "cheese" punishment is sent at the player; use with --skipintro)
 ##   --flowtest (store finale)  --ambienttest  --escapetest (button, car, autopilot out of the zone, ending)
@@ -96,12 +97,15 @@ func _process(_delta: float) -> void:
 			_place_stuck(p, args["stuck"])
 		if args.has("grannies"):
 			var n := int(args["grannies"])
+			var kind := String(args.get("kind", "")).to_lower()
+			var variant := int(kind) if kind.is_valid_int() else GrannyKind.NAMES.find(kind) + GrannyKind.JAR
 			var fwd := p.forward()
 			fwd.y = 0
 			fwd = fwd.normalized()
 			for i in n:
 				var side := fwd.cross(Vector3.UP)
-				var g := d.spawn_granny(p.global_position + fwd * (7.0 + i * 1.5) + side * (float(i % 3) - 1.0) * 2.2, (i % 3) + 1)
+				var v := variant if variant >= GrannyKind.JAR and variant <= GrannyKind.BASIN else (i % 3) + 1
+				var g := d.spawn_granny(p.global_position + fwd * (7.0 + i * 1.5) + side * (float(i % 3) - 1.0) * 2.2, v)
 				g.state = Granny.S.AMBUSH if args.has("freeze") else Granny.S.CHASE
 		if args.has("flowtest"):
 			d.wp_index = Game.map.waypoints.size() - 1

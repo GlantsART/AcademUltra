@@ -290,18 +290,21 @@ func _physics_process(delta: float) -> void:
 
 # Only pristine models are kept off-tree. Never recycle a character with missing
 # limbs, hitboxes or external references. Refill at most one slot per frame.
-var _models := [[], [], []]
-var _stock := 0
-const STOCK_PER_VARIANT := 6
+var _models := [[], [], [], [], [], [], []]
+@onready var _model_limits := _model_stock_limits()
+
+
+func _model_stock_limits() -> Array[int]:
+	var limits: Array[int] = [6, 6, 6]
+	for variant in range(GrannyKind.JAR, GrannyKind.BASIN + 1):
+		limits.append(3 if Models.exists("granny_%d" % variant) else 0)
+	return limits
 
 
 func _prepare_model() -> void:
-	if _stock == STOCK_PER_VARIANT * _models.size():
-		return
 	for i in _models.size():
-		if _models[i].size() < STOCK_PER_VARIANT:
+		if _models[i].size() < _model_limits[i]:
 			_models[i].append(Granny.prepare_rig(i + 1))
-			_stock += 1
 			break
 
 
@@ -310,7 +313,6 @@ func _exit_tree() -> void:
 		for rig: Granny.Rig in bucket:
 			rig.dispose()
 		bucket.clear()
-	_stock = 0
 
 
 func _process(delta: float) -> void:
@@ -1458,7 +1460,6 @@ func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> 
 	g.setup(variant if variant > 0 else randi_range(1, 3), player)
 	if g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
 		g.prepared_rig = _models[g.variant - 1].pop_back()
-		_stock -= 1
 	g.state = start_state
 	g.home = pos
 	g.entry = pos

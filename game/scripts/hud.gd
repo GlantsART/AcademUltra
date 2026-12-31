@@ -363,9 +363,16 @@ func _process(delta: float) -> void:
 			_msg.text = ""
 	var p: Player = Game.player as Player
 	if p:
+		var mired := p.is_mired()
+		var dash_text := "РАССОЛ" if mired else "РЫВОК [{dash}]"
+		if _dash_label.get_meta("raw") != dash_text:
+			_put(_dash_label, dash_text)
+			_dash_label.add_theme_color_override("font_color", Color(0.82, 0.9, 0.35) if mired else Color(0.7, 0.9, 1.0))
+		var full := Color(0.72, 0.84, 0.22, 0.95) if mired else Color(0.3, 0.8, 1.0, 0.95)
+		var partial := Color(0.47, 0.53, 0.15) if mired else Color(0.3, 0.5, 0.7)
 		for i in _dash.size():
 			var fill := clampf(p.dash_charges - i, 0.0, 1.0)
-			_dash[i].color = Color(0.3, 0.8, 1.0, 0.95) if fill >= 1.0 else Color(0.3, 0.5, 0.7, 0.25 + 0.4 * fill)
+			_dash[i].color = full if fill >= 1.0 else Color(partial, 0.25 + 0.4 * fill)
 		var on_foot := not p.is_dead and (not p.duel or p.controls_enabled) and (Game.state == Game.State.PLAY or Game.state == Game.State.INTRO)
 		if rage:
 			rage.visible = not p.is_dead

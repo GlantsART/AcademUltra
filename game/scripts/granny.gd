@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, PREP, VAULT }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, PREP, VAULT, ACT }
 
 signal limb_shot(part: String)
 
@@ -44,6 +44,7 @@ var crowd: Director
 var crowd_cell: Vector2i
 var spawn_order: int
 var variant := 1
+var kind: GrannyKind
 var state := S.CHASE
 ## Set by the director before add_child.
 var arena := false            # part of an arena wave: never gives up the chase
@@ -60,6 +61,7 @@ var seated := false           # sits on a bench (her body stands in front of it)
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
+var rally := 1.0              # speed factor from the elder's megaphone (kinds/elder.gd)
 var standoff := 0.0          # at the wreck: close to grabbing distance, then keep the arms in reach
 var wreck_target := false    # a rage target at the wreck: never despawned as a stray
 var on_avenue := false       # the incoming crowd can be shouldered aside at speed
@@ -229,6 +231,10 @@ func _ready() -> void:
 	for p in parts:
 		rest[p] = parts[p].transform
 		_attach_hitbox(p)
+	if kind == null:
+		kind = GrannyKind.make(self)
+	if kind != null:
+		kind.setup()
 
 
 func _part_box(node: Node3D) -> AABB:
@@ -268,6 +274,8 @@ func join_raid(big: bool) -> void:
 		shape.height = 2.32
 		cs.shape = shape
 		cs.position.y = shape.height * 0.5
+	if kind != null:
+		kind.joined_raid()
 
 
 static func _new_hitbox(p: String) -> Area3D:
@@ -361,9 +369,12 @@ func blind() -> void:
 	state = S.BLIND
 	_state_t = 0.0
 	velocity = Vector3.UP * minf(velocity.y, 0.0)
-	var prop := Models.find(model, "Weapon")
-	if prop:
-		prop.visible = false
+	if kind != null:
+		kind.blinded()
+	else:
+		var prop := Models.find(model, "Weapon")
+		if prop:
+			prop.visible = false
 	_scream_t = randf_range(4.0, 8.0)
 	Audio.play_at(Audio.pick("granny_blind", 3), global_position)
 
@@ -372,6 +383,10 @@ func blind() -> void:
 
 func take_hit(part: String, damage: float, dir: Vector3, point: Vector3) -> void:
 	if not is_alive() or lost.has(part):
+		return
+	if kind != null and kind.hit(part, damage, dir, point):
+		return
+	if part not in PARTS:
 		return
 	Audio.play_at(Audio.pick("hit_flesh", 3), point, -2.0)
 	Effects.blood_burst(point, dir + Vector3.UP * 0.3, 24)
@@ -593,6 +608,8 @@ func _die(dir: Vector3, gibbed: bool, quiet := false, credit := true) -> void:
 	_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0
 	if gibbed and parts.is_empty():
 		_dead_t = 0.5
+	if kind != null:
+		kind.died()
 
 
 # ------------------------------------------------------------------ behaviour
@@ -626,6 +643,7 @@ func _physics_process(delta: float) -> void:
 		Audio.play_at(sound, global_position, -6.0, 0.2)
 
 	var hspeed := 0.0
+	var led := false   # her kind moves her this tick: no path, no getting unstuck
 	match state:
 		S.BLIND:
 			hspeed = _stumble(delta)
@@ -641,6 +659,9 @@ func _physics_process(delta: float) -> void:
 				velocity.z = 0.0
 			else:
 				hspeed = _wander(delta)
+		S.CHASE when kind != null and (goal_override == Vector3.INF or raider) and kind.chase(delta, goal, dist):
+			led = true
+			hspeed = Vector2(velocity.x, velocity.z).length()
 		S.CHASE:
 			if not arena and dist > leash:
 				# lost the player: stop following and loiter here
@@ -653,7 +674,7 @@ func _physics_process(delta: float) -> void:
 			if _burst_t <= 0.0:
 				_burst_t = randf_range(0.6, 2.2)
 				_burst = randf_range(0.8, 1.3)
-			var sp := speed * pace * _burst * (1.0 - _flinch * 0.8) * slow
+			var sp := speed * pace * _burst * (1.0 - _flinch * 0.8) * slow * rally
 			if avenue_entry_time > 0.0:
 				sp *= RUN_OUT
 			if standoff > 0:
@@ -720,6 +741,10 @@ func _physics_process(delta: float) -> void:
 			hspeed = _prep(delta)
 		S.VAULT:
 			hspeed = _vault(delta)
+		S.ACT:
+			hspeed = kind.act(delta, goal, dist)
+			if not is_alive():
+				return
 		S.AMBUSH:
 			velocity = Vector3.ZERO
 	if not is_on_floor():
@@ -729,13 +754,17 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_flinch = maxf(_flinch - delta * 2.2, 0.0)
 	_animate(delta, hspeed)
+	if kind != null:
+		kind.animate(delta)
 	# The next origin is known after move_and_slide. Against a stationary
 	# target (especially the mounted gun), use the time between physics ticks.
-	if state == S.CHASE and _repath_t <= delta and _flank_t > delta and crowd \
+	if state == S.CHASE and not led and _repath_t <= delta and _flank_t > delta and crowd \
 			and crowd.map and crowd.map.is_nav_ready and (goal_override != Vector3.INF \
 			or (target.velocity == Vector3.ZERO and crowd.phase != Director.Phase.DRIVE)):
 		prepare_path(true)
-	if state == S.CHASE and standoff == 0 and not interceptor and not _roof and not (raider and goal_override != Vector3.INF):
+	if led:
+		_repath_t = maxf(_repath_t, 0.1)   # the director asks for paths by this timer
+	if state == S.CHASE and not led and standoff == 0 and not interceptor and not _roof and not (raider and goal_override != Vector3.INF):
 		_check_progress(delta, goal, dist)
 	else:
 		_stuck_t = 0.0
@@ -802,7 +831,7 @@ func _check_progress(delta: float, goal: Vector3, dist: float) -> void:
 	_prog_t = 0.5
 	var moved := 99.0 if _prog_pos == Vector3.INF else Vector2(global_position.x - _prog_pos.x, global_position.z - _prog_pos.z).length()
 	_prog_pos = global_position
-	var expected := speed * pace * slow * (1.0 - _flinch * 0.8) * 0.5
+	var expected := speed * pace * slow * (1.0 - _flinch * 0.8) * 0.5 * rally
 	# Beside him the crowd holds her, and under him (he is on a roof) there is no way up: neither is being stuck.
 	if dist < 2.5 or (dist < 5.0 and (not is_on_wall() or absf(goal.y - global_position.y) >= 1.5)):
 		return
@@ -1604,6 +1633,23 @@ func _jump_target(s: float) -> Array:
 
 
 # ------------------------------------------------------------------ procedural animation
+
+## Aim the palm from the fixed shoulder. The offset is for the right arm at rest.
+func reach(arm: String, target_global: Vector3, palm := Vector3(0.143, -0.45, -0.169)) -> Vector3:
+	if not parts.has(arm):
+		return target_global
+	var node := parts[arm]
+	var shoulder := rest[arm]
+	if arm == "Arm_L":
+		palm.x = -palm.x
+	var parent := node.get_parent() as Node3D
+	var to := parent.to_local(target_global) - shoulder.origin
+	if not to.is_zero_approx() and not palm.is_zero_approx():
+		var swing := Quaternion((shoulder.basis * palm).normalized(), to.normalized())
+		shoulder.basis = Basis(swing) * shoulder.basis
+	node.transform = shoulder
+	return node.to_global(palm)
+
 
 func _animate(delta: float, hspeed: float) -> void:
 	var legs := legs_left()

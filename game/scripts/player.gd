@@ -83,8 +83,16 @@ var head: Node3D
 var camera: Camera3D
 var weapons: Weapons
 var piss: Piss
-var duel: Node
-var rage: Node
+var duel: Node:
+	set(value):
+		duel = value
+		if value:
+			_mired_t = 0.0
+var rage: Node:
+	set(value):
+		rage = value
+		if value:
+			_mired_t = 0.0
 var fury := 0.0
 var breath_clock := 0.0
 var _weapon_commands: Array[Callable] = []
@@ -101,6 +109,7 @@ var controls_enabled := false:
 			_post_dash = false
 			_super_slide = false
 			_blast_carry = false
+			_mired_t = 0.0
 			_weapon_commands.clear()
 			_stop_move_fx()
 			if piss:
@@ -123,6 +132,7 @@ var _was_flying := false
 var _yaw := 0.0
 var _pitch := 0.0
 var _dash_t := 0.0
+var _mired_t := 0.0
 var _dash_dir := Vector3.ZERO
 var _step_acc := 0.0
 var _bob_t := 0.0
@@ -462,6 +472,7 @@ func _physics_process(delta: float) -> void:
 			_step_acc = 0.0
 			Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
+	_mired_t = maxf(_mired_t - delta, 0.0)
 	_act(delta, dash_ended)
 
 
@@ -482,6 +493,12 @@ func _act(delta: float, dash_ended: bool) -> void:
 ## after it (upgrade branch) makes it a super dash that costs 2 charges in total.
 ## Returns jump_pressed, cleared when the Space press was spent on a super dash.
 func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y: Basis, now: float) -> bool:
+	var upgrade := jump_pressed and _dash_t > 0.0 and not _dash_super and _dash_paid_from >= SUPER_COST \
+		and _in_window(_dash_press_at)
+	if is_mired():
+		if dash_pressed or upgrade:
+			Audio.play("dry_fire", -22.0)
+		return jump_pressed
 	if dash_pressed and dash_charges >= 1.0:
 		var owned := dash_charges
 		var is_super := owned >= SUPER_COST and _in_window(_jump_press_at)
@@ -492,8 +509,7 @@ func _dash_input(dash_pressed: bool, jump_pressed: bool, wish: Vector3, basis_y:
 			_make_super(now)
 			_jump_press_at = -100.0
 			return false
-	elif jump_pressed and _dash_t > 0.0 and not _dash_super and _dash_paid_from >= SUPER_COST \
-			and _in_window(_dash_press_at):
+	elif upgrade:
 		dash_charges = maxf(dash_charges - (SUPER_COST - 1.0), 0.0)
 		_make_super(now)
 		_jump_press_at = -100.0
@@ -596,6 +612,8 @@ func _locomotion(delta: float, wish: Vector3, jump_pressed: bool, slide_pressed:
 
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var top := CROUCH_SPEED if _crouched and on_floor else WALK
+	if is_mired():
+		top *= 0.5
 	var target := wish * top
 	if not on_floor and hv.length() > WALK and hv.dot(wish) > 0.0 and (_blast_carry or (_super_slide and _slam and slide_held)):
 		target = wish.normalized() * hv.length()  # a super-dash slam / blast keeps its real speed, WASD still steers
@@ -708,6 +726,8 @@ func _after_move(wish: Vector3, slide_held: bool, dash_ended: bool) -> void:
 
 
 func _start_slide(wish: Vector3) -> void:
+	if is_mired():
+		return
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var speed := hv.length()
 	if speed <= SLIDE_RESTART_SPEED and wish.length() < 0.1:
@@ -831,6 +851,7 @@ func _update_camera(delta: float, hspeed: float, input: Vector2) -> void:
 ## Takes (m) or leaves (null) a mounted gun. While mounted he does not move and his own guns are away.
 func set_mount(m: Node3D) -> void:
 	mount = m
+	_mired_t = 0.0
 	_weapon_commands.clear()
 	if piss:
 		piss.stop()   # unholsters: before hiding the guns
@@ -939,10 +960,21 @@ func is_invulnerable() -> bool:
 	return Time.get_ticks_msec() / 1000.0 < invulnerable_until or is_dead or not controls_enabled or Game.cheat(&"god")
 
 
+func mire(seconds: float) -> void:
+	if is_dead or not controls_enabled or duel or rage or mount or vehicle or Game.flying():
+		return
+	_mired_t = maxf(_mired_t, seconds)
+
+
+func is_mired() -> bool:
+	return _mired_t > 0.0
+
+
 ## Developer flight: a flight starts or ends. Dash, slide and blast states are dropped, the inertia is zero, the
 ## collisions come back when noclip ends (the mask is the one he had before).
 func _switch_flight(on: bool) -> void:
 	_was_flying = on
+	_mired_t = 0.0
 	_dash_t = 0.0
 	_sliding = false
 	_slam = false
@@ -1006,6 +1038,7 @@ func ride(s: Scooter) -> void:
 	if mount:
 		set_mount(null)
 	vehicle = s
+	_mired_t = 0.0
 	_ride_heading = s.global_rotation.y
 	_ride_speed = 0.0
 	_ride_steer = 0.0

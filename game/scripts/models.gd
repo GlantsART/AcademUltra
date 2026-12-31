@@ -20,9 +20,9 @@ static func exists(model: String) -> bool:
 
 ## Do the GLB readback once while loading the level, never during a wave.
 static func prepare_grannies() -> void:
-	for i in range(1, 4):
+	for i in range(1, GrannyKind.BASIN + 1):
 		var model := "granny_%d" % i
-		if not _scene_cache.has(model) and exists(model):
+		if _scene_cache.get(model) == null and exists(model):
 			var scene := load(DIR + model + ".glb") as PackedScene
 			if scene:
 				_scene_cache[model] = preload("res://scripts/granny_batch.gd").prepare(scene)

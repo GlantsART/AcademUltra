@@ -10,8 +10,9 @@ const GAME_SOUNDS := [
 	"car_door", "car_start", "car_hit", "car_crash", "door_bang", "door_open", "cider_gulp", "hiccup",
 	"minigun_spin_up", "minigun_spin_down", "pistol_shot", "heartbeat", "hero_whoosh", "bone_crack",
 	"rocket_launch", "sword_slash", "zipper_up", "zipper_down",
+	"jar_throw", "jar_smash", "basin_clang_1", "basin_clang_2", "basin_drop", "moon_blast", "megaphone_1", "megaphone_2",
 ]
-const GAME_LOOPS := ["car_engine_loop", "minigun_fire_loop", "rage_breath_loop", "drone_buzz_loop"]
+const GAME_LOOPS := ["car_engine_loop", "minigun_fire_loop", "rage_breath_loop", "drone_buzz_loop", "fuse_loop"]
 
 var _cache := {}
 var _pool2d: Array[AudioStreamPlayer] = []
@@ -134,7 +135,7 @@ func pick(sound: String, count: int) -> String:
 
 
 func sound_bus(sound: String) -> String:
-	if sound.begins_with("granny_") or sound in ["gore_splat_1","gore_splat_2","gore_splat_3","head_pop","limb_rip"]:
+	if sound.begins_with("granny_") or sound.begins_with("megaphone_") or sound in ["jar_throw","gore_splat_1","gore_splat_2","gore_splat_3","head_pop","limb_rip"]:
 		return "Grannies"
 	if sound.begins_with("voice/") or sound == "player_death":
 		return "Voices"
