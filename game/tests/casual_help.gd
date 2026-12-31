@@ -90,6 +90,29 @@ func run() -> void:
 	check(not help.warning.visible, "6.5 m behind, at his side or not noticing him: no warning")
 	await clear()
 
+	var blind := granny(Vector2(0.0, -3.0))
+	blind.blind()
+	await phys(10)
+	check(not help.warning.visible, "a blinded one behind does not chase him: no warning")
+	await clear()
+
+	# He is in the bar's cellar, they are in the street.
+	var street := p.global_position
+	p.global_position = Game.map.mission_props["bar"]["center"]
+	p.set_physics_process(false)
+	p.set_look(0.0, 0.0)
+	var up := granny(Vector2(0.0, 12.0))
+	up.global_position.y = 0.05
+	await phys(10)
+	check(Game.map.in_cellar(p.global_position) and not Game.map.in_cellar(up.global_position), "he is in the cellar, she is in the street")
+	check(help.marks.is_empty(), "a passer-by over the cellar: no mark")
+	up.arena = true
+	await phys(5)
+	check(help.marks.size() == 1, "one of the raid up in the street: a mark")
+	p.global_position = street
+	p.set_physics_process(true)
+	await clear()
+
 	check(not left.visible, "no fight: nothing to count")
 	d.start_arena(p.global_position, 7)
 	await phys(5)

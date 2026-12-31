@@ -73,7 +73,8 @@ func _mark() -> void:
 	for g: Granny in Game.director._living:
 		var at := g.get_global_transform_interpolated().origin
 		var dist := at.distance_to(from)
-		if dist > RANGE or Game.map.in_cellar(at) != cellar:   # those in the street are not over the bar's guests
+		# passers-by in the street are not over the bar's guests, those of the raid are: they come down to him
+		if dist > RANGE or (Game.map.in_cellar(at) != cellar and not g.arena):
 			continue
 		at.y += OVER_HEAD * g.model.scale.y
 		if not cam.is_position_behind(at):
@@ -96,7 +97,7 @@ func _behind() -> bool:
 	var p := Game.player as Player
 	var ahead := -p.global_basis.z
 	for g: Granny in Game.director.nearby_grannies(p.global_position, BEHIND_DIST):
-		if g.state == Granny.S.WANDER or g.state == Granny.S.AMBUSH:   # has not noticed him
+		if g.blinded or g.state == Granny.S.WANDER or g.state == Granny.S.AMBUSH:   # does not see him
 			continue
 		var to := (g.global_position - p.global_position) * Vector3(1, 0, 1)
 		if to.normalized().dot(ahead) < BEHIND_DOT and not g._wall_between():
