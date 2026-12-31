@@ -467,7 +467,14 @@ godot --path game --resolution 640x400 res://tests/inspect_view.tscn -- --out=D:
 godot --path game --resolution 640x360 res://tests/reload_view.tscn -- --out=D:/shots    # перезарядка
 ```
 
-Время кадра в игре (процентили, рывки, CPU, GPU, физика) измеряет `perf_probe.tscn`, сценарии описаны в его шапке:
+**Бенчмарк.** Одна команда прогоняет сценарии и дописывает результат в `BENCHMARKS.md`: дата, ветка, коммит, компьютер, FPS и время кадра.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\bench\bench.ps1          # малый: маршрут, 20 бабок, поездка; около 2 минут
+powershell -ExecutionPolicy Bypass -File tools\bench\bench.ps1 -Full    # полный: ещё кровь, рейд, бокс, месть, «Ярче!», по три прогона; около 12 минут
+```
+
+Один сценарий без записи измеряет `perf_probe.tscn`, сценарии описаны в его шапке:
 
 ```powershell
 godot --path game res://tests/perf_probe.tscn -- --god --case=play --warmup=0 --seconds=30 --mission=4 --fight

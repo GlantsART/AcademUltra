@@ -32,6 +32,7 @@ Godot 4.7.2 (GDScript, Forward+), проект игры — в `game/`. Линт
 - Строка `SCRIPT ERROR` или `Parse Error` в выводе — результат недействителен, даже если тест дошёл до конца. Новый тест завершать через `test_exit.gd` (`quit`): он превращает ошибку скрипта в ненулевой код. Если тест пишет файлы игрока, первым делом вызвать `players_folder`.
 - Проверку мелкого исправления добавлять в `review_fixes.gd` и убеждаться, что на старом коде она падает.
 - Что гонять: бабки — `granny_jump`, `crowd_regression`, `bugfix_regression`, `review_fixes`; игрок — `movement_regression`, `combat_smoke`, `inspect`, `marks`, `piss_smoke`; дрон и спасение — `cheese_drone`, `stuck_rescue`; город — `building_collision`, `plot_border`, `door_spots`; меню — `menu_action`, `dev_mode`, `difficulty`, `controls`; достижения и обучение — `achievements`, `tutorial`; сюжет — `missions_ngu_dorm`, `mission_*`, `yarche_balance`, `ending_sequence`, `checkpoints.gd`; весь маршрут — `playthrough` (`-- --from=0 --to=2`).
+- Скорость: `powershell -ExecutionPolicy Bypass -File tools\bench\bench.ps1` (малый, ~2 мин) или с `-Full` (~12 мин), результат дописывается в `BENCHMARKS.md` — закоммитить его. Открывает окно игры; для скрытого запуска и очереди — `-Runner <обёртка.ps1>`. Чтобы оценить правку, мерить старую и новую версии подряд. `BENCHMARKS.md` руками не править.
 - Меню и экраны посмотреть глазами: `godot --path game res://tests/menu_view.tscn -- --out=<папка> --size=2560x1600`.
 
 ## Устройство
