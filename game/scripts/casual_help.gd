@@ -70,6 +70,7 @@ func _mark() -> void:
 		return
 	var from := cam.global_position
 	var cellar: bool = Game.map.in_cellar(Game.player.global_position)
+	var screen := get_viewport_rect().grow(20.0)   # a mark half over the edge still shows
 	for g: Granny in Game.director._living:
 		var at := g.get_global_transform_interpolated().origin
 		var dist := at.distance_to(from)
@@ -79,7 +80,8 @@ func _mark() -> void:
 		at.y += OVER_HEAD * g.model.scale.y
 		if not cam.is_position_behind(at):
 			var spot := cam.unproject_position(at)
-			marks.append(Vector3(spot.x, spot.y, dist))
+			if screen.has_point(spot):   # beside the camera it is so far off that the triangle collapses
+				marks.append(Vector3(spot.x, spot.y, dist))
 
 
 func _draw() -> void:
