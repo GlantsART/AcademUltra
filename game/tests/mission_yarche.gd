@@ -98,6 +98,7 @@ func run() -> void:
 		and d._living.all(func(g): return g.state == Granny.S.CHASE)
 		and not d._marker.visible and Game.hud._obj_sub.text.is_empty(),
 		"reaching the capture marker sends the guards charging before defense")
+	check(d.left_text() == "Осталось охраны: 9", "the guards are counted: " + d.left_text())
 	for g in d._living:
 		g.set_physics_process(false)
 	aim(shop.to_global(Vector3(0,1.5,-10)))
@@ -131,6 +132,7 @@ func run() -> void:
 	check(d.arena_active and not d._front_cleared and d.arena_kills == 9
 		and Game.hud._obj_text.text == "Защитите «Ярче!»" and not d._marker.visible
 		and not Game.hud._arrow.visible, "reaching the entrance starts defense and hides both markers")
+	check(d.left_text() == "Волна 1 из 4\nОсталось бабок: 110", "the waves are counted: " + d.left_text().replace("\n", ", "))
 	d.raid.delay = 1000
 	place(0,5)
 	key("interact")

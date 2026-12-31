@@ -160,6 +160,10 @@ func fair_spawns() -> bool:
 	return Difficulty.LEVELS[difficulty].fair
 
 
+func has_help() -> bool:
+	return Difficulty.LEVELS[difficulty].help
+
+
 func gives_achievements() -> bool:
 	return Difficulty.LEVELS[difficulty].achievements
 

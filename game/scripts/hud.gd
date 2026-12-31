@@ -8,6 +8,7 @@ var _obj_panel: PanelContainer
 var _obj_title: Label
 var _obj_text: Label
 var _obj_sub: Label
+var _obj_left: Label          # how many grannies are left, on the level that tells it
 var _special_hint: Label
 var _hint_time := 0.0
 var laser_tint: ColorRect
@@ -34,7 +35,9 @@ var _small: Label
 var _blood: ColorRect
 const RageHud := preload("res://scripts/rage_hud.gd")
 const Controls := preload("res://scripts/controls.gd")
+const CasualHelp := preload("res://scripts/casual_help.gd")
 var rage: RageHud
+var help: CasualHelp
 var _sub_panel: PanelContainer
 var _sub_name: Label
 var _sub_text: Label
@@ -88,6 +91,9 @@ func _ready() -> void:
 	vb.add_child(_obj_text)
 	_obj_sub = _label("", 18, Color(0.8, 0.88, 1.0), _font_text)
 	vb.add_child(_obj_sub)
+	_obj_left = _label("", 20, Color("ff7a70"), _font_text)
+	_obj_left.hide()
+	vb.add_child(_obj_left)
 	_special_hint = _label("", 18, Color("ffe69a"), _font_text)
 	_special_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_special_hint.hide()
@@ -297,6 +303,9 @@ func _ready() -> void:
 	_small.modulate.a = 0.0
 	root.add_child(_small)
 	Prefs.controls_changed.connect(_refresh_keys)
+	help = CasualHelp.new(self)
+	root.add_child(help)
+	root.move_child(help, 0)
 
 
 ## A text that may name keys: "[{interact}] Сесть в машину" (Controls.fill). It follows a change of the keys.
@@ -414,6 +423,14 @@ func set_objective(text: String, animate := true) -> void:
 	_obj_panel.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(_obj_panel, "modulate:a", 1.0, 0.4)
+
+
+func set_left(text: String) -> void:
+	if _obj_left.text == text:
+		return
+	_obj_left.text = text
+	_obj_left.visible = text != ""
+	_obj_panel.reset_size()   # the panel does not shrink by itself
 
 
 func set_objective_sub(text: String) -> void:

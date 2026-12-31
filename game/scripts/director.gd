@@ -1158,6 +1158,18 @@ func _is_behind(p: Vector3) -> bool:
 	return to_obj.normalized().dot(to_p.normalized()) < -0.2
 
 
+## How many grannies are left in the running fight, "" without one. For the casual level (casual_help.gd).
+func left_text() -> String:
+	if phase != Phase.ROUTE:
+		return ""
+	if arena_active:
+		var left := "Осталось бабок: %d" % (arena_budget + _arena_alive_count())
+		return "Волна %d из %d\n%s" % [raid.wave + 1, raid.packs.size(), left] if _front_stage else left
+	if _is_store_wp() and raid and not _front_cleared and raid.alive_count() > 0:
+		return "Осталось охраны: %d" % raid.alive_count()
+	return ""
+
+
 func _arena_alive_count() -> int:
 	return raid.alive_count() if _front_stage else alive_count()
 
