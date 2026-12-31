@@ -178,9 +178,9 @@ func _build_info() -> void:
 			points.append(Vector2(14.0 if i % 2 else 7.0, i * 38.0))
 		points.append(Vector2(-4, 566))
 		info.draw_colored_polygon(points, ACCENTS[shown]))
-	for i in 4:
-		_rows.append(_label(info, "", 25, Vector2(42, i * 140), Palette.DIM))
-		_values.append(_label(info, "", 50, Vector2(42, 28 + i * 140)))
+	for i in Difficulty.LEVELS[0].info.size():
+		_rows.append(_label(info, "", 25, Vector2(42, i * 114), Palette.DIM))
+		_values.append(_label(info, "", 50, Vector2(42, 28 + i * 114)))
 
 
 func _build_back() -> void:

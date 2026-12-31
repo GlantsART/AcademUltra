@@ -100,8 +100,11 @@ func _switch_trial() -> void:
 	_changed = false
 
 
-## The ordinary game counts, the developer mode for a try; no command line parameters, no test scenes.
+## The ordinary game counts, the developer mode for a try; no command line parameters, no test scenes. The casual
+## level never does.
 func counting() -> bool:
+	if not Game.gives_achievements():
+		return false
 	return testing or ((Game.ordinary_run() or trial) and Game.main != null and get_tree().current_scene == Game.main)
 
 
@@ -205,7 +208,7 @@ func let_go(g: Node) -> void:
 ## For the page: how this run stands, "" when there is nothing to tell.
 func hunt_status() -> String:
 	var d := Game.director
-	if d == null or not is_instance_valid(d) or Game.spared < 0 or d.phase > d.Phase.BUTTON:
+	if d == null or not is_instance_valid(d) or not Game.gives_achievements() or Game.spared < 0 or d.phase > d.Phase.BUTTON:
 		return ""
 	var alive: int = d._living.filter(func(g): return g.hunted).size() + d._hunters.size()
 	return "ушло: %d, ещё живы: %d" % [Game.spared, alive]

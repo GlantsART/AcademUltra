@@ -160,6 +160,10 @@ func fair_spawns() -> bool:
 	return Difficulty.LEVELS[difficulty].fair
 
 
+func gives_achievements() -> bool:
+	return Difficulty.LEVELS[difficulty].achievements
+
+
 ## A developer cheat from dev_mode.gd is on. Always false in the ordinary game.
 func cheat(key: StringName) -> bool:
 	return dev != null and bool(dev.get(key))

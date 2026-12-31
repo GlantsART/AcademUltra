@@ -83,8 +83,12 @@ class Summary extends Control:
 		var s := Achievements.summary()
 		draw_string(font, Vector2(4, 19), "Получено: %d из %d" % [s.open, s.open_total], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 		draw_string(font, Vector2(262, 19), "Скрытых: %d из %d" % [s.hidden, s.hidden_total], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Palette.DIM)
-		if Achievements.trial:
-			draw_string(font, Vector2(size.x - 420, 19), "Режим разработчика: не сохраняется", HORIZONTAL_ALIGNMENT_RIGHT, 416, 17, Palette.ICE)
+		var note := ""
+		if is_instance_valid(Game.main) and not Game.gives_achievements():   # in the menu the last level means nothing
+			note = "На «Казуале» достижения не выдаются"
+		elif Achievements.trial:
+			note = "Режим разработчика: не сохраняется"
+		draw_string(font, Vector2(size.x - 420, 19), note, HORIZONTAL_ALIGNMENT_RIGHT, 416, 17, Palette.ICE)
 		var bar := Rect2(0, 30, size.x, 11)
 		draw_rect(bar, Palette.PLATE)
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * minf(s.percent / 100.0, 1.0), bar.size.y)), Palette.FROST if s.percent > 100 else Palette.ICE)

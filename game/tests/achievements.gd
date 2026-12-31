@@ -79,6 +79,7 @@ func run() -> void:
 	kill(5)
 	check(Achievements.done.is_empty() and Achievements.counts.is_empty(), "a test and the developer mode count nothing")
 	Achievements.testing = true
+	casual()
 	await skill()
 	await card()
 	await story()
@@ -104,6 +105,20 @@ func rules() -> void:
 	for a in Achievements.LIST:
 		ids[a.id] = true
 	check(ids.size() == 23 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 5, "23 different ones, 5 hidden")
+
+
+## The easiest level gives nothing, its kills do not go to the counters either.
+func casual() -> void:
+	Game.difficulty = Difficulty.CASUAL
+	kill(5)
+	granny(8.0).blind()
+	Achievements.unlock(&"stop")
+	Achievements.escaped()
+	check(Achievements.done.is_empty() and Achievements.counts.is_empty(), "the casual level: no achievements, no counters")
+	check(Achievements.hunt_status() == "", "and no count of those who got away")
+	Game.difficulty = Difficulty.NORMAL
+	Achievements.done = {}
+	Achievements.counts = {}
 
 
 func skill() -> void:
