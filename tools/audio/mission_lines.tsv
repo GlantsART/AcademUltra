@@ -40,3 +40,4 @@ final_secret	agent	Я секретный агент НГТУ НЭТИ и с тв
 final_thanks	agent	Спасибо тебе! Ха-ха-ха!	Спасибо тебе!|Ха-ха! Ха-ха-ха!	laugh
 final_shock	anton	Как же так… Этого не может быть!		grief
 final_vow	anton	Я обязательно отомщу!	Я обяз+ательно отомщ+у!	anger
+agent_order67	agent	Выполнить приказ 67.	Выполнить приказ шестьдес+ят семь.	command

@@ -55,7 +55,7 @@ var _prop: Node3D              # the sword on the desk
 var _lamp: Node3D              # red light over the locked doors
 var _queue: Array[Dictionary] = []   # rooms still without their granny
 var _t := 0.0
-var _line_len := 3.7
+var _line_len := 2.0
 var _watch_t := 0.0
 var _goal := Vector3.ZERO       # where the arrow points in the hunt
 var _ui := {}                  # the route's objective and marker, put back afterwards
@@ -249,9 +249,9 @@ func _shut(on: bool) -> void:
 func _answer() -> void:
 	_go(St.CALL)
 	Audio.play("phone_pickup", -4.0, 0.0)
-	Audio.play(VOICE, 1.0, 0.0)
+	Audio.play(VOICE, 0.0, 0.0)
 	var s := Audio.get_stream(VOICE)
-	_line_len = s.get_length() + 0.2 if s else 3.0
+	_line_len = s.get_length() + Dialogue.GAP if s else 3.0
 	Game.hud.show_phone_line(LINE, "СПЕЦАГЕНТ", false)
 	_queue.clear()
 	for r: Dictionary in _sunc.rooms:

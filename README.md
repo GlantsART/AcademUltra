@@ -286,12 +286,12 @@ Enter пропускает текущую реплику. Выйти из кру
 - Следы пуль и дроби: `Effects.bullet_mark()`, до 220 декалей, самые старые исчезают.
 - `game/assets/models/*.glb` — модели из Blender. Скрипты в `blender/scripts/` (писал GPT-6.2 Astra через DeepSeek Harness),
   контракт имён и осей — `blender/ASSET_SPEC.md`. Превью — `blender/previews/`.
-- Звуки и голос агента: `python tools/audio/gen_audio.py` (голос — `tools/audio/gen_voice.ps1`, Microsoft Pavel).
+- Звуки и голос агента: `python tools/audio/gen_audio.py` (голос — `tools/audio/gen_voice.ps1`, Silero).
 - Реплики миссий 3–4 (Антон, Ильдар), звуки минигана и пистолета Ильдара: текст — `tools/audio/mission_lines.tsv`, голос —
   `tools/audio/gen_mission_voice.ps1`, обработка и `game/data/mission_lines.json` — `python tools/audio/gen_mission_audio.py`.
 - «Приказ 67»: `order_67.gd` (ход этапа), `light_saber.gd` (меч и приёмы), `saber_hud.gd`,
-  `dwarf_granny.gd` (карлики: создаются поэтажно, одновременно двигаются 50 ближайших, остальные стоят). Реплика агента и звуки меча —
-  `tools/audio/gen_order_voice.ps1` (текст в `order_line.txt`), затем `python tools/audio/gen_order_audio.py`.
+  `dwarf_granny.gd` (карлики: создаются поэтажно, одновременно двигаются 50 ближайших, остальные стоят). Реплика агента —
+  `agent_order67` в `mission_lines.tsv`, как в остальных звонках; звуки меча — `python tools/audio/gen_order_audio.py`.
 - Сюжетные этапы: `mission_altar.gd` (алтарь во дворе НГУ), `mission_dorm.gd` (общага №4), `mission_bar.gd` и
   `bar_set.gd` (бар Co.Mein: вход и подвал), `scooter.gd` (самокат), `drunk_fx.gd` + `drunk.gdshader` (опьянение), `minigun.gd`,
   `dialogue.gd` (реплики с субтитрами). Модели к ним — `blender/scripts/build_missions.py` (алтарь, билет, миниган,

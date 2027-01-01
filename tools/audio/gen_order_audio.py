@@ -1,10 +1,9 @@
 #!/usr/bin/env python
-"""Sounds of Order 67 in SUNC: the agent's line over the phone and the light sword.
+"""Sounds of Order 67 in SUNC: the light sword. The agent's line is in mission_lines.tsv with the others.
 
-Usage:  powershell -File tools/audio/gen_order_voice.ps1
-        python tools/audio/gen_order_audio.py            (everything)
+Usage:  python tools/audio/gen_order_audio.py            (everything)
         python tools/audio/gen_order_audio.py saber_cut  (only the named sounds)
-Writes game/assets/audio/voice/agent_order67.wav, saber_*.wav, force_choke.wav, neck_snap.wav.
+Writes game/assets/audio/saber_*.wav, force_choke.wav, neck_snap.wav.
 Deterministic; numpy + gen_audio.py helpers only.
 """
 import os
@@ -15,21 +14,9 @@ import numpy as np
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_audio as ga  # noqa: E402
-from gen_audio import SR, N, T, rngs, white, pnoise, lp, hp, bp, sine_f, sat, reverb, norm, fade, write_wav, read_wav  # noqa: E402
+from gen_audio import SR, N, T, rngs, white, pnoise, hp, bp, sine_f, sat, reverb, norm, fade, write_wav  # noqa: E402
 
 LOOPS = {"saber_hum_loop", "saber_spin_loop"}
-
-
-def agent_order67():
-    x, sr = read_wav(os.path.join(ga.TTS_DIR, "agent_order67.wav"))
-    voiced = np.flatnonzero(np.abs(x) > np.max(np.abs(x)) * 0.008)
-    x = x[max(0, voiced[0] - sr // 40):voiced[-1] + sr // 20]
-    n_out = int(len(x) * SR / sr * 1.08)      # the same pitch-down as the agent's first call
-    x = np.interp(np.linspace(0, len(x) - 1, n_out), np.arange(len(x)), x)
-    x = lp(x, 8000, 2)
-    x = x / (np.max(np.abs(x)) + 1e-9)
-    x = np.concatenate([np.zeros(N(0.35)), x, np.zeros(N(0.55))])
-    return norm(fade(ga.phone_fx(x, 667), 0.01, 0.06), -2.0)
 
 
 def plasma(f):
@@ -116,7 +103,7 @@ def neck_snap():
 
 
 SOUNDS = {
-    "voice/agent_order67": agent_order67, "saber_hum_loop": saber_hum_loop, "saber_spin_loop": saber_spin_loop,
+    "saber_hum_loop": saber_hum_loop, "saber_spin_loop": saber_spin_loop,
     "saber_on": saber_on, "saber_off": saber_off, "saber_cut": saber_cut, "force_choke": force_choke, "neck_snap": neck_snap,
     "saber_swing_1": lambda: saber_swing(1), "saber_swing_2": lambda: saber_swing(2), "saber_swing_3": lambda: saber_swing(3),
 }
@@ -127,7 +114,7 @@ def main():
         y = np.nan_to_num(SOUNDS[name]())
         if name in LOOPS:
             y = norm(y, -3.0)
-        elif not name.startswith("voice/"):
+        else:
             y = norm(fade(y, 0.002, 0.04), -1.5)
         write_wav(os.path.join(ga.OUT, name + ".wav"), y)
         print(f"{name:22s} {len(y) / SR:5.2f}s peak={np.max(np.abs(y)):.2f} rms={np.sqrt(np.mean(y ** 2)):.3f} seam={abs(y[0] - y[-1]):.3f}")

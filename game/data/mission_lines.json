@@ -244,5 +244,11 @@
     "text": "Я обязательно отомщу!",
     "file": "res://assets/audio/voice/final_vow.wav",
     "duration": 1.995
+  },
+  "agent_order67": {
+    "speaker": "agent",
+    "text": "Выполнить приказ 67.",
+    "file": "res://assets/audio/voice/agent_order67.wav",
+    "duration": 1.82
   }
 }
