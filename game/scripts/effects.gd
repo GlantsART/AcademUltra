@@ -325,7 +325,9 @@ static func ground_splat(pos: Vector3, size := 1.2) -> void:
 		at = hit.position
 	else:
 		at.y = 0.0
-	_place_splat(at, size, 1.2, _splat_textures.pick_random())
+	# an even floor needs no depth, and a deep stain by a wall would run up it in stripes
+	var map := Game.map as MapBuilder
+	_place_splat(at, size, 0.3 if map and map.indoors(at) else 1.2, _splat_textures.pick_random())
 
 
 ## The stream already hit the floor; use a shallow projection so it doesn't stain nearby legs.

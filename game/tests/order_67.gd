@@ -7,11 +7,12 @@ extends Node
 ## 2. Вынесли наружу до того, как он взял меч, — двери открыты, оружие при нём, всё начнётся заново.
 ## 3. После приказа ружья убраны, в каждом классе со второго этажа по одной обычной бабке, на первом никого.
 ## 4. Меч: ЛКМ рубит только перед собой и не сквозь стену, Q — бросок туда и обратно, E — удушение на область.
-## 5. Бабка просыпается, когда видит его; убиты все — двери открыты, на улице оружие и задача маршрута возвращаются.
+## 5. Карлики: по 15 на каждую обычную, убегают от игрока, гибнут от меча, на улице их не остаётся.
+## 6. Бабка просыпается, когда видит его; убиты все — двери открыты, на улице оружие и задача маршрута возвращаются.
 
 const TestExit := preload("res://tests/test_exit.gd")
 const Kit := preload("res://scripts/akadem/sunc_kit.gd")
-const MAX_TICKS := 12000
+const MAX_TICKS := 15000
 const St := Order67.St
 
 var _d: Director
@@ -228,7 +229,59 @@ func _run() -> void:
 	_check(squad.all(func(g): return not is_instance_valid(g) or not g.is_alive()), "удушение убивает")
 	_check(_o.saber.choke_ready() < 0.5, "удушение перезаряжается")
 
-	# 5: she wakes when she sees him; the rest sleep
+	# 5: the dwarfs of the third floor
+	_check(_o.dwarfs_total == rooms * 15, "карликов %d: по 15 на обычную бабку" % _o.dwarfs_total)
+	var r39: Dictionary
+	for r: Dictionary in _s.rooms:
+		if r.id == "3.9":
+			r39 = r
+	var cx: Transform3D = r39.xf
+	_place(Vector3(0, Kit.GROUND + 2 * Kit.RISE, 2.0), Vector3(0, 0, 40))
+	_check(await _until(func(): return _o._nests[2].is_empty(), 400), "карлики этажа на местах")
+	var counts := {}
+	var wrong := PackedStringArray()
+	var all: Array = _o.dwarfs[2] + _o.dwarfs[1] + _o.dwarfs[3]
+	for d: DwarfGranny in all:
+		counts[d.get_meta("room")] = counts.get(d.get_meta("room"), 0) + 1
+	for r: Dictionary in _s.rooms:
+		if r.numbered and r.level == 2 and counts.get(r.id, 0) != 15:
+			wrong.append("%s: %d" % [r.id, counts.get(r.id, 0)])
+	_check(wrong.is_empty(), "в каждом классе этажа ровно 15 %s" % wrong)
+	var running := func(): return all.filter(func(d): return is_instance_valid(d) and d.is_physics_processing()).size()
+	await _step(20)
+	_check(running.call() <= Order67.DWARFS_ACTIVE, "одновременно двигаются не больше %d (%d)" % [Order67.DWARFS_ACTIVE, running.call()])
+	var ours: Array = all.filter(func(d): return d.get_meta("room") == "3.9")
+	_place(cx * Vector3(r39.side * 3.0, 0.05, 1.6), cx * Vector3(0, 0, 4))
+	for g in _o.squad:
+		if g.get_meta("room") == "3.9":
+			g.queue_free()
+	var before := 0.0
+	for d in ours:
+		before += d.global_position.distance_to(_p.global_position) / ours.size()
+	await _step(150)
+	var after := 0.0
+	var outside := PackedStringArray()
+	for d in ours:
+		after += d.global_position.distance_to(_p.global_position) / ours.size()
+		if not _s.contains(d.global_position):
+			outside.append(str(_s.to_local(d.global_position)))
+	_check(ours.all(func(d): return d.state == Granny.S.FLEE), "увидели его — побежали все 15")
+	_check(after > before + 0.8 and outside.is_empty(), "карлики убегают: в среднем было %.1f м, стало %.1f м %s" % [before, after, outside])
+	# he goes deep into the room: they get out of the door behind his back or past him
+	_place(cx * Vector3(0, 0.05, 4.9), cx * Vector3(0, 0, 9))
+	await _step(300)
+	var left_room := ours.filter(func(d): return absf((cx.affine_inverse() * _s.to_local(d.global_position)).x) > 3.9).size()
+	_check(left_room >= 3, "зашёл вглубь — выбегают из класса (%d из 15)" % left_room)
+	_check(not _p.is_dead and ours.all(func(d): return d.is_alive()), "безобидны, сами не гибнут")
+	var victim: DwarfGranny = ours[0]
+	_place(_s.to_local(victim.global_position) + Vector3(0, 0.03, 1.1), _s.to_local(victim.global_position))
+	var killed := _o.dwarfs_killed
+	await _tap("fire")
+	await _step(20)
+	_check(_o.dwarfs_killed > killed, "меч рубит карликов, счёт идёт (%d)" % _o.dwarfs_killed)
+	_check(Game.hud._obj_sub.text.contains("Карликов убито"), "HUD: " + Game.hud._obj_sub.text.replace("\n", " / "))
+
+	# 6: she wakes when she sees him; the rest sleep
 	var g32: Granny = null
 	var room: Dictionary
 	for r: Dictionary in _s.rooms:
@@ -262,6 +315,7 @@ func _run() -> void:
 	Input.action_release("move_forward")
 	await _step(5)
 	_check(_o.is_done() and not _p.sword_only and _p.weapons.visible and not is_instance_valid(_o.saber), "на улице ружья вернулись, меча нет")
+	_check(_d.alive_count() == 0, "живых бабок в здании не осталось")
 	_check(Game.hud._obj_text.text == objective and _d._marker.visible, "маршрут продолжается с той же задачи")
 	_place(Vector3(20, 0.2, Kit.DOOR_Z), Vector3(0, 0, Kit.DOOR_Z))
 	Input.action_press("move_forward", 0.9)

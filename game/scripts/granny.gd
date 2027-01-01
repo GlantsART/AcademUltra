@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, CHOKED }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, CHOKED, FLEE }
 
 const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
 const LIMB_HP := 30.0
@@ -50,6 +50,7 @@ var windup_time := 0.32       # the crouch before the leap: the player's warning
 var leap_reach := KILL_RADIUS + 0.35   # how close the flying granny must pass to take him
 var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
+var size := 1.0               # DwarfGranny is smaller
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
 var lost := {}           # part name -> true
@@ -398,8 +399,12 @@ func choke(time: float) -> void:
 	_choke_time = time
 	_choke_y = global_position.y + CHOKE_LIFT
 	_scream_t = time + 1.0
-	Audio.play_at(Audio.pick("granny_blind", 3), global_position, -2.0, 0.25)
+	_say(Audio.pick("granny_blind", 3), -2.0, 0.25)
 	set_physics_process(true)
+
+
+func _say(sound: String, volume_db := 0.0, pitch_var := 0.08) -> void:
+	Audio.play_at(sound, global_position, volume_db, pitch_var)
 
 
 func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
@@ -415,8 +420,8 @@ func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
 		h.queue_free()
 	hitboxes.clear()
 	if not quiet:
-		Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
-		Effects.ground_splat(global_position, 2.2)
+		_say(Audio.pick("granny_death", 2), -2.0)
+		Effects.ground_splat(global_position, 2.2 * size)
 	Game.add_kill()
 	if Game.director:
 		Game.director.on_granny_killed(self)
@@ -532,7 +537,7 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector3.UP * clampf((_choke_y - global_position.y) * 6.0, -3.0, 3.0)
 			hspeed = 4.0   # her legs kick
 			if _state_t > _choke_time:
-				Audio.play_at("neck_snap", global_position + Vector3.UP * 1.4, 2.0)
+				Audio.play_at("neck_snap", global_position + Vector3.UP * 1.4 * size, 2.0 if size == 1.0 else -8.0)
 				_die(-global_basis.z, false)
 	if not is_on_floor() and state != S.CHOKED:
 		velocity.y -= 20.0 * delta
@@ -738,7 +743,7 @@ func _separation() -> Vector3:
 	if Game.director == null:
 		return push
 	for o in Game.director.nearby_grannies(global_position, SEP_RADIUS):
-		if o == self:
+		if o == self or o.size < size:   # she wades through the small ones
 			continue
 		var d: Vector3 = global_position - o.global_position
 		d.y = 0.0
@@ -880,7 +885,7 @@ func _animate(delta: float, hspeed: float) -> void:
 			var reach := -1.4 - 0.4 * sin(_phase * 2.0 + sgn) * run
 			if state == S.WINDUP:
 				reach = -2.6
-			elif state == S.LEAP:
+			elif state == S.LEAP or state == S.FLEE:
 				reach = -2.9
 			elif legs == 0:
 				reach = -2.2 + sin(_phase * 1.5 + sgn) * 0.8
@@ -932,7 +937,7 @@ func _process_dead(delta: float) -> void:
 		if _state_t > 0.8:
 			state = S.DEAD
 			_state_t = 0.0
-			Effects.ground_splat(global_position + global_basis.z * 0.6 * _flinch_dir, 2.0)
+			Effects.ground_splat(global_position + global_basis.z * 0.6 * size * _flinch_dir, 2.0 * size)
 			if delta == 1.0 / 60.0:
 				# The corpse is stationary for 1080 physics ticks. A physics timer
 				# pauses with the scene and counts this tick as its first step.

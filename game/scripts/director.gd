@@ -956,8 +956,10 @@ func _visible_from_player(p: Vector3) -> bool:
 	return space.intersect_ray(q).is_empty()
 
 
-func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> Granny:
-	var g := Granny.new()
+## g: a body of another class to put in (DwarfGranny).
+func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE, g: Granny = null) -> Granny:
+	if g == null:
+		g = Granny.new()
 	g.setup(variant if variant > 0 else randi_range(1, 3), player)
 	if g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
 		g.model = _models[g.variant - 1].pop_back()

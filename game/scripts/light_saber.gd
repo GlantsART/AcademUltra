@@ -41,6 +41,7 @@ enum Fly { NONE, OUT, BACK }
 
 var player: Player
 var kills := 0
+var _cut_ms := 0               # the last cut heard: a dozen at once sound as one
 var _sword: Node3D             # in his hand
 var _hand: Node3D
 var _arm: Node3D
@@ -299,12 +300,14 @@ func _cut_arc() -> void:
 
 
 func _kill(g: Granny, dir: Vector3, neck: bool) -> void:
-	var at := g.global_position + Vector3.UP * (1.35 if neck else 0.95)
+	var at := g.global_position + Vector3.UP * (1.35 if neck else 0.95) * g.size
 	kills += 1
 	g.cut(dir, neck)
 	Effects.sparks(at, -dir)
-	Audio.play_at("saber_cut", at, 1.0)
-	player.add_trauma(0.16)
+	if Time.get_ticks_msec() - _cut_ms > 60:
+		_cut_ms = Time.get_ticks_msec()
+		Audio.play_at("saber_cut", at, 1.0)
+	player.add_trauma(0.16 if g.size == 1.0 else 0.03)
 	if Game.hud:
 		Game.hud.hit_marker()
 
@@ -424,7 +427,7 @@ func _choke() -> void:
 		to.y = 0.0
 		if (to.length() > 0.8 and to.normalized().dot(fwd) < CHOKE_COS) or not _clear(eye, g.global_position + Vector3.UP * 1.1):
 			continue
-		g.choke(CHOKE_TIME)
+		g.choke(CHOKE_TIME + (0.0 if g.size == 1.0 else randf() * 0.25))   # the small ones drop one after another
 		kills += 1
 		caught += 1
 	_choke_t = 0.0

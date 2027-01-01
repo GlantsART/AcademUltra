@@ -2,8 +2,9 @@ class_name Order67
 extends Node3D
 ## SUNC locks him in. He walks into the hall, the glass doors slam shut behind him, the agent calls: "Выполнить
 ## приказ 67". From then on the guns are away: all he has is the blue light sword lying on the reception desk
-## (LightSaber). One ordinary granny stands in every numbered classroom from the second floor up. When the last one
-## is dead the doors open, and outside he gets his guns back.
+## (LightSaber). One ordinary granny stands in every numbered classroom from the second floor up, with fifteen dwarfs
+## round her that run away from him (DwarfGranny). When the last ordinary one is dead the doors open, and outside he
+## gets his guns back. The dwarfs are only counted: nobody has to hunt hundreds of them down.
 ## Not a route point: it starts on the route whenever he comes in between the fights, once a game. The director calls
 ## tick() first and does nothing else on the route while it returns true (no street grannies, no arrow, no stage).
 
@@ -19,6 +20,10 @@ const WAKE_R := 10.0           # she notices him this close, if she sees him
 const NOTICE := 0.4            # s before she charges: he has only just come in...
 const LEAP_WAIT := 1.0         # ...and no leap in the first second after that
 const LEVELS := 5
+const DWARFS := 15            # to one ordinary granny
+const DWARFS_ACTIVE := 50     # the nearest ones move, the others stand still: each costs physics
+const DWARF_R := 16.0         # no further than this
+const DWARFS_A_FRAME := 4     # built at once on his own floor (0.25 ms each), one a frame on the next
 
 enum St { WAIT, LOCK, RING, CALL, TAKE, HUNT, CLEARED, DONE }
 
@@ -26,6 +31,11 @@ var director: Director
 var state := St.WAIT
 var total := 0
 var squad: Array[Granny] = []  # those of the order, alive
+var dwarfs: Array = [[], [], [], [], []]   # alive, by the floor they are on
+var dwarfs_total := 0
+var dwarfs_killed := 0
+var _nests: Array = [[], [], [], [], []]   # by floor: rooms whose dwarfs are not all there yet
+var _here := 0                 # his floor
 var saber: LightSaber
 var _sunc: Node3D
 var _entry: Area3D
@@ -103,6 +113,9 @@ func tick(delta: float) -> bool:
 		return false
 	_t += delta
 	_spawn_next()
+	if state >= St.TAKE and inside:
+		_floor(_level(at.y))
+		_hatch()
 	match state:
 		St.LOCK:
 			if _t > LOCK_TIME:
@@ -124,6 +137,10 @@ func tick(delta: float) -> bool:
 			_hunt(delta, inside, at)
 		St.CLEARED:
 			_arrow(_sunc.to_global(Vector3(Kit.HALF + 3.0, 0, Kit.DOOR_Z)))
+			_watch_t -= delta
+			if _watch_t <= 0.0:
+				_watch_t = 0.1
+				_herd(p.global_position)
 			if not inside:
 				_finish()
 				return false
@@ -194,6 +211,10 @@ func _answer() -> void:
 		if r.numbered and r.level >= 1:
 			_queue.append(r)
 	total = _queue.size()
+	dwarfs_total = total * DWARFS
+	dwarfs_killed = 0
+	for l in LEVELS:
+		_nests[l] = _queue.filter(func(r): return r.level == l).map(func(r): return {"room": r, "pack": [] as Array[DwarfGranny], "tries": 0})
 
 
 func _order_given() -> void:
@@ -238,6 +259,108 @@ func _spawn_next() -> void:
 	squad.append(g)
 
 
+## His floor has changed: the dwarfs of the others are neither drawn nor moved.
+func _floor(level: int) -> void:
+	if level == _here:
+		return
+	for l in [_here, level]:
+		for d: DwarfGranny in dwarfs[l]:
+			if is_instance_valid(d):
+				d.visible = l == level
+				if l != level and d.state != Granny.S.CHOKED:
+					d.set_physics_process(false)
+	_here = level
+
+
+## The dwarfs of his floor, the nearest rooms first, then ahead of time those of the next one up.
+func _hatch() -> void:
+	var level := _here
+	var n := DWARFS_A_FRAME
+	while level < LEVELS and _nests[level].is_empty():
+		level += 1
+		n = 1
+	if level >= LEVELS:
+		return
+	var pp := _sunc.to_local(director.player.global_position)
+	var best: Dictionary = {}
+	var best_d := INF
+	for nest: Dictionary in _nests[level]:
+		var d := _flat((nest.room.xf as Transform3D) * Vector3(0, 0, 3.8), pp) - (100.0 if nest.pack else 0.0)   # one begun is finished
+		if d < best_d:
+			best_d = d
+			best = nest
+	for i in n:
+		_hatch_one(best, level)
+		if best.pack.size() >= DWARFS or best.tries > 400:
+			_nests[level].erase(best)
+			return
+
+
+func _hatch_one(nest: Dictionary, level: int) -> void:
+	var xf: Transform3D = _sunc.global_transform * (nest.room.xf as Transform3D)
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsShapeQueryParameters3D.new()
+	var body := CapsuleShape3D.new()
+	body.radius = DwarfGranny.RADIUS + 0.04
+	body.height = DwarfGranny.HEIGHT
+	q.shape = body
+	q.collision_mask = Game.LAYER_WORLD
+	while nest.tries < 400:
+		nest.tries += 1
+		var pos := xf * Vector3(randf_range(-3.5, 3.5), 0.06, randf_range(0.6, 7.3))
+		if nest.pack.any(func(d): return is_instance_valid(d) and _flat(d.global_position, pos) < 0.5):
+			continue
+		q.transform.origin = pos + Vector3.UP * (DwarfGranny.HEIGHT * 0.5 + 0.04)
+		if not space.intersect_shape(q, 1).is_empty():
+			continue   # a desk
+		var d := director.spawn_granny(pos, 0, Granny.S.WANDER, DwarfGranny.new()) as DwarfGranny
+		d.pack = nest.pack
+		d.visible = level == _here
+		d.set_physics_process(false)
+		d.set_meta("room", nest.room.id)
+		d.killed.connect(func(): dwarfs_killed += 1)
+		nest.pack.append(d)
+		dwarfs[level].append(d)
+		return
+
+
+## Every 0.1 s: which of the dwarfs on his floor move, and who has run to another floor.
+func _herd(pp: Vector3) -> void:
+	var near := []
+	var stay := []
+	for d in dwarfs[_here]:
+		if not is_instance_valid(d) or not d.is_alive():
+			continue
+		var level := _level(d.global_position.y - _sunc.global_position.y)
+		if level != _here:
+			dwarfs[level].append(d)
+			d.visible = false
+			if d.state != Granny.S.CHOKED:
+				d.set_physics_process(false)
+			continue
+		stay.append(d)
+		var dist := _flat(d.global_position, pp)
+		if d.state == Granny.S.CHOKED:
+			continue
+		if dist < DWARF_R or d.state == Granny.S.FLEE:
+			near.append([dist, d])
+		else:
+			d.set_physics_process(false)
+	dwarfs[_here] = stay
+	near.sort_custom(func(a, b): return a[0] < b[0])
+	for i in near.size():
+		near[i][1].set_physics_process(i < DWARFS_ACTIVE)
+
+
+func _remove_dwarfs() -> void:
+	for l in LEVELS:
+		for d in dwarfs[l]:
+			if is_instance_valid(d) and d.is_alive():
+				d.queue_free()
+		dwarfs[l] = []
+		_nests[l] = []
+
+
 func _level(y: float) -> int:
 	return clampi(floori((y - Kit.GROUND + 0.9) / Kit.RISE), 0, LEVELS - 1)
 
@@ -261,7 +384,8 @@ func _hunt(delta: float, inside: bool, at: Vector3) -> void:
 		return
 	_watch_t = 0.1
 	var pp := director.player.global_position
-	var here := _level(pp.y - _sunc.global_position.y)
+	var here := _here
+	_herd(pp)
 	var left: Array[int] = [0, 0, 0, 0, 0]
 	var nearest: Granny = null
 	for g in squad:
@@ -280,6 +404,7 @@ func _hunt(delta: float, inside: bool, at: Vector3) -> void:
 		# the flight up starts on one side of the stairwell, the flight down on the other
 		_goal = _sunc.to_global(Vector3(-2.5, 0, Kit.DOOR_Z + (1.45 if goal > here else -1.45)))
 	_arrow(_goal)
+	sub += "\nКарликов убито: %d из %d" % [dwarfs_killed, dwarfs_total]
 	Game.hud.set_objective_sub(sub)
 
 
@@ -319,12 +444,13 @@ func _cleared() -> void:
 	Audio.play("hint", -2.0, 0.0)
 	Game.hud.flash_message("ПРИКАЗ 67 ВЫПОЛНЕН", 3.5)
 	Game.hud.set_objective("Двери открыты. Выйди из СУНЦ")
-	Game.hud.set_objective_sub("")
+	Game.hud.set_objective_sub("Карликов убито: %d из %d" % [dwarfs_killed, dwarfs_total])
 
 
 func _finish() -> void:
 	_go(St.DONE)
 	Audio.play("saber_off", -2.0, 0.0)
+	_remove_dwarfs()   # the street's fights end when nobody is left alive
 	_give_back()
 	director._save_route()
 
@@ -336,6 +462,7 @@ func _reset() -> void:
 		if is_instance_valid(g):
 			g.queue_free()
 	squad.clear()
+	_remove_dwarfs()
 	_shut(false)
 	Game.hud.hide_phone()
 	Audio.play_music("music_combat_loop", true, -11.0)

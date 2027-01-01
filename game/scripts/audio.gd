@@ -84,7 +84,7 @@ func play(sound: String, volume_db := 0.0, pitch_var := 0.06) -> void:
 	p.play()
 
 
-func play_at(sound: String, pos: Vector3, volume_db := 0.0, pitch_var := 0.08) -> void:
+func play_at(sound: String, pos: Vector3, volume_db := 0.0, pitch_var := 0.08, pitch := 1.0) -> void:
 	var s := get_stream(sound)
 	if s == null:
 		return
@@ -93,7 +93,7 @@ func play_at(sound: String, pos: Vector3, volume_db := 0.0, pitch_var := 0.08) -
 	p.stream = s
 	p.global_position = pos
 	p.volume_db = volume_db
-	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
+	p.pitch_scale = pitch * (1.0 + randf_range(-pitch_var, pitch_var))
 	p.play()
 
 
