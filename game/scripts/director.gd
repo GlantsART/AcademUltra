@@ -279,7 +279,8 @@ func _process(delta: float) -> void:
 
 func _update_mutter() -> void:
 	if _mutter:
-		var alive := alive_count()
+		# the hundreds standing in SUNC's other classrooms are not heard
+		var alive := order.awake if order and order.is_running() else alive_count()
 		_mutter.volume_db = lerpf(_mutter.volume_db, -40.0 + clampf(alive / 30.0, 0.0, 1.0) * 26.0 if alive > 0 else -80.0, 0.02)
 
 

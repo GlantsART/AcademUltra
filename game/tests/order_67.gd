@@ -12,7 +12,7 @@ extends Node
 
 const TestExit := preload("res://tests/test_exit.gd")
 const Kit := preload("res://scripts/akadem/sunc_kit.gd")
-const MAX_TICKS := 15000
+const MAX_TICKS := 18000
 const St := Order67.St
 
 var _d: Director
@@ -276,10 +276,54 @@ func _run() -> void:
 	var victim: DwarfGranny = ours[0]
 	_place(_s.to_local(victim.global_position) + Vector3(0, 0.03, 1.1), _s.to_local(victim.global_position))
 	var killed := _o.dwarfs_killed
+	var kills := Game.kills
 	await _tap("fire")
 	await _step(20)
 	_check(_o.dwarfs_killed > killed, "меч рубит карликов, счёт идёт (%d)" % _o.dwarfs_killed)
 	_check(Game.hud._obj_sub.text.contains("Карликов убито"), "HUD: " + Game.hud._obj_sub.text.replace("\n", " / "))
+	_check(Game.kills == kills, "в общий счёт убийств карлики не входят")
+
+	# down the stairs in front of his eyes
+	var y2 := Kit.GROUND + 2 * Kit.RISE
+	_place(Vector3(-1.6, y2, Kit.DOOR_Z - 1.45), Vector3(-7, 0, Kit.DOOR_Z - 1.45))
+	await _step(5)
+	var runner: DwarfGranny = _o.dwarfs[2].filter(func(d): return is_instance_valid(d) and d.is_alive() and d.get_meta("room") != "3.9")[0]
+	runner.pack = []
+	runner.global_position = _s.to_global(Vector3(-3.0, y2, Kit.DOOR_Z - 1.45))
+	runner.velocity = Vector3.ZERO
+	runner.flee()
+	var lowest := y2
+	var hidden := 0
+	for i in 240:
+		await _step()
+		var local := _s.to_local(runner.global_position)
+		if Order67._in_stairwell(local):
+			lowest = minf(lowest, local.y)
+			hidden += int(not runner.visible)
+	_check(lowest < y2 - 1.2 and hidden == 0, "убегает по лестнице вниз и не исчезает (спустился на %.1f м)" % (y2 - lowest))
+	_place(Vector3(-5.0, y2 - 1.0, Kit.DOOR_Z - 1.45), Vector3(0, 0, Kit.DOOR_Z - 1.45))
+	await _step(3)
+	_check(_o._shown == [1, 2] and _o.dwarfs[1].all(func(d): return not is_instance_valid(d) or d.visible)
+		and _o.dwarfs[2].all(func(d): return not is_instance_valid(d) or d.visible), "с лестницы видны оба этажа")
+
+	# choked, dead and freed while he is on another floor: the floor must live on when he comes back
+	_place(Vector3(0, y2, 20), Vector3(0, 0, 40))
+	await _step(10)
+	var last: DwarfGranny = _o.dwarfs[2].filter(func(d): return is_instance_valid(d) and d.is_alive())[0]
+	last.choke(0.5)
+	_place(Vector3(0, y2 - Kit.RISE, 9), Vector3(0, 0, 40))
+	var last_id := last.get_instance_id()
+	_check(await _until(func(): return not is_instance_id_valid(last_id), 1500), "труп на покинутом этаже исчез")
+	var r311: Dictionary = _s.rooms.filter(func(r): return r.id == "3.11")[0]
+	var g311: Granny = _o.squad.filter(func(g): return g.get_meta("room") == "3.11")[0]
+	_place((r311.xf as Transform3D) * Vector3(r311.side * 3.0, 0.05, 1.6), (r311.xf as Transform3D) * Vector3(-r311.side * 2.6, 0, 1.7))
+	await _step(12)
+	_check(_o._here == 2 and _o.dwarfs[2].size() > 100 and _o.dwarfs[2].all(func(d): return is_instance_valid(d) and d.visible),
+		"вернулся на этаж — карлики на месте")
+	_check(await _until(func(): return g311.state != Granny.S.WANDER, 60), "и обычная бабка просыпается")
+	_check(_o.awake > 0 and _o.awake < 120, "шум толпы — только от проснувшихся (%d из %d)" % [_o.awake, _d.alive_count()])
+	_o._nests[4].push_front({"room": r311, "pack": [] as Array[DwarfGranny], "tries": Order67.TRIES})
+	_check(await _until(func(): return _o._nests.all(func(n): return n.is_empty()), 600), "класс, где не хватило места, не держит очередь")
 
 	# 6: she wakes when she sees him; the rest sleep
 	var g32: Granny = null

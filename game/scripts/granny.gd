@@ -422,7 +422,8 @@ func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
 	if not quiet:
 		_say(Audio.pick("granny_death", 2), -2.0)
 		Effects.ground_splat(global_position, 2.2 * size)
-	Game.add_kill()
+	if size == 1.0:
+		Game.add_kill()   # dwarfs have a count of their own (Order67)
 	if Game.director:
 		Game.director.on_granny_killed(self)
 	_flinch_dir = 1.0 if dir.dot(global_basis.z) > 0.0 else -1.0

@@ -9,6 +9,7 @@ extends Node3D
 ## tick() first and does nothing else on the route while it returns true (no street grannies, no arrow, no stage).
 
 const Kit := preload("res://scripts/akadem/sunc_kit.gd")
+const Structure := preload("res://scripts/akadem/sunc_structure.gd")
 const LINE := "Выполнить приказ 67."
 const VOICE := "voice/agent_order67"
 const HALL_X := 7.3            # past the glass air lock: the doors can close without touching him
@@ -23,6 +24,7 @@ const LEVELS := 5
 const DWARFS := 15            # to one ordinary granny
 const DWARFS_ACTIVE := 50     # the nearest ones move, the others stand still: each costs physics
 const DWARF_R := 16.0         # no further than this
+const TRIES := 400            # random places tried in a room: then it has as many as fit
 const DWARFS_A_FRAME := 4     # built at once on his own floor (0.25 ms each), one a frame on the next
 
 enum St { WAIT, LOCK, RING, CALL, TAKE, HUNT, CLEARED, DONE }
@@ -36,6 +38,9 @@ var dwarfs_total := 0
 var dwarfs_killed := 0
 var _nests: Array = [[], [], [], [], []]   # by floor: rooms whose dwarfs are not all there yet
 var _here := 0                 # his floor
+var _shown: Array[int] = [0]   # the floors whose dwarfs are drawn and moved
+var _moved := []               # [dwarf, her new floor], within _herd
+var awake := 0                 # those after him or running from him: the mutter of the crowd
 var saber: LightSaber
 var _sunc: Node3D
 var _entry: Area3D
@@ -89,6 +94,10 @@ func is_done() -> bool:
 	return state == St.DONE
 
 
+func is_running() -> bool:
+	return state != St.WAIT and state != St.DONE
+
+
 ## Done before (a saved game): the school is just a school, the desk is empty.
 func skip() -> void:
 	state = St.DONE
@@ -114,7 +123,7 @@ func tick(delta: float) -> bool:
 	_t += delta
 	_spawn_next()
 	if state >= St.TAKE and inside:
-		_floor(_level(at.y))
+		_look_round(at)
 		_hatch()
 	match state:
 		St.LOCK:
@@ -177,6 +186,7 @@ static func _flat(a: Vector3, b: Vector3) -> float:
 
 func _lock_in() -> void:
 	_go(St.LOCK)
+	awake = 0
 	director.player.dismount()
 	_ui = {"text": Game.hud._obj_text.text, "sub": Game.hud._obj_sub.text, "marker": director._marker.visible}
 	director._marker.visible = false
@@ -259,17 +269,30 @@ func _spawn_next() -> void:
 	squad.append(g)
 
 
-## His floor has changed: the dwarfs of the others are neither drawn nor moved.
-func _floor(level: int) -> void:
-	if level == _here:
+## Where he is now: his floor, and the floors whose dwarfs are drawn and moved (on the stairs he sees two).
+func _look_round(at: Vector3) -> void:
+	_here = _level(at.y)
+	var shown: Array[int] = [_here]
+	if _in_stairwell(at):
+		var low := clampi(floori((at.y - Kit.GROUND + 0.1) / Kit.RISE), 0, LEVELS - 2)
+		shown = [low, low + 1]
+	if shown == _shown:
 		return
-	for l in [_here, level]:
-		for d: DwarfGranny in dwarfs[l]:
-			if is_instance_valid(d):
-				d.visible = l == level
-				if l != level and d.state != Granny.S.CHOKED:
-					d.set_physics_process(false)
-	_here = level
+	for l in LEVELS:
+		if (l in shown) == (l in _shown):
+			continue
+		# those choked or cut down after he left the floor are long gone: freed bodies must not stay in the list
+		dwarfs[l] = dwarfs[l].filter(func(d): return is_instance_valid(d) and d.is_alive())
+		for d in dwarfs[l]:
+			if d.state != Granny.S.CHOKED:
+				d.visible = l in shown
+				d.set_physics_process(false)   # _herd wakes those close to him
+	_shown = shown
+
+
+## at: in the school's frame. Nothing but the two flights and the half landings is there.
+static func _in_stairwell(at: Vector3) -> bool:
+	return at.x < Structure.FRONT and absf(at.z - Kit.DOOR_Z) < Structure.WIDTH
 
 
 ## The dwarfs of his floor, the nearest rooms first, then ahead of time those of the next one up.
@@ -291,7 +314,7 @@ func _hatch() -> void:
 			best = nest
 	for i in n:
 		_hatch_one(best, level)
-		if best.pack.size() >= DWARFS or best.tries > 400:
+		if best.pack.size() >= DWARFS or best.tries >= TRIES:
 			_nests[level].erase(best)
 			return
 
@@ -305,7 +328,7 @@ func _hatch_one(nest: Dictionary, level: int) -> void:
 	body.height = DwarfGranny.HEIGHT
 	q.shape = body
 	q.collision_mask = Game.LAYER_WORLD
-	while nest.tries < 400:
+	while nest.tries < TRIES:
 		nest.tries += 1
 		var pos := xf * Vector3(randf_range(-3.5, 3.5), 0.06, randf_range(0.6, 7.3))
 		if nest.pack.any(func(d): return is_instance_valid(d) and _flat(d.global_position, pos) < 0.5):
@@ -315,7 +338,7 @@ func _hatch_one(nest: Dictionary, level: int) -> void:
 			continue   # a desk
 		var d := director.spawn_granny(pos, 0, Granny.S.WANDER, DwarfGranny.new()) as DwarfGranny
 		d.pack = nest.pack
-		d.visible = level == _here
+		d.visible = level in _shown
 		d.set_physics_process(false)
 		d.set_meta("room", nest.room.id)
 		d.killed.connect(func(): dwarfs_killed += 1)
@@ -324,29 +347,39 @@ func _hatch_one(nest: Dictionary, level: int) -> void:
 		return
 
 
-## Every 0.1 s: which of the dwarfs on his floor move, and who has run to another floor.
+## Every 0.1 s: which of the dwarfs round him move, and who has run to another floor.
 func _herd(pp: Vector3) -> void:
 	var near := []
-	var stay := []
-	for d in dwarfs[_here]:
-		if not is_instance_valid(d) or not d.is_alive():
-			continue
-		var level := _level(d.global_position.y - _sunc.global_position.y)
-		if level != _here:
-			dwarfs[level].append(d)
-			d.visible = false
-			if d.state != Granny.S.CHOKED:
+	awake = 0
+	for l in _shown:
+		var stay := []
+		for d in dwarfs[l]:
+			if not is_instance_valid(d) or not d.is_alive():
+				continue
+			# on the stairs she still belongs to the floor she has left: he may be looking at her
+			var at := _sunc.to_local(d.global_position)
+			var level: int = l if _in_stairwell(at) else _level(at.y)
+			if level != l:
+				_moved.append([d, level])
+			else:
+				stay.append(d)
+			if d.state == Granny.S.CHOKED:
+				continue
+			if not level in _shown:
+				d.visible = false
 				d.set_physics_process(false)
-			continue
-		stay.append(d)
-		var dist := _flat(d.global_position, pp)
-		if d.state == Granny.S.CHOKED:
-			continue
-		if dist < DWARF_R or d.state == Granny.S.FLEE:
-			near.append([dist, d])
-		else:
-			d.set_physics_process(false)
-	dwarfs[_here] = stay
+				continue
+			if d.state == Granny.S.FLEE:
+				awake += 1
+			var dist := _flat(d.global_position, pp)
+			if dist < DWARF_R or d.state == Granny.S.FLEE:
+				near.append([dist, d])
+			else:
+				d.set_physics_process(false)
+		dwarfs[l] = stay
+	for m in _moved:
+		dwarfs[m[1]].append(m[0])
+	_moved.clear()
 	near.sort_custom(func(a, b): return a[0] < b[0])
 	for i in near.size():
 		near[i][1].set_physics_process(i < DWARFS_ACTIVE)
@@ -392,6 +425,8 @@ func _hunt(delta: float, inside: bool, at: Vector3) -> void:
 		var level := _level(g.global_position.y - _sunc.global_position.y)
 		left[level] += 1
 		_wake(g, pp, level == here)
+		if g.state != Granny.S.WANDER:
+			awake += 1
 		if level == here and (nearest == null or _flat(g.global_position, pp) < _flat(nearest.global_position, pp)):
 			nearest = g
 	var sub := "Осталось бабок: %d" % (squad.size() + _queue.size())
