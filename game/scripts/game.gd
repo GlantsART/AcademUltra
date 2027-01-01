@@ -58,6 +58,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if _test_launch:
 		OS.add_logger(load("res://tests/error_watch.gd").new())
+		AudioServer.set_bus_mute(0, true)   # a test with a window makes no noise; the sounds play on, only unheard
 	var args := OS.get_cmdline_user_args()
 	for arg in args:
 		if arg.begins_with("--difficulty="):

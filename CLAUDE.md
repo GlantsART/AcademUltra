@@ -25,6 +25,7 @@ Godot 4.7.2 (GDScript, Forward+), проект игры — в `game/`. Линт
 ## Тесты
 
 - Сначала отдельная папка данных, иначе тест может затереть сохранение и достижения игрока: `$env:APPDATA = "$env:TEMP\academ_test"; mkdir $env:APPDATA -Force`. `achievements`, `controls`, `tutorial`, `dev_mode`, `review_fixes` в настоящей папке не запускаются (код 97).
+- Тесты беззвучны и с окном: `game.gd` глушит шину `Master` при запуске сцены или скрипта из `res://tests/`.
 - Один тест: `godot --headless --fixed-fps 60 --path game res://tests/<имя>.tscn`. Режимы — в первых строках его `.gd`, список команд — в README, «Отладочные запуски». Код выхода 0 — прошёл.
 - Без `--fixed-fps` запускать `dev_mode`, `difficulty`, `playthrough`, `movement_regression`, `duel_pose`; `missions_ngu_dorm` и `checkpoints.gd` — с `--max-fps 120`. Навигация собирается в реальном времени (~2 с), при ускоренном времени тест её не дожидается.
 - `ending_sequence` требует режим: `-- --escape-win`, `--timeout-loss`, `--foot-loss` или `--foot-win`. `combat_smoke`, `inspect`, `marks` запускать с `-- --skipintro`. `mission_duel` (`--lose`, `--blind`), `mission_rage` (`--throw`), `cheese_drone` (`--case=`), `difficulty` (`--screen`, `--difficulty=`) за один запуск проверяют только один вариант.

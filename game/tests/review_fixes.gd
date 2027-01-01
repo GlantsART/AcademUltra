@@ -47,6 +47,7 @@ func run() -> void:
 		await get_tree().process_frame
 	d.skip_intro()
 	await phys(10)
+	check(AudioServer.is_bus_mute(0), "a test is silent")
 	await minigun()
 	await paused()
 	await bar()
