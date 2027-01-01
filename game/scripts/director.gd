@@ -43,7 +43,7 @@ const MARK_ARROW_HEIGHT := 3.0   # over the roof of the Niva
 const MARK_SCALE := 1.5          # a mark of the drive is wider, its arrow is read at speed
 # the ride along улица Ильича (route points with "ride"): grannies wait by the road ahead and pounce
 const RIDE_CAP := 6              # alive at once
-const RIDE_WAVE := Vector2(1.3, 2.2)   # seconds between them
+const RIDE_WAVE := Vector2(2.3, 3.6)   # seconds between them: every one reaches him unless he dodges
 const RIDE_AHEAD := Vector2(38.0, 62.0)   # ahead of him at ~16 m/s: 2.5-4 s to reach them
 const RIDE_SIDE := Vector2(7.0, 16.0)     # off his line: they come at him from the side
 const RIDE_LEASH := 45.0

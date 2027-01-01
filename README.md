@@ -335,8 +335,9 @@ OpenStreetMap. Расстояния сжаты ×0.8, дома — ×0.9 вок�
   отпускает за ~26 с волнами. У входа стоит жёлтый электросамокат (E). На нём сначала к перекрёстку улицы Ильича,
   потом ~740 м по Ильича к Дому учёных. По пути бабки поджидают сбоку от дороги впереди (у подъездов,
   лавочек, там, откуда к дороге нет забора) и выбегают наперерез — поперёк дороги к точке, где их встретит
-  самокат; отставшие сзади дальше 28 м исчезают. Прыгают с упреждением. Перед прыжком у бабки 0,5 с замаха и звук прыжка, прыжок летит по прямой: можно отвернуть,
-  притормозить или увернуться рывком (Shift).
+  самокат; отставшие сзади дальше 28 м исчезают. Прыгают туда, где самокат окажется
+  через 0,5 с: считают по среднему направлению езды, поэтому мелкое виляние рулём не спасает. Перед прыжком у бабки 0,5 с
+  замаха и звук прыжка, прыжок летит по прямой: можно по-настоящему отвернуть или увернуться рывком (Shift).
   У Дома учёных Антон спрыгивает с самоката к засаде. Баланс — константы в начале `mission_bar.gd`,
   `player.gd` (`RIDE_*`, `SOBER_WAVE`) и `director.gd` (`RIDE_*`). Звуки бара и самоката —
   `python tools/audio/gen_bar_audio.py`.
@@ -433,6 +434,7 @@ godot --headless --fixed-fps 60 --path game res://tests/controls.tscn           
 godot --headless --fixed-fps 60 --path game res://tests/tutorial.tscn                   # подсказки обучения, снимки так же
 godot --headless --fixed-fps 60 --path game res://tests/casual_help.tscn                # подсказки «Казуала»
 godot --headless --fixed-fps 60 --path game res://tests/altar_passages.tscn             # засада у алтаря: бабки из проходов
+godot --headless --fixed-fps 60 --path game res://tests/scooter_leap.tscn               # прыжок бабки на самокат: езда прямо, виляние, рывок, поворот
 godot --headless --fixed-fps 60 --path game res://tests/building_collision.tscn
 godot --headless --fixed-fps 60 --path game res://tests/plot_border.tscn
 godot --headless --fixed-fps 60 --path game res://tests/review_fixes.tscn               # мелкие исправления: рейды, пауза, миниган, толпа

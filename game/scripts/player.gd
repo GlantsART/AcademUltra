@@ -76,6 +76,7 @@ const RIDE_TURN := Vector2(2.4, 1.6)   # rad/s at a crawl and at full speed
 const SWERVE_SPEED := 12.0     # Shift on the scooter: a jink sideways (steer side, else away from the nearest granny)
 const SWERVE_DECAY := 30.0     # m/s² it fades with: ~2.4 m aside in 0.4 s
 const SWERVE_SAFE := 0.4       # seconds no granny can take him
+const RIDE_COURSE := 0.7       # s his course is averaged over: wagging the handlebar does not change it
 # Drunk (the cider in Co.Mein): the view swims, now and then he lurches aside, shots go wide.
 const LURCH_PUSH := 0.42  # sideways wish (x WALK) at the top of a lurch
 const SOBER_WAVE := 5.5   # seconds between the waves of sobering up
@@ -176,6 +177,7 @@ var _dash_paid_from := 0.0  # charges owned when the current dash was bought
 var _ride_heading := 0.0
 var _ride_speed := 0.0
 var _ride_steer := 0.0
+var ride_course := Vector3.ZERO   # where the ride goes on the whole, m/s: what the roadside grannies reckon with
 var _swerve_v := Vector3.ZERO
 var _drunk_goal := 0.0
 var _drunk_rate := 0.25
@@ -1046,6 +1048,7 @@ func ride(s: Scooter) -> void:
 	_ride_heading = s.global_rotation.y
 	_ride_speed = 0.0
 	_ride_steer = 0.0
+	ride_course = Vector3.ZERO
 	_dash_t = 0.0
 	_sliding = false
 	_slam = false
@@ -1132,6 +1135,7 @@ func _ride_step(delta: float) -> void:
 		_ride_speed = minf(_ride_speed, maxf(along, 0.0))
 	elif _ride_speed < 0.0:
 		_ride_speed = maxf(_ride_speed, minf(along, 0.0))
+	ride_course = ride_course.lerp(fwd * _ride_speed, 1.0 - exp(-delta / RIDE_COURSE))
 	_was_on_floor = is_on_floor()
 	vehicle.follow(global_position, _ride_heading, -_ride_steer * k * 0.12, _ride_speed, delta, _ride_steer)
 	_update_camera(delta, 0.0, Vector2(-_ride_steer * k, 0.0))

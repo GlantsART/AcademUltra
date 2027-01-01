@@ -14,6 +14,7 @@ const LIMB_HP := 30.0
 const TORSO_HP := 100.0
 const LEAP_RANGE := 6.5
 const LEAP_SPEED := 15.0
+const RIDE_LEAP_MAX := 17.0    # the furthest she crouches for a leap at the scooter
 const AGGRO_RADIUS := 26.0
 const KILL_RADIUS := 1.05
 const BODY_HEIGHT := 1.5     # высота капсулы (origin бабки — на земле, центр капсулы на половине высоты)
@@ -691,7 +692,7 @@ func _physics_process(delta: float) -> void:
 			hspeed = Vector2(velocity.x, velocity.z).length()
 			if standoff == 0 and _grab(to_p):
 				pass
-			elif dist < leap_range and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
+			elif dist < _leap_from() and _leap_cd <= 0.0 and legs_left() > 0 and is_on_floor() and _flinch < 0.3 and not target.is_dead \
 					and goal_override == Vector3.INF and absf(goal.y - global_position.y) < 1.5:
 				state = S.WINDUP
 				_state_t = 0.0
@@ -707,12 +708,14 @@ func _physics_process(delta: float) -> void:
 			if _state_t > windup_time:
 				state = S.LEAP
 				_state_t = 0.0
-				var lead := target.velocity * leap_lead
+				var lead := _target_course() * leap_lead
 				lead.y = 0.0
 				var aim := (goal + lead - global_position)
 				aim.y = 0.0
 				var power := leap_speed * (1.0 if legs_left() == 2 else 0.65)
 				velocity = aim.normalized() * minf(power, aim.length() * 2.6 + 4.0)
+				if interceptor and target.vehicle != null:   # there together with him, neither past his line nor ahead of him
+					velocity = (aim / leap_lead).limit_length(power)
 				velocity.y = leap_up
 		S.LEAP:
 			hspeed = 0.0
@@ -1007,12 +1010,24 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	return (dn + weave).normalized() + _separation()
 
 
+## How close he must be for her to crouch. Before the scooter: far enough for the crouch and the flight.
+func _leap_from() -> float:
+	if not interceptor or target.vehicle == null:
+		return leap_range
+	return clampf(target.ride_course.length() * (windup_time + leap_lead), LEAP_RANGE, RIDE_LEAP_MAX)
+
+
+## Where he is heading, m/s. On the scooter it is his course on the whole: at 16 m/s a flick of the handlebar would
+## throw the point she leaps at metres aside, though he rides on almost straight.
+func _target_course() -> Vector3:
+	return target.ride_course if target.vehicle != null else target.velocity * Vector3(1, 0, 1)
+
+
 ## A roadside granny at him on the scooter: straight across to the point where he will be when she gets there,
 ## no flanking and no zigzag; round a fence or a tree by a navigation path only while one is in the way.
 ## Being met from the side is the point: a jink or a swerve away and her leap misses.
 func _intercept_steer(delta: float, goal: Vector3) -> Vector3:
-	var v := target.velocity
-	v.y = 0.0
+	var v := _target_course()
 	var vl := v.length()
 	var aim := goal
 	if vl > 2.0:
