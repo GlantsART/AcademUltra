@@ -160,6 +160,11 @@ func fair_spawns() -> bool:
 	return Difficulty.LEVELS[difficulty].fair
 
 
+## How often the new kinds of grannies come, 1 is normal.
+func kind_rate() -> int:
+	return Difficulty.LEVELS[difficulty].kinds
+
+
 func has_help() -> bool:
 	return Difficulty.LEVELS[difficulty].help
 

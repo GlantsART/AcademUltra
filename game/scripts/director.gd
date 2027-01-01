@@ -512,6 +512,7 @@ func _spawn_meeting(center: Vector3, n: int) -> void:
 	var a0 := randf() * TAU
 	var ring := MEETING_RADIUS * Game.crowd_scale()
 	var kinds: Array = VARIANT_PLACES.get(String(map.waypoints[wp_index].get("id", "")), [])
+	var special := kinds.size() * Game.kind_rate()
 	for i in n:
 		var a := a0 + TAU * i / n
 		var s := Vector3.INF
@@ -521,8 +522,8 @@ func _spawn_meeting(center: Vector3, n: int) -> void:
 				break
 		if s == Vector3.INF:
 			continue
-		var turn := i * kinds.size()   # one of each kind of this point, spread round the circle
-		var g := spawn_granny(s, kinds[turn / n] if turn % n < kinds.size() else 0, Granny.S.WANDER)
+		var turn := i * special   # one of each kind of this point (two on the hardest level), spread round the circle
+		var g := spawn_granny(s, kinds[turn / n % kinds.size()] if turn % n < special else 0, Granny.S.WANDER)
 		g.standing = true
 		g.aggro_radius = 0.0   # the director decides when the meeting notices him (_meeting_alarmed)
 		g.leash = INF
@@ -1519,13 +1520,24 @@ func pick_variant() -> int:
 	var n := _variant_n + 1
 	var id := String(map.waypoints[wp_index].get("id", ""))
 	var kinds: Array = VARIANT_PLACES.get(id, [])
-	if not kinds.is_empty() and n % int(VARIANT_EVERY.get(id, 5)) == 2:
+	if not kinds.is_empty() and _kind_due(n, VARIANT_EVERY.get(id, 5)):
 		var v := _free_variant(kinds)
 		if v > 0:
 			_variant_n = n
 		return v
 	_variant_n = n
 	return 0
+
+
+## Is the n-th granny a new kind, if one in `every` is on the normal level: the second one first, then evenly.
+static func _kind_due(n: int, every: int) -> bool:
+	var rate := Game.kind_rate()
+	return floori(float((n - 2) * rate) / every) > floori(float((n - 3) * rate) / every)
+
+
+## Most of a kind alive at once. A bigger crowd has room for more, but there is one elder on any level.
+static func variant_limit(v: int) -> int:
+	return VARIANT_LIMIT[v] if v == GrannyKind.ELDER else Game.crowd(VARIANT_LIMIT[v])
 
 
 ## The same for a stray in the street between the fights: only kinds from the points behind him.
@@ -1538,14 +1550,14 @@ func street_variant() -> int:
 	if met.is_empty():
 		return 0
 	_street_n += 1
-	return _free_variant(met) if _street_n % VARIANT_STREET == 2 else 0
+	return _free_variant(met) if _kind_due(_street_n, VARIANT_STREET) else 0
 
 
 ## The next of these kinds, in turn, that has room for one more alive; 0: none.
 func _free_variant(kinds: Array) -> int:
 	for i in kinds.size():
 		var at := (_variant_turn + i) % kinds.size()
-		if _alive_variant(kinds[at]) < VARIANT_LIMIT[kinds[at]]:
+		if _alive_variant(kinds[at]) < variant_limit(kinds[at]):
 			_variant_turn = at + 1
 			return kinds[at]
 	return 0

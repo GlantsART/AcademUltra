@@ -74,6 +74,7 @@ func _run() -> void:
 	await _test_zero_places()
 	await _test_street()
 	await _test_meeting()
+	await _test_hardest()
 	_test_spawn_default()
 	await _test_steroids_in_raid()
 	await _test_goal_override()
@@ -261,6 +262,46 @@ func _test_meeting() -> void:
 	_made.append_array(_d._meeting)
 	_d._meeting.clear()
 	await _clear_made()
+
+
+## Alexey must die: twice as many of them in the fights, in the street and in the meeting; more of a kind at once.
+func _test_hardest() -> void:
+	const Difficulty := preload("res://scripts/difficulty.gd")
+	var level := Game.difficulty
+	Game.difficulty = Difficulty.ALEKSEI
+	for place: String in ["tsvetnoy", "dorm4"]:
+		_set_route(place, true)
+		_d._variant_wp = -1
+		var at := []
+		for n in range(1, 21):
+			if _d.pick_variant() != 0:
+				at.append(n)
+		_check(at == ([2, 4, 6, 8, 10, 12, 14, 16, 18, 20] if place == "tsvetnoy" else [2, 5, 7, 10, 12, 15, 17, 20]),
+			"Alexey must die, %s: twice as often, evenly" % place, str(at))
+	_set_route("comein", false)
+	_d._street_n = 0
+	var street := 0
+	for n in 80:
+		street += int(_d.street_variant() != 0)
+	_check(street == 20, "Alexey must die, the street: one in four", "%d of 80" % street)
+	_set_route("yarche", true)
+	_d._variant_wp = -1
+	for n in PICKS * 2:
+		var v := _d.pick_variant()
+		if v != 0:
+			_put(v)
+	var alive := [GrannyKind.ELDER, GrannyKind.JAR, GrannyKind.MOON, GrannyKind.BASIN].map(_d._alive_variant)
+	_check(alive == [1, 3, 5, 5], "Alexey must die: still one elder, more of the others at once", str(alive))
+	await _clear_made()
+	_set_route("tsvetnoy", false)
+	_d._spawn_meeting(MapBuilder.v3(_d.map.waypoints[_d.wp_index]["pos"]), Game.crowd(12))
+	var kinds := _d._meeting.map(func(g: Granny) -> int: return g.variant).filter(func(v: int) -> bool: return v > 3)
+	kinds.sort()
+	_check(kinds == [GrannyKind.JAR, GrannyKind.JAR, GrannyKind.BASIN, GrannyKind.BASIN], "Alexey must die: two of each in the meeting", str(kinds))
+	_made.append_array(_d._meeting)
+	_d._meeting.clear()
+	await _clear_made()
+	Game.difficulty = level
 
 
 ## Outside the places (and by default) a spawn is an ordinary granny, 1-3.
