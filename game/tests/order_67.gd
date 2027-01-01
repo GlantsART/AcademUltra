@@ -434,6 +434,7 @@ func _run() -> void:
 	_check(g32.state == Granny.S.WANDER, "из коридора за стеной она его не видит")
 	_place(xf * Vector3(room.side * 3.0, 0.05, 1.6), xf * Vector3(-room.side * 2.6, 0, 1.7))
 	_check(await _until(func(): return g32.state != Granny.S.WANDER, 60), "вошёл в класс — бросилась на него")
+	_check(not g32.hunted and _d._living.all(func(g): return not g.hunted), "бабки СУНЦ не входят в «Геноцид»")
 	_check(Game.hud._obj_sub.text.contains("на этаже"), "HUD: " + Game.hud._obj_sub.text)
 	var asleep: Array = waiting.filter(func(g): return is_instance_valid(g) and g.state == Granny.S.WANDER)
 	_check(asleep.size() >= waiting.size() - 2 and not waiting.is_empty(), "остальные на этаже ждут в своих классах (%d из %d)" % [asleep.size(), waiting.size()])

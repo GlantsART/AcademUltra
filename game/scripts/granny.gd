@@ -582,7 +582,7 @@ func start_chase(alarm := false) -> void:
 	standing = false
 	if state == S.WANDER:
 		state = S.CHASE
-		if is_instance_valid(target) and target.vehicle == null:
+		if is_instance_valid(target) and target.vehicle == null and not lone:   # (the order's own never count)
 			hunted = true
 		_state_t = 0.0
 		if not beat.is_empty():

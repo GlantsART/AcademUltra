@@ -227,10 +227,9 @@ func _lock_in() -> void:
 	_sunc.shut_classes(true)
 	director.player.add_trauma(0.35)
 	Audio.stop_music()
-	# whoever was after him in the street stays there; the story's own ones wait
+	# whoever was after him in the street is gone, and it is not he who let her go (no Achievements.let_go); the story's own wait
 	for g: Granny in director.grannies.duplicate():
 		if is_instance_valid(g) and g.is_alive() and not (g.arena or g.raider or g.wreck_target or director._meeting.has(g)):
-			Achievements.let_go(g)
 			g.queue_free()
 
 

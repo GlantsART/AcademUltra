@@ -328,9 +328,9 @@ func panel() -> void:
 	while Game.difficulty != Difficulty.NORMAL:
 		dev._cycle_level()
 	check(Game.dev.checkpoints, "back to the normal level with checkpoints")
-	# teleport: on foot only; the revenge has no place of its own. Rows: start, route points, revenge, button, escape.
+	# teleport: on foot only; the revenge has no place of its own. Rows: start, route points, Order 67, revenge, button, escape.
 	var rows := list.get_children()
-	check(rows.size() == Game.map.waypoints.size() + 4, "the list: start, every route point, revenge, button, escape")
+	check(rows.size() == Game.map.waypoints.size() + 5, "the list: start, every route point, Order 67, revenge, button, escape")
 	var size: int = rows.size()
 	for i in size:
 		var tp: Button = rows[i].get_child(1)
@@ -341,6 +341,17 @@ func panel() -> void:
 	check(p.global_position.distance_to(Vector3(target[0], StoryStart.SPOT_Y, target[1])) < 0.6, "teleport moves him to the point")
 	check(Game.director.wp_index == 0, "teleport keeps the route")
 	await frames(2)   # the pause closes itself after a teleport
+	var again := panel_open()
+	dev_of(again)._list.get_child(size - 4).get_child(1).pressed.emit()
+	await frames(4)
+	check(at_school() and Game.director.wp_index == 0, "teleport to the entrance of SUNC")
+
+
+## On the square, a few steps from the glass doors and facing them.
+func at_school() -> bool:
+	var sunc: Node3D = Game.map.world.sunc
+	var to: Vector3 = (sunc.get_node("Entrance").global_position - p.global_position) * Vector3(1, 0, 1)
+	return not sunc.contains(p.global_position) and to.length() < 10.0 and to.normalized().dot(p.forward()) > 0.95
 
 
 ## A fresh pause with the developer panel. Synchronous: the panel reads the state when it is built.
@@ -446,9 +457,9 @@ func _button_with(root: Node, caption: String) -> Button:
 	return null
 
 
-## Every route point, the start, the revenge, the button and the escape: a mission start builds the level again.
+## Every route point, the start, Order 67, the revenge, the button and the escape: a mission start builds the level again.
 func missions() -> void:
-	var n: int = Game.map.waypoints.size() + 4
+	var n: int = Game.map.waypoints.size() + 5
 	for row in n:
 		var pause: Node = MenuScript.new()
 		pause.resume_mode = true
@@ -476,8 +487,11 @@ func missions() -> void:
 			if Game.map.waypoints[row - 1].get("ride", false):
 				ok = ok and p.vehicle != null
 		elif row == size + 1:
-			ok = d.mission != null
+			ok = at_school() and d.phase == Director.Phase.ROUTE and not d.order.is_done()
+			await order_starts()
 		elif row == size + 2:
+			ok = d.mission != null
+		elif row == size + 3:
 			ok = d.phase == Director.Phase.BUTTON
 		else:
 			ok = d.phase == Director.Phase.ESCAPE_FOOT
@@ -497,6 +511,26 @@ func missions() -> void:
 	p = Game.player
 	check(Game.respawn.is_empty() and Game.director.wp_index == 2, "checkpoints off: the mission starts, then the route is forgotten")
 	Game.dev.checkpoints = true
+
+
+## Straight on from the row's place: the doors shut behind him. The button for the random grannies keeps off the order's.
+func order_starts() -> void:
+	Game.dev.god = true
+	Input.action_press("move_forward")
+	for i in 400:
+		await get_tree().physics_frame
+		if d.order.is_running():
+			break
+	Input.action_release("move_forward")
+	check(d.order.is_running(), "he walks in and Order 67 begins")
+	d.order._answer()
+	await frames(10)
+	var squad := d.order.squad.size()
+	var stage := d.mission
+	d.mission = null   # as on a point without a story stage, which would refuse by itself
+	check(squad > 0 and d.dev_clear_random() == -1 and d.order.squad.all(func(g): return g.is_alive()), "the order's %d grannies are no random ones" % squad)
+	d.mission = stage
+	Game.dev.god = false
 
 
 func back_to_menu() -> void:

@@ -337,7 +337,11 @@ func school() -> void:
 		p.global_position = sunc.to_global(Vector3(6.5, 0.15, 10.25))
 		scooter.follow(p.global_position, 0.0, 0.0, 0.0, 0.0)
 		p.ride(scooter)
+		Game.spared = 0
+		var chaser := d.spawn_granny(sunc.to_global(Vector3(17, 0.2, 10.25)), 1)
+		chaser.hunted = true
 		d.order._lock_in()
+		check(chaser.is_queued_for_deletion() and Game.spared == 0, "the street's chaser is gone, he did not let her go: %d" % Game.spared)
 		check(p.vehicle == null and sunc.contains(scooter.global_position), "the scooter is in the hall with him")
 		if over:
 			d.order._cleared()

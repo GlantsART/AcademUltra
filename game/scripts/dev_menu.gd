@@ -171,7 +171,7 @@ func _clear() -> void:
 	_set_caption(_clear_button, "Сейчас нельзя" if n < 0 else "Убрано: %d" % n)
 
 
-## Start, every route point in order, then the revenge, the button and the escape.
+## Start, every route point in order, then Order 67, the revenge, the button and the escape.
 func _rows() -> Array:
 	var m := Game.map as MapBuilder
 	var rows := [{"caption": "Начало игры", "kind": "start", "wp": -1}]
@@ -181,12 +181,22 @@ func _rows() -> Array:
 		if StoryStart.SPOTS.has(id):
 			rows.append({"caption": NAMES[id], "kind": "spot", "wp": i, "spot": StoryStart.SPOTS[id],
 				"riding": bool(wp.get("ride", false))})
+	if m is AkademMap and m.world.sunc:
+		rows.append({"caption": "Приказ 67 (СУНЦ)", "kind": "order", "spot": _at_school(m.world.sunc),
+			"wp": m.waypoints.find_custom(func(w): return w.get("id") == "comein")})   # he passes the school on the way to the bar
 	var dom := m.waypoints.find_custom(func(w): return w.get("id") == "dom_uchenyh")
 	var last := m.waypoints.size()
 	rows.append({"caption": "Месть", "kind": "rage", "wp": dom, "spot": StoryStart.SPOTS["dom_uchenyh"]})
 	rows.append({"caption": "Кнопка", "kind": "button", "wp": last, "spot": StoryStart.SPOTS["yarche"]})
 	rows.append({"caption": "Побег", "kind": "escape", "wp": last, "spot": StoryStart.SPOTS["yarche"]})
 	return rows
+
+
+## On the square, a few steps from SUNC's doors and facing them: [x, z, yaw], as in StoryStart.SPOTS.
+func _at_school(sunc: Node3D) -> Array:
+	var door: Vector3 = sunc.get_node("Entrance").global_position
+	var out := sunc.global_basis.x
+	return [door.x + out.x * 8.0, door.z + out.z * 8.0, atan2(out.x, out.z)]
 
 
 func _add_row(row: Dictionary) -> void:
@@ -224,7 +234,7 @@ func _teleport(row: Dictionary) -> void:
 			p.global_position = Game.map.spawn_xf.origin + Vector3(0, StoryStart.SPOT_Y, 0)
 			p.velocity = Vector3.ZERO
 			p.set_look(Game.map.spawn_xf.basis.get_euler().y, -0.05)
-		"spot":
+		"spot", "order":
 			p.global_position = Vector3(row.spot[0], StoryStart.SPOT_Y, row.spot[1])
 			p.velocity = Vector3.ZERO
 			p.set_look(row.spot[2], -0.05)
@@ -244,7 +254,7 @@ func _start_at(row: Dictionary) -> void:
 
 func _checkpoint(row: Dictionary) -> Dictionary:
 	var kind: String = row.kind
-	var data := {"wp": row.wp, "front": kind == "button" or kind == "escape", "reached": true,
+	var data := {"wp": row.wp, "front": kind == "button" or kind == "escape", "reached": kind != "order",
 		"x": row.spot[0], "y": StoryStart.SPOT_Y, "z": row.spot[1], "yaw": row.spot[2],
 		"kills": Game.kills, "deaths": Game.deaths, "time": Game.play_time,
 		"difficulty": Game.Difficulty.LEVELS[Game.difficulty].id}

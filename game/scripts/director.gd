@@ -960,7 +960,7 @@ func chase_target() -> Vector3:
 ## the fight at the store, a meeting or a forest ambush; the store's guards and raiders are left alone.
 ## Returns the number killed, -1 if it is not the time.
 func dev_clear_random() -> int:
-	if mission or arena_active or _front_stage or phase == Phase.INTRO or phase == Phase.BUTTON or phase == Phase.ENDED:
+	if mission or arena_active or _front_stage or (order and order.is_running()) or phase == Phase.INTRO or phase == Phase.BUTTON or phase == Phase.ENDED:
 		return -1
 	var n := 0
 	for g in _living.duplicate():
