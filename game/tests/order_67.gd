@@ -161,11 +161,14 @@ func _run() -> void:
 			bad.append("%s at %s" % [g.get_meta("room"), local])
 	var rooms := 0
 	for r: Dictionary in _s.rooms:
-		if r.numbered and r.level >= 1:
+		if r.id in Order67.EMPTY:
+			if per_room.has(r.id):
+				bad.append("не пуст " + r.id)
+		elif r.numbered and r.level >= 1:
 			rooms += 1
 			if per_room.get(r.id, 0) != 1:
 				bad.append("room " + r.id)
-	_check(bad.is_empty() and _o.squad.size() == rooms and rooms > 40, "по одной обычной бабке в каждом из %d классов 2–5 этажей %s" % [rooms, bad])
+	_check(bad.is_empty() and _o.squad.size() == rooms and rooms > 40, "по одной обычной бабке в каждом из %d классов 2–5 этажей, 2.2 и 2.3 пустые %s" % [rooms, bad])
 
 	# nobody stands in a desk or a wall, and each can walk out of her room
 	await _until(func(): return _d.map.is_nav_ready, 3000)
@@ -288,9 +291,9 @@ func _run() -> void:
 	for d: DwarfGranny in all:
 		counts[d.get_meta("room")] = counts.get(d.get_meta("room"), 0) + 1
 	for r: Dictionary in _s.rooms:
-		if r.numbered and r.level == 1 and counts.get(r.id, 0) != 15:
+		if r.numbered and r.level == 1 and counts.get(r.id, 0) != (0 if r.id in Order67.EMPTY else 15):
 			wrong.append("%s: %d" % [r.id, counts.get(r.id, 0)])
-	_check(wrong.is_empty(), "в каждом классе этажа ровно 15 %s" % wrong)
+	_check(wrong.is_empty(), "в каждом классе этажа ровно 15, в пустых никого %s" % wrong)
 	var running := func(): return all.filter(func(d): return is_instance_valid(d) and d.is_physics_processing()).size()
 	await _step(20)
 	_check(running.call() <= Order67.DWARFS_ACTIVE, "одновременно двигаются не больше %d (%d)" % [Order67.DWARFS_ACTIVE, running.call()])
