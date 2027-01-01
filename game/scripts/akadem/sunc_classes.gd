@@ -39,12 +39,20 @@ const BOARDS := {
 	"engineering": ["Инженерное конструирование\n3D-моделирование"],
 	"lecture": ["ФМШ   •   Открытая лекция", "Математический анализ\nПредел функции"],
 }
+## The third and the fourth floor: their classrooms can be shut (Sunc.shut_classes, Order67).
+const SHUT_LEVELS := [2, 3]
 var k: Kit
 var _furnishings := {}
+var _open := AkademKit.Builder.new()    # the leaves of those floors, standing open...
+var _shut := AkademKit.Builder.new()    # ...and closed
+var _locks := StaticBody3D.new()
 
 
 func build(kit: Kit) -> void:
 	k = kit
+	_locks.name = "ClassDoors"
+	_locks.collision_layer = 0
+	_locks.collision_mask = 0
 	for level in 5:
 		var y := Kit.GROUND + Kit.RISE * level
 		if level < 4:
@@ -66,6 +74,11 @@ func build(kit: Kit) -> void:
 			var w := span.y - span.x
 			k.solid(k.inside, Vector3(span.x + w / 2, CAP / 2, 20.36), Vector3(w, CAP, 0.14), Kit.WHITE, n)
 			k.sheet(n.translated_local(Vector3(span.x, 0, 20.437)), w, CAP, Kit.Finish.BRICK)
+	k.root.doors_open = k.instance("DoorsOpen", _open.commit(), Transform3D.IDENTITY, 105)
+	k.root.doors_shut = k.instance("DoorsShut", _shut.commit(), Transform3D.IDENTITY, 105)
+	k.root.doors_shut.visible = false
+	k.root.class_locks = _locks
+	k.root.add_child(_locks)
 
 
 static func _kind(id: String) -> String:
@@ -147,8 +160,24 @@ func _partition(f: Transform3D, side: int, bay: float, title: String, level: int
 		k.inside.box(Vector3(x, H / 2, z), Vector3(0.195, H, 0.095), Kit.FRAME, f)
 	k.inside.box(Vector3(x, H, (A + B) / 2), Vector3(0.195, 0.09, B - A + 0.1), Kit.FRAME, f, false)
 	# The open oak leaf is hinged on the board side, clear of the teacher's desk.
-	k.solid(k.inside, Vector3(x - side * 0.61, 1.24, A + 0.05), Vector3(1.14, 2.46, 0.058), Kit.WOOD, f)
-	k.inside.box(Vector3(x - side * 1.01, 1.04, A + 0.05), Vector3(0.21, 0.045, 0.19), Kit.STEEL, f)
+	var leaf := _open if level in SHUT_LEVELS else k.inside
+	k.solid(leaf, Vector3(x - side * 0.61, 1.24, A + 0.05), Vector3(1.14, 2.46, 0.058), Kit.WOOD, f)
+	leaf.box(Vector3(x - side * 1.01, 1.04, A + 0.05), Vector3(0.21, 0.045, 0.19), Kit.STEEL, f)
+	if level in SHUT_LEVELS:
+		# closed: a pair of leaves. Outside the navigation bake, like the glass ones of the entrance.
+		var half := (B - A) / 2
+		for s: float in [-1, 1]:
+			var z := (A + B) / 2 + s * half / 2
+			_shut.box(Vector3(x, H / 2, z), Vector3(0.07, H - 0.03, half - 0.06), Kit.WOOD.lightened(0.05 * s), f)
+			for face: float in [-1, 1]:
+				_shut.box(Vector3(x + face * 0.055, 1.05, z - s * (half / 2 - 0.14)), Vector3(0.05, 0.36, 0.045), Kit.STEEL, f)
+				_shut.box(Vector3(x + face * 0.038, 0.14, z), Vector3(0.01, 0.22, half - 0.12), Kit.STEEL, f)
+		var box := BoxShape3D.new()
+		box.size = Vector3(0.12, H, B - A)
+		var cs := CollisionShape3D.new()
+		cs.shape = box
+		cs.transform = f * Transform3D(Basis.IDENTITY, Vector3(x, H / 2, (A + B) / 2))
+		_locks.add_child(cs)
 	k.inside.box(Vector3(x, 2.88, (A + B) / 2), Vector3(0.20, 0.48, B - A), color, f)
 	k.label(f * Kit.at(Vector3(x + side * 0.11, 2.88, (A + B) / 2), side * PI / 2), title, B - A - 0.12, 0.38, Color.WHITE, 17)
 

@@ -25,6 +25,8 @@ static var _squeak_at := 0     # ms: a pack does not scream with fifteen voices 
 
 var pack: Array[DwarfGranny] = []
 var _run := Vector3.ZERO
+var stroll := false            # toddles about while nothing frightens her (the corridors)
+var _idle_t := 0.0
 var _think := randf() * 0.25
 var _ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, Game.LAYER_WORLD)
 
@@ -110,6 +112,8 @@ func _physics_process(delta: float) -> void:
 		_scream_t = randf_range(4.0, 12.0)
 		_say(Audio.pick("granny_scream", 4), -6.0)
 	var v := _run * speed if state == S.FLEE else Vector3.ZERO
+	if stroll and state == S.WANDER:
+		v = _toddle(delta)
 	velocity.x = lerpf(velocity.x, v.x, minf(delta * 9.0, 1.0))
 	velocity.z = lerpf(velocity.z, v.z, minf(delta * 9.0, 1.0))
 	if not is_on_floor():
@@ -118,8 +122,25 @@ func _physics_process(delta: float) -> void:
 	var hspeed := Vector2(velocity.x, velocity.z).length()
 	if state == S.FLEE and is_on_wall() and hspeed < 1.0:
 		_think = minf(_think, 0.05)
-	_face(velocity if hspeed > 0.6 else to, delta * 12.0)
+	_face(velocity if hspeed > 0.6 or stroll and hspeed > 0.2 else to, delta * 12.0)
 	_animate(delta, hspeed)
+
+
+## A few steps in a free direction, then she stands for a while.
+func _toddle(delta: float) -> Vector3:
+	_idle_t -= delta
+	if _idle_t <= 0.0:
+		_idle_t = randf_range(1.0, 3.5)
+		_run = Vector3.ZERO
+		if randf() < 0.7:
+			var dir := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
+			_ray.from = global_position + Vector3.UP * 0.3
+			_ray.to = _ray.from + dir * 2.2
+			if get_world_3d().direct_space_state.intersect_ray(_ray).is_empty():
+				_run = dir
+	elif is_on_wall():
+		_run = Vector3.ZERO
+	return _run * 1.1
 
 
 ## The direction that ends furthest from him. Running through his legs costs a lot, so she does it only when cornered.

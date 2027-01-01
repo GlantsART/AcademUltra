@@ -11,6 +11,9 @@ const Hall := preload("res://scripts/akadem/sunc_hall.gd")
 var bounds: Rect2
 ## Every room: level (0..4), id ("3.20" or a name), numbered, side (the door is at x = 3.86 * side), xf (its frame here).
 var rooms: Array[Dictionary] = []
+var doors_open: MeshInstance3D
+var doors_shut: MeshInstance3D
+var class_locks: StaticBody3D
 var _north_inv := Kit.NORTH.inverse()
 
 
@@ -39,6 +42,13 @@ func build(outline: PackedVector2Array) -> void:
 	Classes.new().build(kit)
 	Hall.new().build(kit)
 	kit.finish()
+
+
+## The classroom doors of the third and the fourth floor (Classes.SHUT_LEVELS). They stand open unless Order67 shuts them.
+func shut_classes(on: bool) -> void:
+	doors_open.visible = not on
+	doors_shut.visible = on
+	class_locks.collision_layer = Game.LAYER_WORLD if on else 0
 
 
 ## Exclude the roof terraces. Also used with a small margin to drop generic map decorations.

@@ -3,13 +3,15 @@ extends Node3D
 ## SUNC locks him in. He walks into the hall, the glass doors slam shut behind him, the agent calls: "Выполнить
 ## приказ 67". From then on the guns are away: all he has is the blue light sword lying on the reception desk
 ## (LightSaber). One ordinary granny stands in every numbered classroom from the second floor up, with fifteen dwarfs
-## round her that run away from him (DwarfGranny). When the last ordinary one is dead the doors open, and outside he
+## round her that run away from him (DwarfGranny). On the third and the fourth floor the classrooms are shut and they
+## all walk about in the corridors. When the last ordinary one is dead the doors open, and outside he
 ## gets his guns back. The dwarfs are only counted: nobody has to hunt hundreds of them down.
 ## Not a route point: it starts on the route whenever he comes in between the fights, once a game. The director calls
 ## tick() first and does nothing else on the route while it returns true (no street grannies, no arrow, no stage).
 
 const Kit := preload("res://scripts/akadem/sunc_kit.gd")
 const Structure := preload("res://scripts/akadem/sunc_structure.gd")
+const Classes := preload("res://scripts/akadem/sunc_classes.gd")
 const LINE := "Выполнить приказ 67."
 const VOICE := "voice/agent_order67"
 const HALL_X := 7.3            # past the glass air lock: the doors can close without touching him
@@ -195,6 +197,7 @@ func _lock_in() -> void:
 	Game.hud.set_objective("Двери заблокированы")
 	Game.hud.set_objective_sub("")
 	_shut(true)
+	_sunc.shut_classes(true)
 	director.player.add_trauma(0.35)
 	Audio.stop_music()
 	# whoever was after him in the street stays there
@@ -258,8 +261,13 @@ func _spawn_next() -> void:
 	var xf: Transform3D = _sunc.global_transform * (r.xf as Transform3D)
 	# by the teacher's desk, facing the door: the navigation mesh reaches no further into the room than this
 	var pos := xf * Vector3(1.5 if r.side > 0 else -2.45, 0.06, 1.9)
+	var walks: bool = r.level in Classes.SHUT_LEVELS
+	if walks:
+		pos = xf * _before_door(r)
 	var g := director.spawn_granny(pos, randi_range(1, 3), Granny.S.WANDER)
-	g.standing = true
+	g.standing = not walks
+	if walks:
+		g.beat = _beat(r.level)
 	g.lone = true
 	g.aggro_radius = 0.0   # the order decides when she notices him (_wake)
 	g.leash = INF
@@ -267,6 +275,22 @@ func _spawn_next() -> void:
 	g.rotation.y = atan2(to.x, to.z) + PI
 	g.set_meta("room", r.id)
 	squad.append(g)
+
+
+## In the corridor in front of a classroom's door, in the room's frame.
+static func _before_door(r: Dictionary) -> Vector3:
+	return Vector3(r.side * 5.2, 0.06, 1.6)
+
+
+## The places the grannies of a floor with shut classrooms walk between: every door, and the hall by the stairs.
+func _beat(level: int) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for r: Dictionary in _sunc.rooms:
+		if r.level == level:
+			out.append(_sunc.to_global((r.xf as Transform3D) * _before_door(r)))
+	for p: Vector2 in [Vector2(1.5, 4.0), Vector2(0.5, 9.5), Vector2(3.5, 14.5)]:
+		out.append(_sunc.to_global(Vector3(p.x, Kit.GROUND + level * Kit.RISE, p.y)))
+	return out
 
 
 ## Where he is now: his floor, and the floors whose dwarfs are drawn and moved (on the stairs he sees two).
@@ -327,17 +351,22 @@ func _hatch_one(nest: Dictionary, level: int) -> void:
 	body.radius = DwarfGranny.RADIUS + 0.04
 	body.height = DwarfGranny.HEIGHT
 	q.shape = body
-	q.collision_mask = Game.LAYER_WORLD
+	q.collision_mask = Game.LAYER_WORLD | Game.LAYER_ENEMY
+	var halls := level in Classes.SHUT_LEVELS
 	while nest.tries < TRIES:
 		nest.tries += 1
-		var pos := xf * Vector3(randf_range(-3.5, 3.5), 0.06, randf_range(0.6, 7.3))
+		var at := Vector3(randf_range(-3.5, 3.5), 0.06, randf_range(0.6, 7.3))
+		if halls:
+			at.x = nest.room.side * randf_range(4.3, 8.0)   # along the corridor by this room
+		var pos := xf * at
 		if nest.pack.any(func(d): return is_instance_valid(d) and _flat(d.global_position, pos) < 0.5):
 			continue
 		q.transform.origin = pos + Vector3.UP * (DwarfGranny.HEIGHT * 0.5 + 0.04)
 		if not space.intersect_shape(q, 1).is_empty():
-			continue   # a desk
+			continue   # a desk, somebody
 		var d := director.spawn_granny(pos, 0, Granny.S.WANDER, DwarfGranny.new()) as DwarfGranny
 		d.pack = nest.pack
+		d.stroll = halls
 		d.visible = level in _shown
 		d.set_physics_process(false)
 		d.set_meta("room", nest.room.id)
@@ -510,6 +539,7 @@ func _give_back() -> void:
 		saber.queue_free()
 	saber = null
 	director.player.sword_only = false
+	_sunc.shut_classes(false)
 	Game.hud.set_prompt("")
 	Game.hud.set_objective(_ui.text)
 	Game.hud.set_objective_sub(_ui.sub)

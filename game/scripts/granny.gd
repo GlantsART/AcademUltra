@@ -39,6 +39,7 @@ var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
 var lone := false             # neither raises nor hears an alarm (one in every classroom, see Order67)
+var beat := PackedVector3Array()   # she walks about between these places (Order67: the corridors) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
@@ -367,6 +368,8 @@ func start_chase(alarm := false) -> void:
 	if state == S.WANDER:
 		state = S.CHASE
 		_state_t = 0.0
+		_path = PackedVector3Array()   # not the one of her walk
+		_repath_t = 0.0
 		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
 	wake_delay = -1.0
 	# she screams and the grannies around her join in
@@ -779,8 +782,37 @@ func _stumble(delta: float) -> float:
 	return pace
 
 
+## Walks her beat: along the navigation mesh to one of the places not too far away, a pause, on to another.
+func _walk_beat(delta: float) -> float:
+	_wander_t -= delta
+	if _wander_t <= 0.0:
+		_wander_t = randf_range(9.0, 15.0)   # (by then she is there, or something holds her)
+		var goal := beat[randi() % beat.size()]
+		for i in 6:
+			if goal.distance_to(global_position) < 24.0:
+				break
+			goal = beat[randi() % beat.size()]
+		_path = NavigationServer3D.map_get_path(get_world_3d().navigation_map, global_position, goal, true)
+		_path_i = 0
+	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < 0.4:
+		_path_i += 1
+	var v := Vector3.ZERO
+	if _path_i < _path.size():
+		var d := _path[_path_i] - global_position
+		d.y = 0.0
+		v = (d.normalized() + _separation() * 0.5).limit_length(1.0) * speed * 0.32
+		_face(d, delta * 5.0)
+	else:
+		_wander_t = minf(_wander_t, randf_range(0.5, 2.5))
+	velocity.x = lerpf(velocity.x, v.x, delta * 4.0)
+	velocity.z = lerpf(velocity.z, v.z, delta * 4.0)
+	return Vector2(velocity.x, velocity.z).length()
+
+
 ## Loiter around home: shuffle to a random spot, stand there muttering, repeat.
 func _wander(delta: float) -> float:
+	if not beat.is_empty():
+		return _walk_beat(delta)
 	if home == Vector3.INF:
 		home = global_position
 	_wander_t -= delta

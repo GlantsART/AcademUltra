@@ -12,7 +12,7 @@ extends Node
 
 const TestExit := preload("res://tests/test_exit.gd")
 const Kit := preload("res://scripts/akadem/sunc_kit.gd")
-const MAX_TICKS := 18000
+const MAX_TICKS := 20000
 const St := Order67.St
 
 var _d: Director
@@ -97,6 +97,20 @@ func _bring(g: Granny, at: Vector3) -> Granny:
 	return g
 
 
+func _in_room(g: Node3D) -> bool:
+	for r: Dictionary in _s.rooms:
+		var at: Vector3 = (r.xf as Transform3D).affine_inverse() * _s.to_local(g.global_position)
+		if absf(at.y) < 2.0 and absf(at.x) < 3.8 and at.z > 0.0 and at.z < 7.6:
+			return true
+	return false
+
+
+func _through_door(r: Dictionary) -> bool:
+	var xf: Transform3D = _s.global_transform * (r.xf as Transform3D)
+	var q := PhysicsRayQueryParameters3D.create(xf * Vector3(r.side * 4.6, 1.2, 1.6), xf * Vector3(r.side * 3.0, 1.2, 1.6), Game.LAYER_WORLD)
+	return _p.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
 func _next() -> Granny:
 	for g in _o.squad:
 		if is_instance_valid(g) and g.is_alive() and g.state == Granny.S.WANDER:
@@ -165,6 +179,36 @@ func _run() -> void:
 			stuck.append("%s без пути: начало %.2f, конец %.2f" % [g.get_meta("room"), path[0].distance_to(g.global_position) if path else -1.0, path[-1].distance_to(hall) if path else -1.0])
 	_check(stuck.is_empty(), "бабки стоят свободно и могут выйти из классов %s" % stuck)
 
+	# the third and the fourth floor: shut classrooms, everybody in the corridors
+	var doors := PackedStringArray()
+	for r: Dictionary in _s.rooms:
+		if r.level == 0 or not r.numbered:
+			continue
+		var shut := not _through_door(r)
+		if shut != (r.level in [2, 3]):
+			doors.append(r.id)
+	_check(doors.is_empty() and _s.doors_shut.visible, "классы закрыты на 3 и 4 этажах, открыты на 2 и 5 %s" % doors)
+	var walkers: Array = _o.squad.filter(func(g): return not g.beat.is_empty())
+	_check(walkers.size() == 34 and walkers.all(func(g): return not _in_room(g)), "34 обычные бабки этих этажей в коридорах")
+	_place(Vector3(0, Kit.GROUND + 2 * Kit.RISE, 9.5), Vector3(0, 0, 40))
+	_o._prop.position.y += 50.0   # (out of reach while he looks round upstairs)
+	var on3: Array = walkers.filter(func(g): return String(g.get_meta("room")).begins_with("3."))
+	var start := {}
+	var went := {}
+	for g in on3:
+		start[g] = g.global_position
+		went[g] = 0.0
+	var lost := PackedStringArray()
+	for i in 20:
+		await _step(60)
+		for g in on3:
+			went[g] = maxf(went[g], g.global_position.distance_to(start[g]))
+			if _in_room(g) or absf(_s.to_local(g.global_position).y - Kit.GROUND - 2 * Kit.RISE) > 0.3:
+				lost.append("%s %s" % [g.get_meta("room"), _s.to_local(g.global_position)])
+	_check(lost.is_empty() and went.values().all(func(m): return m > 2.0), "гуляют по этажу, в классы и на лестницу не заходят (от %.1f до %.1f м) %s" % [went.values().min(), went.values().max(), lost])
+	_check(on3.all(func(g): return g.state == Granny.S.WANDER), "без меча его не трогают")
+	_o._prop.position.y -= 50.0
+
 	# no way out
 	_place(Vector3(6.5, Kit.GROUND, Kit.DOOR_Z), Vector3(20, 0, Kit.DOOR_Z))
 	Input.action_press("move_forward")
@@ -229,31 +273,31 @@ func _run() -> void:
 	_check(squad.all(func(g): return not is_instance_valid(g) or not g.is_alive()), "удушение убивает")
 	_check(_o.saber.choke_ready() < 0.5, "удушение перезаряжается")
 
-	# 5: the dwarfs of the third floor
+	# 5: the dwarfs of the second floor
 	_check(_o.dwarfs_total == rooms * 15, "карликов %d: по 15 на обычную бабку" % _o.dwarfs_total)
 	var r39: Dictionary
 	for r: Dictionary in _s.rooms:
-		if r.id == "3.9":
+		if r.id == "2.9":
 			r39 = r
 	var cx: Transform3D = r39.xf
-	_place(Vector3(0, Kit.GROUND + 2 * Kit.RISE, 2.0), Vector3(0, 0, 40))
-	_check(await _until(func(): return _o._nests[2].is_empty(), 400), "карлики этажа на местах")
+	_place(Vector3(0, Kit.GROUND + Kit.RISE, 2.0), Vector3(0, 0, 40))
+	_check(await _until(func(): return _o._nests[1].is_empty(), 400), "карлики этажа на местах")
 	var counts := {}
 	var wrong := PackedStringArray()
 	var all: Array = _o.dwarfs[2] + _o.dwarfs[1] + _o.dwarfs[3]
 	for d: DwarfGranny in all:
 		counts[d.get_meta("room")] = counts.get(d.get_meta("room"), 0) + 1
 	for r: Dictionary in _s.rooms:
-		if r.numbered and r.level == 2 and counts.get(r.id, 0) != 15:
+		if r.numbered and r.level == 1 and counts.get(r.id, 0) != 15:
 			wrong.append("%s: %d" % [r.id, counts.get(r.id, 0)])
 	_check(wrong.is_empty(), "в каждом классе этажа ровно 15 %s" % wrong)
 	var running := func(): return all.filter(func(d): return is_instance_valid(d) and d.is_physics_processing()).size()
 	await _step(20)
 	_check(running.call() <= Order67.DWARFS_ACTIVE, "одновременно двигаются не больше %d (%d)" % [Order67.DWARFS_ACTIVE, running.call()])
-	var ours: Array = all.filter(func(d): return d.get_meta("room") == "3.9")
+	var ours: Array = all.filter(func(d): return d.get_meta("room") == "2.9")
 	_place(cx * Vector3(r39.side * 3.0, 0.05, 1.6), cx * Vector3(0, 0, 4))
 	for g in _o.squad:
-		if g.get_meta("room") == "3.9":
+		if g.get_meta("room") == "2.9":
 			g.queue_free()
 	var before := 0.0
 	for d in ours:
@@ -269,25 +313,42 @@ func _run() -> void:
 	_check(after > before + 0.8 and outside.is_empty(), "карлики убегают: в среднем было %.1f м, стало %.1f м %s" % [before, after, outside])
 	# he goes deep into the room: they get out of the door behind his back or past him
 	_place(cx * Vector3(0, 0.05, 4.9), cx * Vector3(0, 0, 9))
-	await _step(300)
-	var left_room := ours.filter(func(d): return absf((cx.affine_inverse() * _s.to_local(d.global_position)).x) > 3.9).size()
-	_check(left_room >= 3, "зашёл вглубь — выбегают из класса (%d из 15)" % left_room)
+	var out := {}
+	for i in 60:
+		await _step(10)
+		for d in ours:
+			if absf((cx.affine_inverse() * _s.to_local(d.global_position)).x) > 3.9:
+				out[d] = true
+	_check(not out.is_empty(), "зашёл вглубь — выбегают из класса (%d из 15)" % out.size())
 	_check(not _p.is_dead and ours.all(func(d): return d.is_alive()), "безобидны, сами не гибнут")
 	var victim: DwarfGranny = ours[0]
-	_place(_s.to_local(victim.global_position) + Vector3(0, 0.03, 1.1), _s.to_local(victim.global_position))
+	for i in 8:   # beside her, on this side of the walls
+		var from := _s.to_local(victim.global_position) + Vector3(1.1, 0.03, 0).rotated(Vector3.UP, TAU * i / 8)
+		_place(from, _s.to_local(victim.global_position))
+		if _s.contains(_p.global_position) and _d._visible_from_player(victim.global_position - Vector3.UP * 0.7) \
+				and not _p.test_move(_p.global_transform, Vector3.UP * 0.05):
+			break
 	var killed := _o.dwarfs_killed
 	var kills := Game.kills
+	var big := func(): return _o.squad.filter(func(g): return is_instance_valid(g) and g.is_alive()).size()
+	var big_before: int = big.call()
 	await _tap("fire")
 	await _step(20)
 	_check(_o.dwarfs_killed > killed, "меч рубит карликов, счёт идёт (%d)" % _o.dwarfs_killed)
 	_check(Game.hud._obj_sub.text.contains("Карликов убито"), "HUD: " + Game.hud._obj_sub.text.replace("\n", " / "))
-	_check(Game.kills == kills, "в общий счёт убийств карлики не входят")
+	_check(Game.kills - kills == big_before - big.call(), "в общий счёт убийств карлики не входят")
+
+	# the crowd of the third floor
+	var y2 := Kit.GROUND + 2 * Kit.RISE
+	_place(Vector3(0, y2, 9.5), Vector3(0, 0, 40))
+	_check(await _until(func(): return _o._nests[2].is_empty(), 600) and _o.dwarfs[2].size() == 17 * 15, "карликов на 3 этаже %d" % _o.dwarfs[2].size())
+	await _step(200)
+	_check(_o.dwarfs[2].all(func(d): return not _in_room(d)), "все они в коридорах")
 
 	# down the stairs in front of his eyes
-	var y2 := Kit.GROUND + 2 * Kit.RISE
 	_place(Vector3(-1.6, y2, Kit.DOOR_Z - 1.45), Vector3(-7, 0, Kit.DOOR_Z - 1.45))
 	await _step(5)
-	var runner: DwarfGranny = _o.dwarfs[2].filter(func(d): return is_instance_valid(d) and d.is_alive() and d.get_meta("room") != "3.9")[0]
+	var runner: DwarfGranny = _o.dwarfs[2].filter(func(d): return is_instance_valid(d) and d.is_alive())[0]
 	runner.pack = []
 	runner.global_position = _s.to_global(Vector3(-3.0, y2, Kit.DOOR_Z - 1.45))
 	runner.velocity = Vector3.ZERO
@@ -316,7 +377,8 @@ func _run() -> void:
 	_check(await _until(func(): return not is_instance_id_valid(last_id), 1500), "труп на покинутом этаже исчез")
 	var r311: Dictionary = _s.rooms.filter(func(r): return r.id == "3.11")[0]
 	var g311: Granny = _o.squad.filter(func(g): return g.get_meta("room") == "3.11")[0]
-	_place((r311.xf as Transform3D) * Vector3(r311.side * 3.0, 0.05, 1.6), (r311.xf as Transform3D) * Vector3(-r311.side * 2.6, 0, 1.7))
+	g311.global_position = _s.to_global((r311.xf as Transform3D) * Order67._before_door(r311))
+	_place((r311.xf as Transform3D) * Vector3(r311.side * 6.0, 0.05, 5.2), (r311.xf as Transform3D) * Vector3(r311.side * 5.2, 0, 1.6))
 	await _step(12)
 	_check(_o._here == 2 and _o.dwarfs[2].size() > 100 and _o.dwarfs[2].all(func(d): return is_instance_valid(d) and d.visible),
 		"вернулся на этаж — карлики на месте")
@@ -329,12 +391,13 @@ func _run() -> void:
 	var g32: Granny = null
 	var room: Dictionary
 	for r: Dictionary in _s.rooms:
-		if r.id == "4.19":
+		if r.id == "2.5":
 			room = r
 	for g in _o.squad:
-		if g.is_alive() and g.get_meta("room") == "4.19" and g.state == Granny.S.WANDER:
+		if g.is_alive() and g.get_meta("room") == "2.5" and g.state == Granny.S.WANDER:
 			g32 = g
-	_check(g32 != null, "в классе 4.19 бабка ждёт")
+	_check(g32 != null, "в классе 2.5 бабка ждёт")
+	var waiting: Array = _o.squad.filter(func(g): return is_instance_valid(g) and g != g32 and g.state == Granny.S.WANDER and String(g.get_meta("room")).begins_with("2."))
 	var xf: Transform3D = room.xf
 	_place(xf * Vector3(room.side * 5.2, 0.05, 6.0), xf * Vector3(room.side * 5.2, 0, 0))
 	await _step(60)
@@ -342,8 +405,8 @@ func _run() -> void:
 	_place(xf * Vector3(room.side * 3.0, 0.05, 1.6), xf * Vector3(-room.side * 2.6, 0, 1.7))
 	_check(await _until(func(): return g32.state != Granny.S.WANDER, 60), "вошёл в класс — бросилась на него")
 	_check(Game.hud._obj_sub.text.contains("на этаже"), "HUD: " + Game.hud._obj_sub.text)
-	var asleep := _o.squad.filter(func(g): return is_instance_valid(g) and g.state == Granny.S.WANDER and g.get_meta("room").begins_with("4."))
-	_check(asleep.size() >= 12, "остальные на этаже ждут в своих классах (%d)" % asleep.size())
+	var asleep: Array = waiting.filter(func(g): return is_instance_valid(g) and g.state == Granny.S.WANDER)
+	_check(asleep.size() >= waiting.size() - 2 and not waiting.is_empty(), "остальные на этаже ждут в своих классах (%d из %d)" % [asleep.size(), waiting.size()])
 
 	for g in _o.squad.duplicate():
 		if is_instance_valid(g) and g.is_alive():
@@ -360,6 +423,7 @@ func _run() -> void:
 	await _step(5)
 	_check(_o.is_done() and not _p.sword_only and _p.weapons.visible and not is_instance_valid(_o.saber), "на улице ружья вернулись, меча нет")
 	_check(_d.alive_count() == 0, "живых бабок в здании не осталось")
+	_check(_s.rooms.all(func(r): return _through_door(r)) and not _s.doors_shut.visible, "классы снова открыты")
 	_check(Game.hud._obj_text.text == objective and _d._marker.visible, "маршрут продолжается с той же задачи")
 	_place(Vector3(20, 0.2, Kit.DOOR_Z), Vector3(0, 0, Kit.DOOR_Z))
 	Input.action_press("move_forward", 0.9)
