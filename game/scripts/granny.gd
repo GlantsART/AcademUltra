@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, CHOKED }
 
 const PARTS := ["Head", "Torso", "Arm_L", "Arm_R", "Leg_L", "Leg_R"]
 const LIMB_HP := 30.0
@@ -20,6 +20,7 @@ const SIT_DROP := 0.37
 const SIT_BACK := 0.55
 const SIT_LEG := 1.05         # leg swing (rad) that puts the feet forward on the ground
 const SIT_ARM := 0.55
+const CHOKE_LIFT := 0.95      # m off the floor while she is choked
 
 static var _capsule: CapsuleShape3D
 static var _hit_geometry := {}  # variant -> part -> local box and immutable shape
@@ -37,6 +38,7 @@ var wake_delay := -1.0        # >0: a wandering granny starts the chase after th
 var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
+var lone := false             # neither raises nor hears an alarm (one in every classroom, see Order67)
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 # her pounce: range, how far ahead of a moving target she aims (s), speed and lift (pounce() makes it longer)
@@ -88,6 +90,8 @@ var _wander_goal := Vector3.INF
 var _wander_t := 0.0
 var _blind_dir := Vector3.FORWARD
 var _blind_turn := 1.0
+var _choke_time := 0.0
+var _choke_y := 0.0
 
 
 func setup(v: int, player: Player) -> void:
@@ -365,10 +369,37 @@ func start_chase(alarm := false) -> void:
 		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
 	wake_delay = -1.0
 	# she screams and the grannies around her join in
-	if alarm and Game.director:
+	if alarm and not lone and Game.director:
 		for o in Game.director.nearby_grannies(global_position, 10.0):
-			if o != self and o.state == S.WANDER:
+			if o != self and o.state == S.WANDER and not o.lone:
 				o.start_chase(false)
+
+
+## The light sword goes through her: the head off, or in two at the waist. Seared, so no fountains of blood.
+func cut(dir: Vector3, neck: bool) -> void:
+	if not is_alive():
+		return
+	var side := dir.cross(Vector3.UP).normalized() * randf_range(-1.0, 1.0)
+	_detach("Head" if neck else "Torso", dir * 3.0 + side + Vector3.UP * randf_range(2.0, 3.5), false)
+	velocity = dir * 2.0
+	_die(dir, true)
+	set_physics_process(true)
+
+
+## Lifted off the floor by the throat (the choke of Order 67); after `time` seconds her neck gives.
+func choke(time: float) -> void:
+	if not is_alive() or state == S.CHOKED:
+		return
+	seated = false
+	standing = false
+	wake_delay = -1.0
+	state = S.CHOKED
+	_state_t = 0.0
+	_choke_time = time
+	_choke_y = global_position.y + CHOKE_LIFT
+	_scream_t = time + 1.0
+	Audio.play_at(Audio.pick("granny_blind", 3), global_position, -2.0, 0.25)
+	set_physics_process(true)
 
 
 func _die(dir: Vector3, gibbed: bool, quiet := false) -> void:
@@ -497,7 +528,13 @@ func _physics_process(delta: float) -> void:
 			_flinch = 1.0
 		S.AMBUSH:
 			velocity = Vector3.ZERO
-	if not is_on_floor():
+		S.CHOKED:
+			velocity = Vector3.UP * clampf((_choke_y - global_position.y) * 6.0, -3.0, 3.0)
+			hspeed = 4.0   # her legs kick
+			if _state_t > _choke_time:
+				Audio.play_at("neck_snap", global_position + Vector3.UP * 1.4, 2.0)
+				_die(-global_basis.z, false)
+	if not is_on_floor() and state != S.CHOKED:
 		velocity.y -= 20.0 * delta
 	move_and_slide()
 	_flinch = maxf(_flinch - delta * 2.2, 0.0)
@@ -786,6 +823,8 @@ func _animate(delta: float, hspeed: float) -> void:
 		body_y = -0.15 * clampf(_state_t / 0.3, 0, 1)
 	elif state == S.LEAP:
 		lean = -0.2
+	elif state == S.CHOKED:
+		lean = -0.25
 	elif blinded:
 		lean = 0.28 + 0.06 * s
 	if legs == 1:
@@ -825,10 +864,12 @@ func _animate(delta: float, hspeed: float) -> void:
 			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
 		if parts.has(arm):
 			var ar: Transform3D = rest[arm]
-			if blinded and parts.has("Head"):
+			if (blinded or state == S.CHOKED) and parts.has("Head"):
 				# One rigid mesh per arm: aim the palm at the moving eye and foreshorten the sleeve.
 				var rub := sin(_phase * 3.5 + sgn)
 				var eye := Vector3(-sgn * (0.055 + rub * 0.018), 0.165 + rub * 0.014, -0.16)
+				if state == S.CHOKED:
+					eye = Vector3(-sgn * (0.07 + rub * 0.012), -0.03, -0.09)   # both hands at her throat
 				var reach_eye: Vector3 = parts["Head"].transform * eye - ar.origin
 				var palm := Vector3(-sgn * 0.14, -0.43, -0.17)
 				var lift := Basis(Quaternion(palm.normalized(), reach_eye.normalized()))

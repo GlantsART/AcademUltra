@@ -9,6 +9,11 @@ const TRACK := HALF + 0.02
 var _leaves: Array[AnimatableBody3D] = []
 var _travel := 0.0
 var _hold := 0.0
+var locked := false:          # shut for everyone (Order67)
+	set(value):
+		locked = value
+		_hold = 0.0
+		set_physics_process(true)
 
 
 func build(k: Kit, width: float) -> void:
@@ -99,9 +104,9 @@ func _wake(_body: Node3D) -> void:
 func _physics_process(delta: float) -> void:
 	var occupied := has_overlapping_bodies()
 	_hold = maxf(0.0, _hold - delta)
-	var target := TRACK if occupied or _hold > 0 else 0.0
-	_travel = move_toward(_travel, target, delta * (7.0 if target > 0 else 2.7))
+	var target := TRACK if (occupied or _hold > 0) and not locked else 0.0
+	_travel = move_toward(_travel, target, delta * (7.0 if target > 0 or locked else 2.7))
 	_leaves[0].position = Vector3.LEFT * (HALF * 0.5 + _travel)
 	_leaves[1].position = Vector3.RIGHT * (HALF * 0.5 + _travel)
-	if _travel == target and (occupied or _hold <= 0):
+	if _travel == target and (occupied or _hold <= 0 or locked):
 		set_physics_process(false)

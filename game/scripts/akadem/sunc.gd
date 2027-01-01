@@ -9,6 +9,8 @@ const Square := preload("res://scripts/akadem/sunc_square.gd")
 const Classes := preload("res://scripts/akadem/sunc_classes.gd")
 const Hall := preload("res://scripts/akadem/sunc_hall.gd")
 var bounds: Rect2
+## Every room: level (0..4), id ("3.20" or a name), numbered, side (the door is at x = 3.86 * side), xf (its frame here).
+var rooms: Array[Dictionary] = []
 var _north_inv := Kit.NORTH.inverse()
 
 

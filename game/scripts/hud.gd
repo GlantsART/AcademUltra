@@ -327,7 +327,7 @@ func _process(delta: float) -> void:
 			pip.visible = dash_on
 		_dash_label.visible = dash_on
 		_cross.visible = on_foot
-		_ammo.visible = on_foot and not p.duel
+		_ammo.visible = on_foot and not p.duel and not p.sword_only
 		_weapon.visible = _ammo.visible
 	if _end_wait >= 0.0:
 		_end_wait += delta

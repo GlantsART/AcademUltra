@@ -77,6 +77,7 @@ var _meeting: Array = []    # grannies of the meeting at the current route point
 var _meeting_wp := -1       # route point whose meeting has been placed
 var _meeting_shot := false  # he fired in sight of the meeting
 var _ride_t := 2.0
+var order: Order67          # the locked-in stage in SUNC, when he walks in there between the fights
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -105,6 +106,10 @@ func _ready() -> void:
 	add_child(_marker)
 	Audio.start_loop("wind_loop", -20.0)
 	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+	if map is AkademMap and map.world.sunc:
+		order = Order67.new()
+		order.setup(self, map.world.sunc)
+		add_child(order)
 	_load_intro()
 	var saved := Game.checkpoint() if Game.continuing else {}
 	Game.continuing = false
@@ -118,6 +123,8 @@ func _ready() -> void:
 		Game.kills_changed.emit(Game.kills)
 		Game.play_time = saved.time
 		_front_cleared = saved.front
+		if order and saved.get("order", false):
+			order.skip()
 		_end_intro(int(saved.wp))
 
 
@@ -244,6 +251,8 @@ func _process(delta: float) -> void:
 
 	match phase:
 		Phase.ROUTE:
+			if order and order.tick(delta):
+				return   # locked in SUNC: the route, its arrow and its grannies wait
 			if mission:
 				mission.tick(delta)
 			if arena_active:
@@ -511,7 +520,7 @@ func _save_route() -> void:
 	if file == null:
 		push_warning("Не удалось сохранить маршрут")
 		return
-	file.store_string(JSON.stringify({"version":1,"wp":wp_index,"front":_front_cleared,
+	file.store_string(JSON.stringify({"version":1,"wp":wp_index,"front":_front_cleared,"order":order != null and order.is_done(),
 		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":player.rotation.y,"kills":Game.kills,"time":Game.play_time}))
 	file.close()
 	if DirAccess.rename_absolute(Game.SAVE + ".tmp",Game.SAVE) != OK:
@@ -1122,6 +1131,8 @@ func _forest_ambush() -> void:
 # ------------------------------------------------------------------ button / escape
 
 func on_interact() -> void:
+	if phase == Phase.ROUTE and order and order.interact():
+		return
 	if phase == Phase.ROUTE and mission and mission.interact():
 		return
 	if phase == Phase.ROUTE and _scooter_interact():

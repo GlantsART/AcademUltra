@@ -101,6 +101,15 @@ var is_dead := false
 var mount: Node3D = null
 ## The scooter he rides (ride / dismount): he stays this body, standing on its deck, shotgun in one hand.
 var vehicle: Scooter = null
+## Order 67 (SUNC): the guns and the stream are put away; all he has is the light sword (LightSaber) he takes there.
+var sword_only := false:
+	set(value):
+		if value == sword_only:
+			return
+		sword_only = value
+		_weapon_commands.clear()
+		piss.stop()   # unholsters: before the guns are put away
+		weapons.set_holstered(value)
 ## 0 sober .. 1 drunk (get_drunk / sober_up).
 var drunk := 0.0
 var dash_charges := float(DASH_CHARGES)
@@ -417,7 +426,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
-	if controls_enabled and Game.is_playing() and Input.is_action_pressed("piss"):
+	if controls_enabled and Game.is_playing() and not sword_only and Input.is_action_pressed("piss"):
 		piss.advance(delta, _eye_y, camera)
 	else:
 		piss.stop()

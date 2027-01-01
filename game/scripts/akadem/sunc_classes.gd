@@ -85,6 +85,7 @@ func _room(f: Transform3D, level: int, number: Variant, side: int, bay: float, i
 	var numbered := number is int
 	var id := "%d.%d" % [level + 1, number] if numbered else str(number)
 	var kind := _kind(id)
+	k.root.rooms.append({"level": level, "id": id, "numbered": numbered, "side": side, "xf": f})
 	var name := str(NAMES.get(kind, id)) if numbered else id
 	if id == "5.14":
 		name = "Электричество"

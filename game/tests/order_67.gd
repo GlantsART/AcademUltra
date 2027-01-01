@@ -1,0 +1,272 @@
+extends Node
+## «Приказ 67» в СУНЦ на настоящем main.tscn:
+##   godot --headless --fixed-fps 60 --path game res://tests/order_67.tscn
+## Выход: 0 — всё прошло, 1 — есть проваленные проверки, 2 — лимит кадров.
+##
+## 1. Антон входит с площади своими ногами: двери захлопываются, наружу не выйти, звонит агент.
+## 2. Вынесли наружу до того, как он взял меч, — двери открыты, оружие при нём, всё начнётся заново.
+## 3. После приказа ружья убраны, в каждом классе со второго этажа по одной обычной бабке, на первом никого.
+## 4. Меч: ЛКМ рубит только перед собой и не сквозь стену, Q — бросок туда и обратно, E — удушение на область.
+## 5. Бабка просыпается, когда видит его; убиты все — двери открыты, на улице оружие и задача маршрута возвращаются.
+
+const TestExit := preload("res://tests/test_exit.gd")
+const Kit := preload("res://scripts/akadem/sunc_kit.gd")
+const MAX_TICKS := 12000
+const St := Order67.St
+
+var _d: Director
+var _p: Player
+var _o: Order67
+var _s: Node3D
+var _checks := 0
+var _failed := PackedStringArray()
+var _ticks := 0
+var _god := true
+
+
+func _ready() -> void:
+	add_child((load("res://scenes/main.tscn") as PackedScene).instantiate())
+	_run.call_deferred()
+
+
+func _physics_process(_delta: float) -> void:
+	_ticks += 1
+	if _ticks == MAX_TICKS:
+		print("RESULT: TIMEOUT state=", _o.state if _o else -1)
+		TestExit.quit(get_tree(), 2, _p)
+	if _p and _god:
+		_p.invulnerable_until = Time.get_ticks_msec() / 1000.0 + 5.0
+
+
+func _check(ok: bool, what: String) -> void:
+	_checks += 1
+	print("  [%s] %s" % ["PASS" if ok else "FAIL", what])
+	if not ok:
+		_failed.append(what)
+
+
+func _step(n := 1) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+
+func _tap(action: String) -> void:
+	for on: bool in [true, false]:
+		var e := InputEventAction.new()
+		e.action = action
+		e.pressed = on
+		Input.parse_input_event(e)
+		await _step(2)
+
+
+func _until(cond: Callable, limit: int) -> bool:
+	for i in limit:
+		if cond.call():
+			return true
+		await _step()
+	return cond.call()
+
+
+func _place(at: Vector3, look: Vector3) -> void:
+	_p.velocity = Vector3.ZERO
+	_p.global_position = _s.to_global(at)
+	var to := _s.to_global(look) - _p.global_position
+	_p.set_look(atan2(-to.x, -to.z))
+
+
+func _walk_in() -> bool:
+	_place(Vector3(20, 0.2, Kit.DOOR_Z), Vector3(0, 0, Kit.DOOR_Z))
+	Input.action_press("move_forward", 0.9)
+	var ok := await _until(func(): return _o.state != St.WAIT, 400)
+	Input.action_release("move_forward")
+	return ok
+
+
+func _door_shut() -> bool:
+	var q := PhysicsRayQueryParameters3D.create(_s.to_global(Vector3(13, 1.5, Kit.DOOR_Z)), _s.to_global(Vector3(8, 1.5, Kit.DOOR_Z)), Game.LAYER_WORLD)
+	return not _p.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+## A granny of the order put at a place of the hall (the school's frame), awake or frozen.
+func _bring(g: Granny, at: Vector3) -> Granny:
+	g.global_position = _s.to_global(at)
+	g.state = Granny.S.AMBUSH   # stands where she is put
+	g.velocity = Vector3.ZERO
+	g.set_physics_process(true)
+	return g
+
+
+func _next() -> Granny:
+	for g in _o.squad:
+		if is_instance_valid(g) and g.is_alive() and g.state == Granny.S.WANDER:
+			return g
+	return null
+
+
+func _run() -> void:
+	_d = Game.director
+	_p = Game.player
+	_o = _d.order
+	_s = (Game.map as AkademMap).world.sunc
+	await _step(5)
+	_check(_o != null and _o._prop.visible, "меч лежит на ресепшене с начала игры")
+	_d.skip_intro()
+	await _step(5)
+	var objective: String = Game.hud._obj_text.text
+
+	# 1-2: the doors, the phone, out again before the sword
+	_check(await _walk_in(), "вход с площади запускает событие")
+	_check(_p.weapons.visible and not _p.sword_only, "до приказа ружья при нём")
+	await _step(25)
+	_check(_door_shut() and _o._entry.locked, "двери захлопнулись за спиной")
+	_check(_s.contains(_p.global_position) and _p.global_position.distance_to(_s.to_global(Vector3(10.4, 0, Kit.DOOR_Z))) > 2.5, "игрока не зажало створками")
+	_check(await _until(func(): return _o.state == St.RING, 120) and Game.hud._phone.visible, "звонит телефон")
+	_check(_d.alive_count() == 0, "до приказа бабок нет")
+	_p.global_position = _s.to_global(Vector3(24, 0.2, Kit.DOOR_Z))
+	await _step(70)
+	_check(_o.state == St.WAIT and not _o._entry.locked and not Game.hud._phone.visible and not _p.sword_only,
+		"вынесли наружу до меча: событие сброшено, двери работают")
+	_check(Game.hud._obj_text.text == objective, "задача маршрута на месте")
+
+	# 3: the order
+	_check(await _walk_in(), "второй вход снова запускает событие")
+	await _until(func(): return _o.state == St.RING, 200)
+	await _tap("interact")
+	_check(_o.state == St.CALL and Game.hud._phone_text.text == "Выполнить приказ 67.", "агент: «Выполнить приказ 67.»")
+	_check(Audio.get_stream(Order67.VOICE) != null, "реплика озвучена")
+	_check(await _until(func(): return _o.state == St.TAKE, 400), "приказ отдан")
+	await _step(60)
+	_check(_p.sword_only and not _p.weapons.visible, "ружья убраны")
+	var per_room := {}
+	var bad := PackedStringArray()
+	for g in _o.squad:
+		per_room[g.get_meta("room")] = per_room.get(g.get_meta("room"), 0) + 1
+		var local := _s.to_local(g.global_position)
+		if g.variant > 3 or not _s.contains(g.global_position) or local.y < Kit.GROUND + Kit.RISE - 0.1:
+			bad.append("%s at %s" % [g.get_meta("room"), local])
+	var rooms := 0
+	for r: Dictionary in _s.rooms:
+		if r.numbered and r.level >= 1:
+			rooms += 1
+			if per_room.get(r.id, 0) != 1:
+				bad.append("room " + r.id)
+	_check(bad.is_empty() and _o.squad.size() == rooms and rooms > 40, "по одной обычной бабке в каждом из %d классов 2–5 этажей %s" % [rooms, bad])
+
+	# nobody stands in a desk or a wall, and each can walk out of her room
+	await _until(func(): return _d.map.is_nav_ready, 3000)
+	var stuck := PackedStringArray()
+	var hall := _s.to_global(Vector3(0, Kit.GROUND, Kit.DOOR_Z))
+	for g in _o.squad:
+		if g.test_move(g.global_transform.translated(Vector3.UP * 0.04), Vector3.ZERO):
+			stuck.append("%s в мебели" % g.get_meta("room"))
+		var path := NavigationServer3D.map_get_path(_p.get_world_3d().navigation_map, g.global_position, hall, true)
+		if path.is_empty() or path[-1].distance_to(hall) > 1.0 or Vector2(path[0].x - g.global_position.x, path[0].z - g.global_position.z).length() > 0.8:
+			stuck.append("%s без пути: начало %.2f, конец %.2f" % [g.get_meta("room"), path[0].distance_to(g.global_position) if path else -1.0, path[-1].distance_to(hall) if path else -1.0])
+	_check(stuck.is_empty(), "бабки стоят свободно и могут выйти из классов %s" % stuck)
+
+	# no way out
+	_place(Vector3(6.5, Kit.GROUND, Kit.DOOR_Z), Vector3(20, 0, Kit.DOOR_Z))
+	Input.action_press("move_forward")
+	await _step(90)
+	await _tap("dash")
+	await _step(40)
+	Input.action_release("move_forward")
+	_check(_s.contains(_p.global_position), "наружу не выйти, даже рывком")
+
+	# 4: the sword
+	_place(Vector3(6.0, Kit.GROUND, 7.0), Vector3(6.0, 0, 5))
+	await _step(10)
+	_check(Game.hud._prompt.text.contains("меч"), "подсказка у ресепшена")
+	var mag: int = _p.weapons.mags[0]
+	await _tap("interact")
+	_check(_o.state == St.HUNT and is_instance_valid(_o.saber) and not _o._prop.visible, "меч в руке")
+	await _step(10)
+	_check(_o.saber._choke_t < 0.0, "нажатие E у стола не тратит удушение")
+	await _tap("weapon_2")
+	await _tap("fire")
+	await _step(30)
+	_check(_p.weapons.mags[0] == mag and _p.weapons.mags[1] == 30 and not _p.weapons.visible, "ружья недоступны, ЛКМ рубит")
+	var y := Kit.GROUND
+	_place(Vector3(0, y, 10.5), Vector3(0, 0, 0))
+	var front := _bring(_next(), Vector3(0, y, 8.6))
+	var back := _bring(_next(), Vector3(0, y, 12.3))
+	await _step(30)
+	await _tap("fire")
+	await _step(30)
+	_check(not front.is_alive() and back.is_alive(), "ЛКМ: бабка впереди разрублена, за спиной цела")
+	# the partition of room 1.2 between them
+	_place(Vector3(-1.9, y, 21.0), Vector3(-6, 0, 21.0))
+	var behind := _bring(_next(), Vector3(-3.3, y, 21.0))
+	await _step(5)
+	await _tap("fire")
+	await _step(30)
+	_check(behind.is_alive(), "ЛКМ не достаёт сквозь стену")
+
+	_place(Vector3(0, y, 40.0), Vector3(0, 0, 0))
+	_bring(back, Vector3(0, y, 47.5))
+	var far1 := _bring(_next(), Vector3(0.3, y, 34.0))
+	var far2 := _bring(_next(), Vector3(-0.5, y, 28.0))
+	var beyond := _bring(_next(), Vector3(0, y, 21.0))
+	await _step(20)
+	await _tap("saber_throw")
+	_check(not _o.saber.in_hand() and is_instance_valid(_o.saber._disc), "Q: меч улетел")
+	_check(await _until(func(): return _o.saber.in_hand(), 180), "меч вернулся в руку")
+	_check(not far1.is_alive() and not far2.is_alive() and beyond.is_alive() and back.is_alive(),
+		"бросок разрубил двоих на пути, дальше 15 м и за спиной никого не тронул")
+	_bring(beyond, Vector3(0, y, 45.5))
+
+	_place(Vector3(0, y, 40.0), Vector3(0, 0, 0))
+	var squad: Array[Granny] = []
+	for at: Vector3 in [Vector3(-1.2, y, 35), Vector3(0.9, y, 34), Vector3(0, y, 32.5)]:
+		squad.append(_bring(_next(), at))
+	await _step(20)
+	await _tap("interact")
+	await _step(40)
+	_check(squad.all(func(g): return g.state == Granny.S.CHOKED and g.global_position.y > y + 0.5), "E: все трое подняты за горло")
+	_check(beyond.state != Granny.S.CHOKED, "удушение только перед собой")
+	await _step(80)
+	_check(squad.all(func(g): return not is_instance_valid(g) or not g.is_alive()), "удушение убивает")
+	_check(_o.saber.choke_ready() < 0.5, "удушение перезаряжается")
+
+	# 5: she wakes when she sees him; the rest sleep
+	var g32: Granny = null
+	var room: Dictionary
+	for r: Dictionary in _s.rooms:
+		if r.id == "4.19":
+			room = r
+	for g in _o.squad:
+		if g.is_alive() and g.get_meta("room") == "4.19" and g.state == Granny.S.WANDER:
+			g32 = g
+	_check(g32 != null, "в классе 4.19 бабка ждёт")
+	var xf: Transform3D = room.xf
+	_place(xf * Vector3(room.side * 5.2, 0.05, 6.0), xf * Vector3(room.side * 5.2, 0, 0))
+	await _step(60)
+	_check(g32.state == Granny.S.WANDER, "из коридора за стеной она его не видит")
+	_place(xf * Vector3(room.side * 3.0, 0.05, 1.6), xf * Vector3(-room.side * 2.6, 0, 1.7))
+	_check(await _until(func(): return g32.state != Granny.S.WANDER, 60), "вошёл в класс — бросилась на него")
+	_check(Game.hud._obj_sub.text.contains("на этаже"), "HUD: " + Game.hud._obj_sub.text)
+	var asleep := _o.squad.filter(func(g): return is_instance_valid(g) and g.state == Granny.S.WANDER and g.get_meta("room").begins_with("4."))
+	_check(asleep.size() >= 12, "остальные на этаже ждут в своих классах (%d)" % asleep.size())
+
+	for g in _o.squad.duplicate():
+		if is_instance_valid(g) and g.is_alive():
+			g.cut(Vector3.FORWARD, false)
+	for g in [back, behind, beyond]:
+		if is_instance_valid(g):
+			g.cut(Vector3.FORWARD, true)
+	_check(await _until(func(): return _o.state == St.CLEARED, 60) and not _o._entry.locked, "все убиты — двери открыты")
+	_check(_p.sword_only and is_instance_valid(_o.saber), "в здании меч ещё в руке")
+	_place(Vector3(5, Kit.GROUND, Kit.DOOR_Z), Vector3(20, 0, Kit.DOOR_Z))
+	Input.action_press("move_forward")
+	await _until(func(): return _o.state == St.DONE, 300)
+	Input.action_release("move_forward")
+	await _step(5)
+	_check(_o.is_done() and not _p.sword_only and _p.weapons.visible and not is_instance_valid(_o.saber), "на улице ружья вернулись, меча нет")
+	_check(Game.hud._obj_text.text == objective and _d._marker.visible, "маршрут продолжается с той же задачи")
+	_place(Vector3(20, 0.2, Kit.DOOR_Z), Vector3(0, 0, Kit.DOOR_Z))
+	Input.action_press("move_forward", 0.9)
+	await _step(200)
+	Input.action_release("move_forward")
+	_check(_o.state == St.DONE and _s.contains(_p.global_position) and not _o._entry.locked, "повторно приказ не отдают")
+	print("RESULT: ", "PASS" if _failed.is_empty() else "FAIL " + str(_failed), " (", _checks, " checks)")
+	TestExit.quit(get_tree(), 0 if _failed.is_empty() else 1, _p)

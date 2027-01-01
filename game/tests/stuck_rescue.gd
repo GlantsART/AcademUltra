@@ -608,6 +608,7 @@ func _normal_play(house: Vector3, spawn: Vector3) -> void:
 	_place(_map.yarche_door + _map.yarche.global_basis.z * 6.0 + Vector3.UP * 0.2)
 	await _quiet(240, "inside Ярче!")
 	_check(_p.is_on_floor() and _map.in_yarche(_p.global_position), "standing inside the store")
+	_d.order.skip()   # walking in would lock him up and clear the street of the grannies needed below (order_67.tscn)
 	var foyer := _map.world.sunc.to_global(Vector3(0, 0, 10.25))
 	_place(foyer + Vector3.UP * 0.25)
 	await _quiet(240, "inside СУНЦ")
