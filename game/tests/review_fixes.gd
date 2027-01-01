@@ -58,6 +58,7 @@ func run() -> void:
 	await store()
 	await hunters()
 	drone()
+	await school()
 	await death_music()
 	print("REVIEW FIXES FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)
@@ -324,6 +325,37 @@ func drone() -> void:
 	add_child(it)
 	check(it._buzz.bus == &"Effects", "the drone obeys the volume")
 	it.free()
+
+
+## He rides into SUNC and Order 67 locks him in: the scooter waits in the square, not behind the doors locked for good.
+func school() -> void:
+	clear()
+	var sunc: Node3D = Game.map.world.sunc
+	var scooter: Scooter = Game.map.mission_props.bar.scooter
+	d.scooter = scooter
+	for over: bool in [false, true]:   # carried out before he has the sword; the whole order
+		p.global_position = sunc.to_global(Vector3(6.5, 0.15, 10.25))
+		scooter.follow(p.global_position, 0.0, 0.0, 0.0, 0.0)
+		p.ride(scooter)
+		d.order._lock_in()
+		check(p.vehicle == null and sunc.contains(scooter.global_position), "the scooter is in the hall with him")
+		if over:
+			d.order._cleared()
+			d.order._finish()
+		else:
+			d.order._reset()
+		await phys(3)
+		var at := scooter.global_position
+		var far := Director._flat_dist(at, sunc.get_node("Entrance").global_position)
+		check(not sunc.contains(at) and far < 6.0, "%s: it stands by the entrance, %.1f m from it" % ["the order is done" if over else "the order is off", far])
+		check(d._body_fits(at + Vector3.UP * 0.35 + scooter.global_basis.z * 1.3), "and there is room to get on")
+		p.global_position = at + Vector3(0.8, 0.2, 0.0)
+		await phys(2)
+		check(d._scooter_interact() and p.vehicle == scooter, "he gets on")
+		await phys(20)
+		check(not p.test_move(p.global_transform, p.forward() * 3.0), "and rides off")
+		p.dismount()
+	d.scooter = null
 
 
 ## Dead, and out to the menu at once: the music of death does not follow.

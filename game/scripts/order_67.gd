@@ -24,6 +24,7 @@ const NOTICE := 0.4            # s before she charges: he has only just come in.
 const LEAP_WAIT := 1.0         # ...and no leap in the first second after that
 const LEVELS := 5
 const STAIRS := LEVELS         # the last list of dwarfs: those between two floors
+const PARK := Vector3(13.8, 0.084, 13.0)   # the scooter he came in on waits here, on the square beside the entrance
 const CLEAR_R := 1.3           # this far from the glass doors they can shut behind him without touching him
 const EMPTY := ["2.2", "2.3"]   # nobody in these: the first pair of the straight corridor, right of the stairs
 const DWARFS := 15            # to one ordinary granny...
@@ -231,6 +232,13 @@ func _lock_in() -> void:
 		if is_instance_valid(g) and g.is_alive() and not (g.arena or g.raider or g.wreck_target or director._meeting.has(g)):
 			Achievements.let_go(g)
 			g.queue_free()
+
+
+## The school is locked for good in the end: the scooter left in the hall would be lost in there.
+func _park_scooter() -> void:
+	var s := director.scooter
+	if s and _sunc.contains(s.global_position):
+		s.global_transform = _sunc.global_transform * Kit.at(PARK, -PI / 2)
 
 
 func _shut(on: bool) -> void:
@@ -551,6 +559,7 @@ func _arrow(target: Vector3) -> void:
 func _cleared() -> void:
 	_go(St.CLEARED)
 	_shut(false)
+	_park_scooter()
 	Audio.play("hint", -2.0, 0.0)
 	Game.hud.flash_message("ПРИКАЗ 67 ВЫПОЛНЕН", 3.5)
 	Game.hud.set_objective("Двери открыты. Выйди из СУНЦ")
@@ -576,6 +585,7 @@ func _reset() -> void:
 	squad.clear()
 	_remove_dwarfs()
 	_shut(false)
+	_park_scooter()
 	Audio.stop_sound(VOICE)
 	Game.hud.hide_phone()
 	Audio.play_music("music_combat_loop", true, -11.0)
