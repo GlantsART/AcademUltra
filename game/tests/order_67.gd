@@ -274,7 +274,7 @@ func _run() -> void:
 	_check(_o.saber.choke_ready() < 0.5, "удушение перезаряжается")
 
 	# 5: the dwarfs of the second floor
-	_check(_o.dwarfs_total == rooms * 15, "карликов %d: по 15 на обычную бабку" % _o.dwarfs_total)
+	_check(_o.dwarfs_total == (rooms - 34) * 15 + 2 * 179, "карликов %d: по 15 на обычную бабку, на 3 и 4 этажах на 30%% меньше" % _o.dwarfs_total)
 	var r39: Dictionary
 	for r: Dictionary in _s.rooms:
 		if r.id == "2.9":
@@ -341,7 +341,7 @@ func _run() -> void:
 	# the crowd of the third floor
 	var y2 := Kit.GROUND + 2 * Kit.RISE
 	_place(Vector3(0, y2, 9.5), Vector3(0, 0, 40))
-	_check(await _until(func(): return _o._nests[2].is_empty(), 600) and _o.dwarfs[2].size() == 17 * 15, "карликов на 3 этаже %d" % _o.dwarfs[2].size())
+	_check(await _until(func(): return _o._nests[2].is_empty(), 600) and _o.dwarfs[2].size() == 179, "карликов на 3 этаже %d" % _o.dwarfs[2].size())
 	await _step(200)
 	_check(_o.dwarfs[2].all(func(d): return not _in_room(d)), "все они в коридорах")
 
@@ -384,7 +384,7 @@ func _run() -> void:
 		"вернулся на этаж — карлики на месте")
 	_check(await _until(func(): return g311.state != Granny.S.WANDER, 60), "и обычная бабка просыпается")
 	_check(_o.awake > 0 and _o.awake < 120, "шум толпы — только от проснувшихся (%d из %d)" % [_o.awake, _d.alive_count()])
-	_o._nests[4].push_front({"room": r311, "pack": [] as Array[DwarfGranny], "tries": Order67.TRIES})
+	_o._nests[4].push_front({"room": r311, "pack": [] as Array[DwarfGranny], "tries": Order67.TRIES, "want": 15})
 	_check(await _until(func(): return _o._nests.all(func(n): return n.is_empty()), 600), "класс, где не хватило места, не держит очередь")
 
 	# 6: she wakes when she sees him; the rest sleep

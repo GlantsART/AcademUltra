@@ -24,7 +24,8 @@ const NOTICE := 0.4            # s before she charges: he has only just come in.
 const LEAP_WAIT := 1.0         # ...and no leap in the first second after that
 const LEVELS := 5
 const CLEAR_R := 1.3           # this far from the glass doors they can shut behind him without touching him
-const DWARFS := 15            # to one ordinary granny
+const DWARFS := 15            # to one ordinary granny...
+const DWARFS_HALLS := 0.7     # ...but so much of that on the floors where they all walk in the corridors
 const DWARFS_ACTIVE := 50     # the nearest ones move, the others stand still: each costs physics
 const DWARF_R := 16.0         # no further than this
 const TRIES := 400            # random places tried in a room: then it has as many as fit
@@ -242,10 +243,16 @@ func _answer() -> void:
 		if r.numbered and r.level >= 1:
 			_queue.append(r)
 	total = _queue.size()
-	dwarfs_total = total * DWARFS
+	dwarfs_total = 0
 	dwarfs_killed = 0
 	for l in LEVELS:
-		_nests[l] = _queue.filter(func(r): return r.level == l).map(func(r): return {"room": r, "pack": [] as Array[DwarfGranny], "tries": 0})
+		var rooms := _queue.filter(func(r): return r.level == l)
+		var all := roundi(rooms.size() * DWARFS * (DWARFS_HALLS if l in Classes.SHUT_LEVELS else 1.0))
+		dwarfs_total += all
+		_nests[l] = []
+		for i in rooms.size():   # shared out evenly
+			_nests[l].append({"room": rooms[i], "pack": [] as Array[DwarfGranny], "tries": 0,
+				"want": floori(all * (i + 1.0) / rooms.size()) - floori(all * float(i) / rooms.size())})
 
 
 func _order_given() -> void:
@@ -356,7 +363,7 @@ func _hatch() -> void:
 			best = nest
 	for i in n:
 		_hatch_one(best, level)
-		if best.pack.size() >= DWARFS or best.tries >= TRIES:
+		if best.pack.size() >= best.want or best.tries >= TRIES:
 			_nests[level].erase(best)
 			return
 
