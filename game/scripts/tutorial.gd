@@ -77,7 +77,7 @@ func _hide() -> void:
 func _on_duty() -> bool:
 	var p := Game.player as Player
 	var d := Game.director as Director
-	if p == null or d == null or p.is_dead or not p.controls_enabled or p.vehicle or p.mount or p.duel:
+	if p == null or d == null or p.is_dead or not p.controls_enabled or p.vehicle or p.mount or p.duel or p.sword_only:
 		return false
 	return Game.state == Game.State.INTRO or (Game.state == Game.State.PLAY and d.phase == Director.Phase.ROUTE
 		and d.wp_index <= LAST_WAYPOINT)

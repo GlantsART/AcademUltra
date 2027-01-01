@@ -374,7 +374,7 @@ func _update_sun(delta: float) -> void:
 	if Engine.get_physics_frames() % 6 == 0 and player:
 		var sun := Game.main.get_node_or_null("Sun") as DirectionalLight3D if is_instance_valid(Game.main) else null
 		var map := Game.map as MapBuilder
-		if map and map.in_cellar(player.global_position):
+		if map and map.indoors(player.global_position):
 			_sun_goal = 0.0
 		elif sun:
 			var from := player.eye_position()
@@ -512,7 +512,7 @@ func _fire() -> void:
 					pushes[gid][2] += dir
 			else:
 				Effects.bullet_mark(res.position, res.normal, col, d["id"] == "shotgun", res.shape)
-				if res.position.y < 0.15 and not (map and map.in_cellar(res.position)):
+				if res.position.y < 0.15 and not (map and map.indoors(res.position)):
 					Effects.snow_puff(res.position, res.normal)
 				else:
 					Effects.sparks(res.position, res.normal)

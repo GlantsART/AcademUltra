@@ -4,6 +4,7 @@ extends SceneTree
 ## up; then checked: the reach threshold (57 m is not yet, 53 m is), the start of a fight from afar, the facing along the
 ## route on both sides of reaching, and a death that brings him back to the spot.
 ## --mission=wreck: the rage at the wreck is over, the checkpoint moves on.
+## --mission=order: SUNC stays locked after a death once Order 67 is done, and is open before it.
 ## No class names in typed vars: --script mode cannot compile scripts that use the Game autoload, so story_start.gd is loaded at run time.
 var game
 var ss
@@ -178,6 +179,19 @@ func after_wreck() -> void:
 	check_facing(7, "the store, from the spot before the duel point")
 	await retry("after the tasks")
 
+## Order 67 is done once a game: a death does not open the school again.
+func order_done() -> void:
+	game.director._save_route()
+	check(not game.respawn.has("order") and not game.director.order._entry.locked, "before the order the school is open")
+	game.director.order._go(6)
+	game.director.order._ui = {"text": "", "sub": "", "marker": true}
+	game.director.order._finish()
+	check(game.respawn.get("order", false) == true, "the finished order is in the checkpoint")
+	await retry("after the order")
+	check(game.director.order.is_done() and game.director.order._entry.locked and not game.director.order._prop.visible,
+		"after a death the school is still locked")
+	check(game.respawn.get("order", false) == true, "and the next checkpoint keeps it")
+
 func run():
 	var mode := ""
 	for arg in OS.get_cmdline_user_args():
@@ -193,6 +207,8 @@ func run():
 		ss.rage(game.director)
 		await physics_frame
 		await after_wreck()
+	elif mode == "order":
+		await order_done()
 	elif mode != "":
 		await launch()
 	print("CHECKPOINT FAILURES ", failures)

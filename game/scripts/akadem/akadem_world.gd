@@ -7,10 +7,12 @@ extends Node3D
 const DATA_PATH := "res://data/akadem/akadem_proto.json"
 const FACADE_SHADER := preload("res://scripts/akadem/facade.gdshader")
 const GROUND_SHADER := preload("res://scripts/akadem/ground.gdshader")
+const Sunc := preload("res://scripts/akadem/sunc.gd")
 
 const KEY_COLOR := {
 	"ngu_new": Color(0.2, 0.45, 0.9),
 	"ngu_main": Color(0.4, 0.58, 0.88),
+	"sunc": Color("399cd6"),
 	"dorm4": Color(0.95, 0.55, 0.15),
 	"dorm5": Color(0.95, 0.4, 0.15),
 	"dom_uchenyh": Color(0.62, 0.35, 0.75),
@@ -58,6 +60,7 @@ var tree_sway: TreeSway            # trees the car crashed into rock and shed sn
 var chunks: Array[Node3D] = []      # building chunk roots, origin at the chunk centre
 var domes: Array[Node3D] = []
 var boundary_body: StaticBody3D     # invisible wall around the play area
+var sunc: Sunc
 
 var _body: StaticBody3D
 var _col_faces := PackedVector3Array()  # props, rinks: committed as one trimesh
@@ -65,7 +68,7 @@ var _trunk_faces := PackedVector3Array()  # tree trunks: solid, but not part of 
 var _store := {}                        # game mode: door, out, half width, depth of the store model
 var _foot := {}                         # game mode: chunk (Vector2i) -> footprints of the near buildings, see in_building
 var _wall_ring := PackedVector2Array()  # game mode: outline of the outer wall, see wall_ring
-var _clear: Array[Vector3] = []         # game mode: (x, z, r) circles kept free of trees and props (story sets)
+var _clear: Array[Vector3] = []         # (x, z, r) circles kept free of trees and props (story sets, SUNC's square)
 var _mall_clear_bounds := Rect2()
 var _mall_clear_zones: Array[Array] = [] # [bounds, polygon] in world XZ
 var _solid_props := {}                  # chunk -> oriented boxes before conversion to hollow triangle shells
@@ -98,7 +101,7 @@ func build() -> void:
 	data = parsed
 	preload("res://scripts/akadem/ngu_passages.gd").cut(self)  # arches through the NGU wings, before walls and nav
 	preload("res://scripts/akadem/ngu_square.gd").clear(self)  # no trees or props on the NGU square, before props and trees
-	keypoints = data.get("keypoints", [])
+	keypoints = data.get("keypoints", []).duplicate()
 	for p in data.get("boundary", []):
 		boundary.append(Vector2(p[0], p[1]))
 	var sp: Dictionary = data.get("spawn", {})
@@ -198,7 +201,7 @@ static func _area(poly: PackedVector2Array) -> float:
 	return s * 0.5
 
 
-## Is (x, z) kept free for a story set or the mall's stairs and plazas?
+## Is (x, z) kept free for a story set, SUNC's square or the mall's stairs and plazas?
 func cleared(x: float, z: float) -> bool:
 	for c in _clear:
 		if Vector2(x - c.x, z - c.y).length() < c.z:
@@ -246,8 +249,8 @@ func _blocks_store(b: Dictionary) -> bool:
 
 
 ## Game mode: is a spawn point at p inside a closed house or within `radius` of its wall? Only the street level
-## counts: raised parts and canopies above head height (base) and roofs below p.y are ignored; the store model
-## is not among the footprints. Courtyards (inner rings) are outside, but their walls still keep the radius.
+## counts: raised parts and canopies above head height (base) and roofs below p.y are ignored. The walkable
+## store and school are excluded, as StuckWatch uses these footprints to detect players inside solid houses.
 func in_building(p: Vector3, radius: float) -> bool:
 	var q := Vector2(p.x, p.z)
 	for kx in range(floori((q.x - radius) / CHUNK), floori((q.x + radius) / CHUNK) + 1):
@@ -777,6 +780,20 @@ func _build_buildings() -> void:
 		if game_mode and (String(b.get("key", "")) == "yarche" or _blocks_store(b)):
 			continue   # the store model stands here instead
 		var pts := _pts(b.get("v", []))
+		if b.get("osm") == Sunc.OSM:
+			if sunc:
+				continue   # the data has it in two pieces of different height
+			sunc = Sunc.new()
+			add_child(sunc)
+			sunc.build(Sunc.outline(data.buildings))
+			chunks.append(sunc)  # shell, glass, lights and furniture sink together in the ending
+			if not game_mode:
+				keypoints.append(sunc.keypoint())
+			# Keep the paved square clear, and retire the generated door spawn on the west wall.
+			for c: Vector3 in [Vector3(24, 12, 18), Vector3(22, 32, 11.5), Vector3(-13.8, -7.4, 2.0)]:
+				var center := sunc.to_global(Vector3(c.x, 0, c.y))
+				_clear.append(Vector3(center.x, center.z, c.z))
+			continue
 		if b.get("tsvetnoy_shell", false) or b.get("zhemchuzhnaya_34", false):
 			continue
 		if b.get("mall", false) or b.get("mall6a", false) or b.get("hut", false) or b.get("ilyicha8", false) or b.get("campus_small", false):
@@ -1306,7 +1323,7 @@ func _build_details() -> void:
 	var low := PackedVector3Array()
 	var ents: Array = data.get("entrances", [])
 	for e in ents:
-		if in_store(float(e[0]), float(e[1]), 1.5):
+		if in_store(float(e[0]), float(e[1]), 1.5) or (sunc and sunc.contains(Vector3(e[0], 0, e[1]), 0.5)):
 			continue
 		var kind := int(e[4])
 		var name := "entrance_%d" % kind
@@ -1367,6 +1384,8 @@ func _build_details() -> void:
 				_remember_solid(xf, AABB(Vector3(-1.35, -0.14, 0), Vector3(2.7, 2.285, 1)))
 	groups.clear()
 	for r in data.get("roofprops", []):
+		if sunc and sunc.contains(Vector3(r[0], 0, r[2]), 1.0):   # also the star in front of its wall: it has its own
+			continue
 		var name := "roof_%d" % int(r[4])
 		if not groups.has(name):
 			groups[name] = []
@@ -1722,8 +1741,8 @@ func _build_signs() -> void:
 	const CH := 120.0
 	var chunks := {}
 	for s in data.get("signs", []):
-		if in_store(float(s["p"][0]), float(s["p"][1]), 1.5):
-			continue   # the store model has its own sign
+		if in_store(float(s["p"][0]), float(s["p"][1]), 1.5) or (sunc and sunc.contains(Vector3(s["p"][0], 0, s["p"][1]), 0.5)):
+			continue   # the store and school have their own signs
 		var kind := String(s.get("kind", "shop"))
 		var yaw := deg_to_rad(float(s.get("yaw", 0.0)))
 		var y := float(s.get("y", 3.0))
@@ -1952,6 +1971,8 @@ func _label(text: String, pos: Vector3, size: int, color: Color, far: float, thr
 func _build_labels() -> void:
 	for lb in data.get("labels", []):
 		var p := Vector3(lb["p"][0], float(lb.get("y", 3.0)), lb["p"][1])
+		if sunc and sunc.contains(p):
+			p.y = Sunc.Kit.GROUND + 5 * Sunc.Kit.RISE + 2.5
 		match String(lb.get("kind", "")):
 			"key":
 				_label(String(lb["text"]), p, 260, KEY_COLOR.get(String(lb.get("key", "")), Color.WHITE).lightened(0.3), 0.0, true)

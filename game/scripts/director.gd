@@ -129,6 +129,7 @@ var _variant_wp := -1        # the route point the count of new kinds below is f
 var _variant_n := 0          # its arena grannies asked for so far: one in VARIANT_EVERY, the second first, is a new kind
 var _variant_turn := 0       # the next kind of that point to try
 var _street_n := 0           # the same for the grannies in the streets
+var order: Order67          # the locked-in stage in SUNC, when he walks in there between the fights
 
 
 func setup(m: MapBuilder, p: Player, c: GetawayCar) -> void:
@@ -170,6 +171,10 @@ func _ready() -> void:
 	add_child(_arrow)
 	Audio.start_loop("wind_loop", -20.0)
 	_mutter = Audio.start_loop("granny_mutter_loop", -80.0)
+	if map is AkademMap and map.world.sunc:
+		order = Order67.new()
+		order.setup(self, map.world.sunc)
+		add_child(order)
 	_load_intro()
 	var saved := {}
 	if Game.continuing:
@@ -192,6 +197,8 @@ func _ready() -> void:
 		_front_cleared = saved.front
 		_hunters = saved.get("hunters", []).duplicate()
 		_mission_reached = saved.get("reached", false) == true
+		if order and saved.get("order", false) == true:
+			order.skip()
 		if died and (saved.has("rage") or saved.has("escape")):
 			_come_back(saved)
 		else:
@@ -349,6 +356,8 @@ func _process(delta: float) -> void:
 
 	match phase:
 		Phase.ROUTE:
+			if order and order.tick(delta):
+				return   # locked in SUNC: the route, its arrow and its grannies wait
 			if mission:
 				mission.tick(delta)
 			if _front_stage:
@@ -385,7 +394,8 @@ func _process(delta: float) -> void:
 
 func _update_mutter() -> void:
 	if _mutter:
-		var alive := alive_count()
+		# the hundreds standing in SUNC's other classrooms are not heard
+		var alive := order.awake if order and order.is_running() else alive_count()
 		_mutter.volume_db = lerpf(_mutter.volume_db, -40.0 + clampf(alive / 30.0, 0.0, 1.0) * 26.0 if alive > 0 else -80.0, 0.02)
 
 
@@ -711,6 +721,8 @@ func _save_route() -> void:
 	Game.respawn = {"wp":wp_index,"front":_front_cleared,"reached":_mission_reached,
 		"x":pos.x,"y":pos.y,"z":pos.z,"yaw":at.yaw,"kills":Game.kills,"deaths":Game.deaths,"spared":Game.spared,"time":Game.play_time,
 		"difficulty":Game.Difficulty.LEVELS[Game.difficulty].id}
+	if order and order.is_done():
+		Game.respawn["order"] = true   # SUNC stays locked for good
 	# story flags come from the state, so that a new save (a level or a checkpoints switch) keeps them:
 	# the escape while it runs, the revenge while its tasks are still to do
 	if phase == Phase.ESCAPE_FOOT or phase == Phase.DRIVE:
@@ -1185,7 +1197,7 @@ func _is_behind(p: Vector3) -> bool:
 
 ## How many grannies are left in the running fight, "" without one. For the casual level (casual_help.gd).
 func left_text() -> String:
-	if phase != Phase.ROUTE:
+	if phase != Phase.ROUTE or (order and order.is_running()):   # (the order has its own count)
 		return ""
 	if arena_active:
 		var left := "Осталось бабок: %d" % (arena_budget + _arena_alive_count())
@@ -1442,7 +1454,7 @@ func _snap_nav(p: Vector3) -> Vector3:
 		if c == Vector3.INF or c.distance_to(Vector3(p.x, c.y, p.z)) > 4.0 or absf(c.y - p.y) > 1.5:
 			return Vector3.INF
 		s = c + Vector3(0, 0.1, 0)
-	if map.in_building(s, Granny.BODY_RADIUS):
+	if _in_house(s):
 		return Vector3.INF
 	if _body_fits(s):
 		return s
@@ -1454,9 +1466,14 @@ func _snap_nav(p: Vector3) -> Vector3:
 			if c == Vector3.INF or Vector2(c.x - aside.x, c.z - aside.z).length() > 0.3 or absf(c.y - p.y) > 1.5:
 				continue
 			aside.y = c.y + 0.1
-		if not map.in_building(aside, Granny.BODY_RADIUS) and _body_fits(aside):
+		if not _in_house(aside) and _body_fits(aside):
 			return aside
 	return s if map.is_nav_ready else Vector3.INF   # without the navigation s may be deep inside a porch
+
+
+## Inside a house or in SUNC's rooms, where only Order67 puts grannies.
+func _in_house(p: Vector3) -> bool:
+	return map.in_building(p, Granny.BODY_RADIUS) or map.indoors(p)
 
 
 ## Nothing solid where a granny's body would stand. The navmesh lies about half a metre above the ground, so p is at her
@@ -1478,10 +1495,13 @@ func _visible_from_player(p: Vector3) -> bool:
 	return space.intersect_ray(q).is_empty()
 
 
-func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE) -> Granny:
-	var g := Granny.new()
+## g: a body of another class to put in (DwarfGranny).
+func spawn_granny(pos: Vector3, variant := 0, start_state := Granny.S.CHASE, g: Granny = null) -> Granny:
+	var stock := g == null   # the prepared models are for the ordinary ones
+	if stock:
+		g = Granny.new()
 	g.setup(variant if variant > 0 else randi_range(1, 3), player)
-	if g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
+	if stock and g.variant >= 1 and g.variant <= _models.size() and not _models[g.variant - 1].is_empty():
 		g.prepared_rig = _models[g.variant - 1].pop_back()
 	g.state = start_state
 	g.home = pos
@@ -1607,7 +1627,7 @@ func _ride_prompt() -> void:
 		Game.hud.set_prompt("")
 		return
 	var d := _flat_dist(player.global_position, scooter.global_position)
-	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.in_cellar(player.global_position):
+	if d > SCOOTER_FETCH and not _visible_from_player(scooter.global_position) and not map.indoors(player.global_position):
 		var side := player.global_basis.x
 		side.y = 0.0
 		var s := _snap_nav(player.global_position + side.normalized() * 2.2)
@@ -1722,6 +1742,8 @@ func _forest_ambush() -> void:
 # ------------------------------------------------------------------ button / escape
 
 func on_interact() -> void:
+	if phase == Phase.ROUTE and order and order.interact():
+		return
 	if (_front_stage or phase == Phase.BUTTON) and raid and raid.interact():
 		return
 	if phase == Phase.ROUTE and mission and mission.interact():

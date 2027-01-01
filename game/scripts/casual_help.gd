@@ -69,13 +69,18 @@ func _mark() -> void:
 	if cam == null:
 		return
 	var from := cam.global_position
-	var cellar: bool = Game.map.in_cellar(Game.player.global_position)
+	var feet: Vector3 = Game.player.global_position
+	var indoors: bool = Game.map.indoors(feet)
 	var screen := get_viewport_rect().grow(20.0)   # a mark half over the edge still shows
 	for g: Granny in Game.director._living:
+		if g.size < 1.0:
+			continue   # a dwarf is harmless
 		var at := g.get_global_transform_interpolated().origin
 		var dist := at.distance_to(from)
 		# passers-by in the street are not over the bar's guests, those of the raid are: they come down to him
-		if dist > RANGE or (Game.map.in_cellar(at) != cellar and not g.arena):
+		if dist > RANGE or (Game.map.indoors(at) != indoors and not g.arena):
+			continue
+		if g.lone and absf(at.y - feet.y) > 2.0:   # on another floor of SUNC
 			continue
 		at.y += OVER_HEAD * g.model.scale.y
 		if not cam.is_position_behind(at):
@@ -99,7 +104,8 @@ func _behind() -> bool:
 	var p := Game.player as Player
 	var ahead := -p.global_basis.z
 	for g: Granny in Game.director.nearby_grannies(p.global_position, BEHIND_DIST):
-		if g.blinded or g.state == Granny.S.WANDER or g.state == Granny.S.AMBUSH:   # does not see him
+		if g.blinded or g.state == Granny.S.WANDER or g.state == Granny.S.AMBUSH \
+				or g.state == Granny.S.CHOKED or g.size < 1.0:   # does not see him, or is no threat
 			continue
 		var to := (g.global_position - p.global_position) * Vector3(1, 0, 1)
 		if to.normalized().dot(ahead) < BEHIND_DOT and not g._wall_between():

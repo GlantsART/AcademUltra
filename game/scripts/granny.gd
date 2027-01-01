@@ -3,7 +3,7 @@ extends CharacterBody3D
 ## Insane granny. Body parts are separate nodes: shooting a limb tears it off,
 ## a headshot pops the head, torso hits make her flinch and eventually kill her.
 
-enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, PREP, VAULT, ACT }
+enum S { CHASE, WINDUP, LEAP, RECOVER, DYING, DEAD, AMBUSH, WANDER, STAGGER, BLIND, PREP, VAULT, ACT, CHOKED, FLEE }
 
 signal limb_shot(part: String)
 
@@ -37,6 +37,7 @@ const JUMP_CLEAR_COST := 0.3  # straight on, only low things on the line (the ru
 const JUMP_HIGH_COST := 1.6   # a high thing on the line: stop, crouch, jump, settle
 const STRAIGHT_MARGIN := 0.4  # one must be faster than the other by this much to change the choice
 const MAX_JUMP_VH := 9.0      # the fastest horizontal speed over an obstacle in a flight
+const CHOKE_LIFT := 0.95      # m off the floor while she is choked
 
 static var _capsule: CapsuleShape3D
 static var _hit_geometry := {}  # variant -> part -> local box and immutable shape
@@ -60,6 +61,8 @@ var entry := Vector3.INF      # where she came into the world: one that falls th
 var home := Vector3.INF       # where a wandering granny loiters
 var seated := false           # sits on a bench (her body stands in front of it) until the player comes close
 var standing := false         # stands still where she is (the grannies' meeting) until the chase starts
+var lone := false             # neither raises nor hears an alarm (one in every classroom, see Order67)
+var beat := PackedVector3Array()   # she walks about between these places (Order67: the corridors) until the chase starts
 var goal_override := Vector3.INF   # a story goal she runs at instead of the player (the exam ticket on the altar)
 var slow := 1.0               # speed factor set by the director (wading through barbed wire)
 var rally := 1.0              # speed factor from the elder's megaphone (kinds/elder.gd)
@@ -77,6 +80,7 @@ var leap_reach := KILL_RADIUS + 0.35   # how close the flying granny must pass t
 var blinded := false          # persists through STAGGER and RECOVER
 var speed := 5.6
 var pace := Game.granny_pace()   # difficulty: a factor on her running speed
+var size := 1.0               # DwarfGranny is smaller
 var torso_hp := TORSO_HP
 var limb_hp := {"Arm_L": LIMB_HP, "Arm_R": LIMB_HP, "Leg_L": LIMB_HP, "Leg_R": LIMB_HP}
 var lost := {}           # part name -> true
@@ -154,6 +158,8 @@ var _roof_age := 0.0           # s since the last landing on a roof (a drop off 
 var _roof := false             # on a roof: no navigation, straight on and off the edge
 var _roof_y := 0.0
 var _roof_still := 0.0
+var _choke_time := 0.0
+var _choke_y := 0.0
 
 
 func setup(v: int, player: Player) -> void:
@@ -181,7 +187,7 @@ class Rig:
 			area.free()
 
 
-static func prepare_rig(v: int) -> Rig:
+static func prepare_rig(v: int, targets := true) -> Rig:
 	var rig := Rig.new()
 	rig.model = Models.instance("granny_%d" % v)
 	for p: String in PARTS:
@@ -190,7 +196,8 @@ static func prepare_rig(v: int) -> Rig:
 			n = Models.find_prefix(rig.model, p)
 		if n:
 			rig.parts[p] = n
-			rig.hitboxes[p] = _new_hitbox(p)
+			if targets:
+				rig.hitboxes[p] = _new_hitbox(p)
 	return rig
 
 
@@ -578,13 +585,47 @@ func start_chase(alarm := false) -> void:
 		if is_instance_valid(target) and target.vehicle == null:
 			hunted = true
 		_state_t = 0.0
+		if not beat.is_empty():
+			_path = PackedVector3Array()   # not the one of her walk
+			_repath_t = 0.0
 		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
 	wake_delay = -1.0
 	# she screams and the grannies around her join in
-	if alarm and Game.director:
+	if alarm and not lone and Game.director:
 		for o in Game.director.nearby_grannies(global_position, 10.0):
-			if o != self and o.state == S.WANDER:
+			if o != self and o.state == S.WANDER and not o.lone:
 				o.start_chase(false)
+
+
+## The light sword goes through her: the head off, or in two at the waist. Seared, so no fountains of blood.
+func cut(dir: Vector3, neck: bool) -> void:
+	if not is_alive():
+		return
+	var side := dir.cross(Vector3.UP).normalized() * randf_range(-1.0, 1.0)
+	_detach("Head" if neck else "Torso", dir * 3.0 + side + Vector3.UP * randf_range(2.0, 3.5), false)
+	velocity = dir * 2.0
+	_die(dir, true)
+	set_physics_process(true)
+
+
+## Lifted off the floor by the throat (the choke of Order 67); after `time` seconds her neck gives.
+func choke(time: float) -> void:
+	if not is_alive() or state == S.CHOKED:
+		return
+	seated = false
+	standing = false
+	wake_delay = -1.0
+	state = S.CHOKED
+	_state_t = 0.0
+	_choke_time = time
+	_choke_y = global_position.y + CHOKE_LIFT
+	_scream_t = time + 1.0
+	_say(Audio.pick("granny_blind", 3), -2.0, 0.25)
+	set_physics_process(true)
+
+
+func _say(sound: String, volume_db := 0.0, pitch_var := 0.08) -> void:
+	Audio.play_at(sound, global_position, volume_db, pitch_var)
 
 
 ## credit: false for a death that is no kill (a spoiled rage target that gives up by herself).
@@ -602,8 +643,8 @@ func _die(dir: Vector3, gibbed: bool, quiet := false, credit := true) -> void:
 			h.queue_free()
 	hitboxes.clear()
 	if not quiet:
-		Audio.play_at(Audio.pick("granny_death", 2), global_position, -2.0)
-		Effects.ground_splat(global_position, 2.2)
+		_say(Audio.pick("granny_death", 2), -2.0)
+		Effects.ground_splat(global_position, 2.2 * size)
 	if credit:
 		Game.add_kill()
 		Achievements.granny_killed()
@@ -753,7 +794,13 @@ func _physics_process(delta: float) -> void:
 				return
 		S.AMBUSH:
 			velocity = Vector3.ZERO
-	if not is_on_floor():
+		S.CHOKED:
+			velocity = Vector3.UP * clampf((_choke_y - global_position.y) * 6.0, -3.0, 3.0)
+			hspeed = 4.0   # her legs kick
+			if _state_t > _choke_time:
+				Audio.play_at("neck_snap", global_position + Vector3.UP * 1.4 * size, 2.0 if size == 1.0 else -8.0)
+				_die(-global_basis.z, false)
+	if not is_on_floor() and state != S.CHOKED:
 		velocity.y -= 20.0 * delta
 	# no floor snap on a take-off, or she is pulled back to the ground
 	floor_snap_length = 0.0 if state == S.VAULT else 0.5
@@ -902,6 +949,12 @@ func _exit_tree() -> void:
 		_pending = null
 
 
+## A street-sized flanking offset can put the destination across a classroom wall or outside.
+func _school_route(goal: Vector3) -> bool:
+	var m := Game.map as AkademMap
+	return m != null and (m.in_school(goal) or m.in_school(global_position))
+
+
 func prepare_path(early := false) -> void:
 	if _stuck_t > 0.0 or _roof:
 		return   # on a sidestep or on a roof: nobody would take the path
@@ -949,7 +1002,7 @@ func _query_path(goal: Vector3) -> PackedVector3Array:
 ## Where her path leads: beside him, on her own flank. On a long way round (a house between them), and 5 s after it,
 ## straight to him: the place beside him can be past the other end of the house, and she would run back and forth.
 func _path_goal(goal: Vector3, side: Vector3, dist: float) -> Vector3:
-	return goal if _round_t > 0.0 else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
+	return goal if _round_t > 0.0 or _school_route(goal) else goal + side * _flank * clampf(dist * 0.45, 0.0, 14.0)
 
 
 ## Each granny comes from her own side (flank), zigzags across the line to the player
@@ -974,6 +1027,7 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 	var t := Engine.get_physics_frames() / float(Engine.physics_ticks_per_second)  # physics time: repeatable runs
 	var weave := side * sin(t * _weave_f + _seed) * _weave_a * clampf(dist / 7.0, 0.15, 1.0)
 	var nav_ok := map_b != null and map_b.is_nav_ready
+	var school := nav_ok and _school_route(goal)
 	var near := dist < 9.0 and absf(goal.y - global_position.y) < 1.5
 	if not nav_ok or (not near and _judge_t <= 0.0):
 		_detour = false
@@ -1000,7 +1054,10 @@ func _steer(delta: float, goal: Vector3, dist: float) -> Vector3:
 				_straight = _choose(goal, dist)
 	if not nav_ok or (not _detour and (near or _straight)):
 		return (dn + weave).normalized() + _separation()
-	var reach := 0.35 if _detour else 1.2  # a tight detour must hug the corner
+	# Cutting corners by a metre catches the capsule on the stair divider and the glass vestibule.
+	var reach := 0.35 if _detour or school else 1.2
+	if school:
+		weave *= 0.2
 	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < reach:
 		_path_i += 1
 	if _path_i < _path.size():
@@ -1074,7 +1131,7 @@ func _separation() -> Vector3:
 		return push
 	var pos := global_position
 	for o: Granny in Game.director.nearby_grannies(pos, SEP_RADIUS):
-		if o == self:
+		if o == self or o.size < size:   # she wades through the small ones
 			continue
 		var d := pos - o.global_position
 		d.y = 0.0
@@ -1109,8 +1166,37 @@ func _stumble(delta: float) -> float:
 	return pace
 
 
+## Walks her beat: along the navigation mesh to one of the places not too far away, a pause, on to another.
+func _walk_beat(delta: float) -> float:
+	_wander_t -= delta
+	if _wander_t <= 0.0:
+		_wander_t = randf_range(9.0, 15.0)   # (by then she is there, or something holds her)
+		var goal := beat[randi() % beat.size()]
+		for i in 6:
+			if goal.distance_to(global_position) < 24.0:
+				break
+			goal = beat[randi() % beat.size()]
+		_path = NavigationServer3D.map_get_path(get_world_3d().navigation_map, global_position, goal, true)
+		_path_i = 0
+	while _path_i < _path.size() and Vector2(_path[_path_i].x - global_position.x, _path[_path_i].z - global_position.z).length() < 0.4:
+		_path_i += 1
+	var v := Vector3.ZERO
+	if _path_i < _path.size():
+		var d := _path[_path_i] - global_position
+		d.y = 0.0
+		v = (d.normalized() + _separation() * 0.5).limit_length(1.0) * speed * 0.32
+		_face(d, delta * 5.0)
+	else:
+		_wander_t = minf(_wander_t, randf_range(0.5, 2.5))
+	velocity.x = lerpf(velocity.x, v.x, delta * 4.0)
+	velocity.z = lerpf(velocity.z, v.z, delta * 4.0)
+	return Vector2(velocity.x, velocity.z).length()
+
+
 ## Loiter around home: shuffle to a random spot, stand there muttering, repeat.
 func _wander(delta: float) -> float:
+	if not beat.is_empty():
+		return _walk_beat(delta)
 	if home == Vector3.INF:
 		home = global_position
 	_wander_t -= delta
@@ -1144,7 +1230,7 @@ func _base_ok(goal: Vector3) -> bool:
 	if map_b == null:
 		return false
 	return not (map_b.in_yarche(goal) or map_b.in_yarche(global_position) \
-		or map_b.in_cellar(goal) or map_b.in_cellar(global_position))
+		or map_b.indoors(goal) or map_b.indoors(global_position))
 
 
 func _may_jump(goal: Vector3) -> bool:
@@ -1691,6 +1777,8 @@ func _animate(delta: float, hspeed: float) -> void:
 		body_y = -0.15 * clampf(_state_t / 0.3, 0, 1)
 	elif state == S.LEAP:
 		lean = -0.2
+	elif state == S.CHOKED:
+		lean = -0.25
 	elif blinded:
 		lean = 0.28 + 0.06 * s
 	if steroid:
@@ -1750,10 +1838,12 @@ func _animate(delta: float, hspeed: float) -> void:
 			parts[leg].transform = Transform3D(Basis(Vector3.RIGHT, swing) * lr.basis, lr.origin)
 		if parts.has(arm):
 			var ar: Transform3D = rest[arm]
-			if blinded and parts.has("Head"):
+			if (blinded or state == S.CHOKED) and parts.has("Head"):
 				# One rigid mesh per arm: aim the palm at the moving eye and foreshorten the sleeve.
 				var rub := sin(_phase * 3.5 + sgn)
 				var eye := Vector3(-sgn * (0.055 + rub * 0.018), 0.165 + rub * 0.014, -0.16)
+				if state == S.CHOKED:
+					eye = Vector3(-sgn * (0.07 + rub * 0.012), -0.03, -0.09)   # both hands at her throat
 				var reach_eye: Vector3 = parts["Head"].transform * eye - ar.origin
 				var palm := Vector3(-sgn * 0.14, -0.43, -0.17)
 				var lift := Basis(Quaternion(palm.normalized(), reach_eye.normalized()))
@@ -1764,7 +1854,7 @@ func _animate(delta: float, hspeed: float) -> void:
 			var reach := -1.4 - 0.4 * sin(_phase * 2.0 + sgn) * run
 			if state == S.WINDUP:
 				reach = -2.6
-			elif state == S.LEAP:
+			elif state == S.LEAP or state == S.FLEE:
 				reach = -2.9
 			elif legs == 0:
 				reach = -2.2 + sin(_phase * 1.5 + sgn) * 0.8
@@ -1823,7 +1913,7 @@ func _process_dead(delta: float) -> void:
 		if _state_t > 0.8 and (is_on_floor() or _state_t > FALL_LIMIT):
 			state = S.DEAD
 			_state_t = 0.0
-			Effects.ground_splat(global_position + global_basis.z * 0.6 * _flinch_dir, 2.0)
+			Effects.ground_splat(global_position + global_basis.z * 0.6 * size * _flinch_dir, 2.0 * size)
 			if delta == 1.0 / 60.0:
 				# The corpse is stationary for 1080 physics ticks. A physics timer
 				# pauses with the scene and counts this tick as its first step.

@@ -52,7 +52,7 @@ func build() -> void:
 	var s: Array = g.get("spots", [])
 	for i in range(0, s.size() - 3, 4):
 		if world.cleared(float(s[i]), float(s[i + 1])):
-			continue   # the bench (or the yard) is gone under a story set
+			continue   # the bench or generated entrance was replaced by a custom set
 		spots.append([Vector3(float(s[i]), 0.0, float(s[i + 1])), deg_to_rad(float(s[i + 2])), int(s[i + 3])])
 	_place_store(g.get("yarche", {}))
 	if not waypoints.is_empty():
@@ -109,6 +109,14 @@ func take_panorama() -> Panorama:
 
 func in_building(p: Vector3, radius: float) -> bool:
 	return world != null and world.in_building(p, radius)
+
+
+func indoors(p: Vector3) -> bool:
+	return in_cellar(p) or in_school(p)
+
+
+func in_school(p: Vector3) -> bool:
+	return world != null and world.sunc != null and world.sunc.contains(p)
 
 
 ## Below the street, in the Co.Mein bar's cellar.
@@ -177,9 +185,13 @@ func _bake_nav() -> void:
 		for j in nz:
 			var nm := _nav_settings()
 			nm.border_size = NAV_BORDER
-			# from below the bar's cellar floor (BarSet.F) to above the roofs' reach
-			nm.filter_baking_aabb = AABB(Vector3(area.position.x + i * NAV_TILE - NAV_BORDER, -4.5, area.position.y + j * NAV_TILE - NAV_BORDER),
-				Vector3(NAV_TILE + 2 * NAV_BORDER, 16.5, NAV_TILE + 2 * NAV_BORDER))
+			var tile := Rect2(area.position + Vector2(i, j) * NAV_TILE, Vector2.ONE * NAV_TILE).grow(NAV_BORDER)
+			var height := 16.5  # from below the bar's cellar floor (BarSet.F) to above the roofs' reach
+			if world.sunc and tile.intersects(world.sunc.bounds):
+				# Separate stacked stair flights and allow clearance above floor five (15.30 m).
+				nm.sample_partition_type = NavigationMesh.SAMPLE_PARTITION_LAYERS
+				height = 23.0
+			nm.filter_baking_aabb = AABB(Vector3(tile.position.x, -4.5, tile.position.y), Vector3(tile.size.x, height, tile.size.y))
 			NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _tile_baked.bind("NavTile_%d_%d" % [i, j], nm))
 
 
@@ -212,6 +224,8 @@ func _tile_baked(tile: String, nm: NavigationMesh) -> void:
 	for pair in _baked:
 		var region := NavigationRegion3D.new()
 		region.name = pair[0]
+		# In one iteration of the map with its neighbours: otherwise a spawn can be valid while other tiles are still empty.
+		NavigationServer3D.region_set_use_async_iterations(region.get_rid(), false)
 		region.navigation_mesh = pair[1]
 		add_child(region)
 		regions.append(region)

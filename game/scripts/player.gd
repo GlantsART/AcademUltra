@@ -122,6 +122,15 @@ var is_dead := false
 var mount: Node3D = null
 ## The scooter he rides (ride / dismount): he stays this body, standing on its deck, shotgun in one hand.
 var vehicle: Scooter = null
+## Order 67 (SUNC): the guns and the stream are put away; all he has is the light sword (LightSaber) he takes there.
+var sword_only := false:
+	set(value):
+		if value == sword_only:
+			return
+		sword_only = value
+		_weapon_commands.clear()
+		piss.stop()   # unholsters: before the guns are put away
+		weapons.set_holstered(value)
 ## 0 sober .. 1 drunk (get_drunk / sober_up).
 var drunk := 0.0
 var dash_charges := float(DASH_CHARGES)
@@ -146,6 +155,7 @@ var _was_on_floor := true
 var _fov_base := float(Prefs.values.fov)
 var _look_delta := Vector2.ZERO
 var _snow: GPUParticles3D
+var _indoors := false
 var _cs: CollisionShape3D
 var _cap: CapsuleShape3D
 var _clock := 0.0  # physics time, used for input buffering
@@ -270,7 +280,7 @@ func _make_move_fx() -> void:
 
 ## Slide loop volume/pitch and spray emission follow _sliding, with a short fade.
 func _update_slide_fx(delta: float) -> void:
-	var on := _sliding and controls_enabled and not is_dead
+	var on := _sliding and controls_enabled and not is_dead and not _indoors
 	if on != _slide_fx_on:
 		_slide_fx_on = on
 		for p in _slide_fx:
@@ -297,13 +307,14 @@ func _stop_move_fx() -> void:
 
 
 func _slam_impact() -> void:
-	for p in _slam_fx:
-		p.restart()
-		p.emitting = true
+	if not _indoors:
+		for p in _slam_fx:
+			p.restart()
+			p.emitting = true
 	_land_dip = SLAM_DIP
 	add_trauma(0.4)
 	camera.fov = _fov_base + 5.0
-	Audio.play("slam_snow", -4.0, 0.035)
+	Audio.play("land" if _indoors else "slam_snow", -4.0, 0.035)
 
 
 func _make_snowfall() -> void:
@@ -396,7 +407,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_drunk(delta)
 	var map := Game.map as MapBuilder
-	_snow.visible = map == null or not map.in_cellar(global_position)   # no snowfall in the bar's cellar
+	_indoors = map != null and map.indoors(global_position)
+	_snow.visible = not _indoors   # no snowfall in the bar's cellar and in the school
 	# Developer flight only on foot: a duel, a gun, the scooter, a rage and a controls-off scene keep the usual body
 	var flying: bool = Game.flying() and controls_enabled and duel == null and mount == null and vehicle == null \
 		and not (rage and rage.busy())
@@ -474,7 +486,10 @@ func _physics_process(delta: float) -> void:
 		_bob_t += hspeed * delta * 1.3
 		if _step_acc > 2.3:
 			_step_acc = 0.0
-			Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
+			if _indoors:
+				Audio.play("land", -18.0, 0.15)
+			else:
+				Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
 	_update_camera(delta, hspeed, input)
 	_mired_t = maxf(_mired_t - delta, 0.0)
 	_act(delta, dash_ended)
@@ -484,7 +499,7 @@ func _physics_process(delta: float) -> void:
 func _act(delta: float, dash_ended: bool) -> void:
 	if rage and controls_enabled and rage.try_grab(_dash_t > 0.0 or dash_ended):
 		return
-	if controls_enabled and Game.is_playing() and not hands_busy and Input.is_action_pressed("piss"):
+	if controls_enabled and Game.is_playing() and not hands_busy and not sword_only and Input.is_action_pressed("piss"):
 		piss.advance(delta, _eye_y, camera)
 	else:
 		piss.stop()

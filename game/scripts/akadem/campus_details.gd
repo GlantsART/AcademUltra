@@ -131,7 +131,6 @@ func build(map: AkademWorld) -> void:
 			_dorm_front(vis, canopy, b)
 		elif b.get("osm") == OSM_43:
 			_leisure_centre(vis, canopy, b)
-	_sunc_tower(vis, canopy)
 	var mi := map._add_mesh(vis.commit(), "CampusGlazing", false, root)
 	if mi:
 		mi.visibility_range_end = 160.0
@@ -279,27 +278,6 @@ static func _leisure_centre(vis: AkademKit.Builder, solid: AkademKit.Builder, b:
 	_box(vis, west, -4.0, 4.0, top - 0.025, top + 2.3, -13.8, -4.6, C_TOWER)
 	_box(vis, west, -4.04, 4.04, top + 2.3, top + 2.39, -13.84, -4.56, C_CANOPY)
 	_box(solid, west, -4.0, 4.0, top - 0.025, top + 2.39, -13.8, -4.6, C_TOWER)
-
-
-## Stair tower on the roof of the west wing of No. 4 (the low part, roof 15.2 m): a light box with a dark roof cap
-## and an outside ladder on its west face. The box is the only collision (its visible volume).
-const TOWER_C := Vector3(-308.0, 15.2, -386.0)
-const TOWER_SIZE := Vector3(3.0, 3.0, 2.6)
-
-static func _sunc_tower(vis: AkademKit.Builder, col: AkademKit.Builder) -> void:
-	var c := TOWER_C
-	var s := TOWER_SIZE
-	var body := Transform3D.IDENTITY
-	vis.box(c + Vector3(0, s.y * 0.5, 0), s, C_TOWER)
-	vis.box(c + Vector3(0, s.y + 0.05, 0), Vector3(s.x + 0.3, 0.1, s.z + 0.3), C_ROOF_CAP, body, false)
-	col.box(c + Vector3(0, s.y * 0.5, 0), s, C_TOWER, body, false)
-	# ladder: two rails and rungs on the west face, from the roof up to the cap
-	var lx := c.x - s.x * 0.5 - 0.06
-	for z in [-0.25, 0.25]:
-		vis.box(Vector3(lx, c.y + s.y * 0.5, c.z + z), Vector3(0.06, s.y, 0.05), C_ROOF_CAP)
-	for k in 7:
-		var y := c.y + 0.3 + k * 0.4
-		vis.box(Vector3(lx, y, c.z), Vector3(0.05, 0.04, 0.5), C_ROOF_CAP)
 
 
 const C_TOWER := Color("D9DCDD")

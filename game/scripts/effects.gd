@@ -449,7 +449,7 @@ static func _place_mark(point: Vector3, n: Vector3, collider: Object, kind: int,
 	if akadem and akadem.world and akadem.world.boundary_body == col:
 		return
 	var map := Game.map as MapBuilder
-	var snow := point.y < 0.15 and n.y > 0.7 and not (map and map.in_cellar(point))
+	var snow := point.y < 0.15 and n.y > 0.7 and not (map and map.indoors(point))
 	var texs: Array = _mark_tex[1 if snow else 0][kind]
 	var parent: Node3D = root
 	var cull := 1 | BarSet.VIS_IN

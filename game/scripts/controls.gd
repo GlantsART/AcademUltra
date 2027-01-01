@@ -9,7 +9,7 @@ const ACTIONS := [
 	["interact", "Действие"], ["skip", "Пропустить реплику"],
 	["fire", "Огонь, удар"], ["reload", "Перезарядка"], ["weapon_1", "Дробовик"], ["weapon_2", "АК-74"],
 	["weapon_3", "Спецоружие"], ["inspect", "Осмотреть оружие"], ["piss", "Струя"], ["block", "Блок в поединке"],
-	["kick", "Пинок"], ["hide_hints", "Выключить подсказки"],
+	["kick", "Пинок"], ["saber_throw", "Бросок меча"], ["hide_hints", "Выключить подсказки"],
 ]
 const SECTION := "controls"
 const MOUSE := {MOUSE_BUTTON_LEFT: "ЛКМ", MOUSE_BUTTON_RIGHT: "ПКМ", MOUSE_BUTTON_MIDDLE: "Колесо",
