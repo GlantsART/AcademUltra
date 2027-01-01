@@ -5,7 +5,7 @@ extends Node3D
 ## (LightSaber). One ordinary granny stands in every numbered classroom from the second floor up, with fifteen dwarfs
 ## round her that run away from him (DwarfGranny). On the third and the fourth floor the classrooms are shut and they
 ## all walk about in the corridors. When the last ordinary one is dead the doors open, and outside he
-## gets his guns back. The dwarfs are only counted: nobody has to hunt hundreds of them down.
+## gets his guns back and the school is locked for good. The dwarfs are only counted: nobody has to hunt hundreds of them down.
 ## Not a route point: it starts on the route whenever he comes in between the fights, once a game. The director calls
 ## tick() first and does nothing else on the route while it returns true (no street grannies, no arrow, no stage).
 
@@ -23,6 +23,7 @@ const WAKE_R := 10.0           # she notices him this close, if she sees him
 const NOTICE := 0.4            # s before she charges: he has only just come in...
 const LEAP_WAIT := 1.0         # ...and no leap in the first second after that
 const LEVELS := 5
+const CLEAR_R := 1.3           # this far from the glass doors they can shut behind him without touching him
 const DWARFS := 15            # to one ordinary granny
 const DWARFS_ACTIVE := 50     # the nearest ones move, the others stand still: each costs physics
 const DWARF_R := 16.0         # no further than this
@@ -100,10 +101,26 @@ func is_running() -> bool:
 	return state != St.WAIT and state != St.DONE
 
 
-## Done before (a saved game): the school is just a school, the desk is empty.
+## Done before (a saved game): the school is locked, the desk is empty.
 func skip() -> void:
 	state = St.DONE
 	_prop.visible = false
+	_entry.locked = true
+	_lamp.visible = true
+
+
+## Over for good: nobody gets in again. If he is inside after all (slipped back before the leaves met), they let him out.
+func _keep_locked() -> void:
+	var at := director.player.global_position
+	if _entry.locked:
+		if _sunc.contains(at):
+			_shut(false)
+	elif _outside(at):
+		_shut(true)
+
+
+func _outside(at: Vector3) -> bool:
+	return not _sunc.contains(at) and _flat(at, _entry.global_position) > CLEAR_R
 
 
 # ------------------------------------------------------------------ the stage
@@ -111,6 +128,7 @@ func skip() -> void:
 ## Runs the stage; true: the route waits.
 func tick(delta: float) -> bool:
 	if state == St.DONE:
+		_keep_locked()
 		return false
 	var p := director.player
 	var at := _sunc.to_local(p.global_position)
@@ -152,7 +170,7 @@ func tick(delta: float) -> bool:
 			if _watch_t <= 0.0:
 				_watch_t = 0.1
 				_herd(p.global_position)
-			if not inside:
+			if _outside(p.global_position):
 				_finish()
 				return false
 	return true
@@ -514,6 +532,8 @@ func _cleared() -> void:
 func _finish() -> void:
 	_go(St.DONE)
 	Audio.play("saber_off", -2.0, 0.0)
+	_shut(true)
+	Game.hud.flash_message("СУНЦ ЗАКРЫТ НАВСЕГДА", 3.0)
 	_remove_dwarfs()   # the street's fights end when nobody is left alive
 	_give_back()
 	director._save_route()

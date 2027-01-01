@@ -168,10 +168,12 @@ func _partition(f: Transform3D, side: int, bay: float, title: String, level: int
 		var half := (B - A) / 2
 		for s: float in [-1, 1]:
 			var z := (A + B) / 2 + s * half / 2
-			_shut.box(Vector3(x, H / 2, z), Vector3(0.07, H - 0.03, half - 0.06), Kit.WOOD.lightened(0.05 * s), f)
+			_shut.box(Vector3(x, H / 2, z), Vector3(0.07, H, half), Kit.WOOD.lightened(0.05 * s), f)
 			for face: float in [-1, 1]:
 				_shut.box(Vector3(x + face * 0.055, 1.05, z - s * (half / 2 - 0.14)), Vector3(0.05, 0.36, 0.045), Kit.STEEL, f)
 				_shut.box(Vector3(x + face * 0.038, 0.14, z), Vector3(0.01, 0.22, half - 0.12), Kit.STEEL, f)
+		# a strip over the joint, on both sides
+		_shut.box(Vector3(x, H / 2, (A + B) / 2), Vector3(0.088, H, 0.05), Kit.WOOD.darkened(0.3), f)
 		var box := BoxShape3D.new()
 		box.size = Vector3(0.12, H, B - A)
 		var cs := CollisionShape3D.new()
