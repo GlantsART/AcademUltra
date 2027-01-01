@@ -243,7 +243,15 @@ func choke_ready() -> float:
 	return clampf(1.0 - _choke_cd / CHOKE_CD, 0.0, 1.0)
 
 
+## The developer's endless ammunition: the throw and the choke need no rest.
+func _rest(time: float) -> float:
+	return 0.0 if Game.cheat(&"endless_ammo") else time
+
+
 func _physics_process(delta: float) -> void:
+	if _draw_t > 0.5:   # (the E that took the sword is over) a rest begun before the switch ends too
+		_choke_cd = _rest(_choke_cd)
+		_throw_cd = _rest(_throw_cd)
 	_choke_cd = maxf(_choke_cd - delta, 0.0)
 	if _fly != Fly.NONE:
 		_fly_step(delta)
@@ -332,7 +340,7 @@ func _throw() -> void:
 	_disc = Node3D.new()
 	_disc.name = "ThrownSaber"
 	player.get_parent().add_child(_disc)
-	_disc.global_position = player.eye_position() + Vector3.DOWN * 0.18
+	_disc.global_position = player.camera.global_position   # exactly along the crosshair, as the shots
 	_disc_spin = Node3D.new()
 	_disc.add_child(_disc_spin)
 	var s := build(false)
@@ -353,7 +361,7 @@ func _throw() -> void:
 	disc.material = mat
 	ring.mesh = disc
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_disc.add_child(ring)
+	_disc_spin.add_child(ring)
 	_disc.add_child(lamp(2.0, 6.0))
 	_disc_sound = AudioStreamPlayer3D.new()
 	_disc_sound.bus = "Effects"
@@ -370,6 +378,7 @@ func _throw() -> void:
 func _fly_step(delta: float) -> void:
 	_fly_t += delta
 	_disc_spin.rotate_y(-SPIN * delta)
+	_disc_spin.position.y = -0.3 * (1.0 - smoothstep(0.0, 0.12, _fly_t))   # seen leaving his hand, not his eyes
 	var from := _disc.global_position
 	var to := from
 	if _fly == Fly.OUT:
@@ -404,7 +413,7 @@ func _fly_step(delta: float) -> void:
 
 func _catch() -> void:
 	_fly = Fly.NONE
-	_throw_cd = THROW_CD
+	_throw_cd = _rest(THROW_CD)
 	_disc.queue_free()
 	_disc = null
 	_sword.visible = true
@@ -431,7 +440,7 @@ func _choke() -> void:
 		kills += 1
 		caught += 1
 	_choke_t = 0.0
-	_choke_cd = CHOKE_CD if caught > 0 else CHOKE_MISS_CD
+	_choke_cd = _rest(CHOKE_CD if caught > 0 else CHOKE_MISS_CD)
 	Audio.play("force_choke", 2.0 if caught > 0 else -7.0, 0.03)
 	if caught > 0:
 		player.add_trauma(0.3)

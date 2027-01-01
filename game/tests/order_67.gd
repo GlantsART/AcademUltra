@@ -284,6 +284,38 @@ func _run() -> void:
 	_check(squad.all(func(g): return not is_instance_valid(g) or not g.is_alive()), "удушение убивает")
 	_check(_o.saber.choke_ready() < 0.5, "удушение перезаряжается")
 
+	# along the crosshair, upwards too
+	_p.set_look(_p.rotation.y, 0.06)
+	await _until(func(): return _o.saber.throw_ready() >= 1.0, 120)
+	await _step(5)
+	var eye := _p.camera.global_position
+	var aim := -_p.camera.global_basis.z
+	Input.action_press("saber_throw")
+	await _until(func(): return not _o.saber.in_hand(), 10)
+	var off := 0.0
+	var flew := 0.0
+	for i in 60:
+		if not is_instance_valid(_o.saber._disc) or _o.saber._fly != LightSaber.Fly.OUT:
+			break
+		var to: Vector3 = _o.saber._disc.global_position - eye
+		flew = to.dot(aim)
+		off = maxf(off, (to - aim * flew).length())
+		await _step()
+	Input.action_release("saber_throw")
+	_check(flew > 10.0 and off < 0.03, "меч летит ровно по прицелу: за %.1f м отклонился на %.3f м" % [flew, off])
+	await _until(func(): return _o.saber.in_hand(), 180)
+	# the developer's endless ammunition
+	Game.dev = preload("res://scripts/dev_mode.gd").new()
+	Game.dev.endless_ammo = true
+	await _step(2)
+	_check(_o.saber.choke_ready() >= 1.0 and _o.saber.throw_ready() >= 1.0, "бесконечные патроны: приёмы меча готовы сразу")
+	await _tap("interact")
+	_check(_o.saber._choke_t >= 0.0 and _o.saber.choke_ready() >= 1.0, "и удушение не перезаряжается")
+	await _tap("saber_throw")
+	await _until(func(): return _o.saber.in_hand(), 180)
+	_check(_o.saber.throw_ready() >= 1.0, "и бросок")
+	Game.dev = null
+
 	# 5: the dwarfs of the second floor
 	_check(_o.dwarfs_total == (rooms - 34) * 15 + 2 * 179, "карликов %d: по 15 на обычную бабку, на 3 и 4 этажах на 30%% меньше" % _o.dwarfs_total)
 	var r39: Dictionary

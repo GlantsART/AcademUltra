@@ -569,7 +569,6 @@ func _finish() -> void:
 	_go(St.DONE)
 	Audio.play("saber_off", -2.0, 0.0)
 	_shut(true)
-	Game.hud.flash_message("СУНЦ ЗАКРЫТ НАВСЕГДА", 3.0)
 	_remove_dwarfs()   # the street's fights end when nobody is left alive
 	_give_back()
 	director._save_route()

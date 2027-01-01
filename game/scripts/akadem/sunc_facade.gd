@@ -92,6 +92,7 @@ func _wall(f: Transform3D, length: float, cols: int, rows: Array, first := 0, en
 			_pier(frame, start, x, 0, H, unit, level)
 			if span == 0:
 				_pier(frame, x, x + w, Kit.CEIL, H, unit, level)
+				_reveals(frame.translated_local(Vector3(x, 0, 0)), w, Kit.CEIL, [Kit.CEIL])   # the floor runs on below
 			else:
 				var sill := 0.0 if span == -2 else (0.39 if level == 0 else 0.68)
 				var head := 2.74 if span < 0 else 3.15
@@ -123,18 +124,23 @@ func _pier(f: Transform3D, x0: float, x1: float, y0: float, y1: float, unit: flo
 		f * Vector3(x0, y1, -D), -f.basis.z, Kit.WHITE)
 
 
-func _opening(f: Transform3D, w: float, h: float, span: int, index: int) -> void:
-	# Model the reveals on both sides of the pane: there is real daylight through the rooms.
+## The thickness of the wall round an opening: both jambs, and the faces at the heights ys (the sill, the head).
+func _reveals(f: Transform3D, w: float, h: float, ys: Array) -> void:
 	var r := f.basis.x
 	var jamb := Color("85898b") if f.origin.y > H else Color("373b3e")
 	for x: float in [0, w]:
 		var a := f * Vector3(x, 0, 0.035)
 		var b := f * Vector3(x, 0, -D)
 		k.shell.quad(a, b, b + Vector3.UP * h, a + Vector3.UP * h, r if x == 0 else -r, jamb)
-	for y: float in [0, h]:
+	for y: float in ys:
 		var a := f * Vector3(0, y, 0.035)
 		var b := f * Vector3(0, y, -D)
 		k.shell.quad(a, b, b + r * w, a + r * w, Vector3.UP if y == 0 else Vector3.DOWN, Kit.STEEL)
+
+
+func _opening(f: Transform3D, w: float, h: float, span: int, index: int) -> void:
+	# Model the reveals on both sides of the pane: there is real daylight through the rooms.
+	_reveals(f, w, h, [0, h])
 	if span < 0:
 		k.shell.box(Vector3(w / 2, h / 2, -0.18), Vector3(w, h, 0.16), Kit.FRAME, f)
 		if span == -4:
