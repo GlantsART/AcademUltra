@@ -78,6 +78,7 @@ func run() -> void:
 	await in_game()
 	await main_menu()
 	clashes()
+	newcomer()
 	print("CONTROLS FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)
 
@@ -249,6 +250,27 @@ func clashes() -> void:
 				if a[0] < b[0] and Controls.code_of(Controls._event(a[0])) == Controls.code_of(Controls._event(b[0])) and Controls._clash(a[0], b[0]):
 					bad += 1
 	check(bad == 0, "3000 changes, clashes: %d" % bad)
+	Controls.reset()
+
+
+## Keys saved before an action was added to the game: the action does not share its usual key with what he has put there.
+func newcomer() -> void:
+	var q := "k%d" % KEY_Q
+	for saved: Dictionary in [{"dash": q}, {"dash": q, "reload": Controls._defaults["dash"]}, {"jump": q, "handbrake": q}, {"move_left": q, "fire": "k%d" % KEY_A}, {}]:
+		Controls.reset()
+		var config := ConfigFile.new()
+		for action in saved:
+			config.set_value(Controls.SECTION, action, saved[action])
+		Controls.setup(config)
+		var bad := []
+		for a in Controls.ACTIONS:
+			if saved.has(a[0]) and Controls.code_of(Controls._event(a[0])) != saved[a[0]]:
+				bad.append(a[0])
+			for b in Controls.ACTIONS:
+				if a[0] < b[0] and Controls.code_of(Controls._event(a[0])) == Controls.code_of(Controls._event(b[0])) and Controls._clash(a[0], b[0]):
+					bad.append([a[0], b[0]])
+		check(bad.is_empty() and Controls._defaults["saber_throw"] == q, "an old file %s: the throw is on %s %s" % [saved, Controls.key("saber_throw"), bad])
+	check(Controls.key("saber_throw") == "Q", "nobody took Q: it is the throw's")
 	Controls.reset()
 
 

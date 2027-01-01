@@ -29,6 +29,24 @@ static func setup(config: ConfigFile) -> void:
 		var saved := String(config.get_value(SECTION, action, ""))
 		if saved != "" and event_of(saved) != null:
 			_put(action, saved)
+	for row in ACTIONS:
+		if code_of(_event(row[0])) == _defaults[row[0]]:
+			_put(row[0], _free_code(row[0]))
+
+
+## The usual key of an action he has not touched, or, if he gave it to another one before this action was in the game, the
+## key that one has left (and so on, if somebody has that too).
+static func _free_code(action: String) -> String:
+	var code: String = _defaults[action]
+	for step in ACTIONS.size():
+		var holder := ""
+		for row in ACTIONS:
+			if row[0] != action and code_of(_event(row[0])) == code and _clash(action, row[0]):
+				holder = row[0]
+		if holder == "":
+			break
+		code = _defaults[holder]
+	return code
 
 
 static func save(config: ConfigFile) -> void:
