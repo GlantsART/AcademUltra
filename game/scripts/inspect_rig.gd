@@ -55,8 +55,8 @@ static func duration(id: int) -> float:
 ## Sounds of the inspection: [time, sound, volume dB].
 static func events(id: int) -> Array:
 	if id == 0:
-		return [[2.06, "shell_insert", -14.0], [PUMP_AT - 0.02, "shotgun_pump", -5.0]]
-	return [[1.00, "ak_mag_out", -4.0], [3.22, "ak_mag_in", -3.0]]
+		return [[2.06, "shell_insert_1", -14.0], [PUMP_AT - 0.02, "shotgun_pump", -5.0]]
+	return [[1.00, "ak_mag_out", -4.0], [3.27 - Rig.AK_IN_LEAD, "ak_mag_in", -3.0]]
 
 
 ## Rows [time, origin, rotation] to keys [time, Transform3D].

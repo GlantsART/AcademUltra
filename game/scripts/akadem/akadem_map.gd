@@ -16,8 +16,10 @@ const DRIVE_MARKS := [
 	{"corner": Vector2(686.4, -437.0), "side": 1.0, "back": 12.0},  # направо на улицу Ржанова, там финиш
 ]
 const Panorama := preload("res://scripts/ending_panorama.gd")
+const Surfaces := preload("res://scripts/akadem/surfaces.gd")
 
 var world: AkademWorld
+var surfaces: Surfaces
 
 var _tiles_left := 0
 var _nav_t0 := 0
@@ -39,6 +41,7 @@ func build() -> void:
 	world.game_mode = true
 	nav_region.add_child(world)
 	await world.build()
+	surfaces = Surfaces.new(world)
 	await Game.load_progress(75)
 
 	var g: Dictionary = world.data.get("game", {})
@@ -117,6 +120,17 @@ func indoors(p: Vector3) -> bool:
 
 func in_school(p: Vector3) -> bool:
 	return world != null and world.sunc != null and world.sunc.contains(p)
+
+
+## The school has linoleum, the store tiles, the bar a concrete floor; outdoors see Surfaces.
+func surface(p: Vector3) -> StringName:
+	if in_cellar(p):
+		return &"stone"
+	if in_school(p):
+		return &"lino"
+	if in_yarche(p) and p.y < 3.0:
+		return &"tile"
+	return surfaces.at(p) if surfaces else &"snow"
 
 
 ## Below the street, in the Co.Mein bar's cellar.

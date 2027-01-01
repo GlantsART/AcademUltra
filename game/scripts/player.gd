@@ -59,6 +59,8 @@ const SLIDE_JUMP_V := 7.6
 const AIR_CARRY_MAX := 24.0  # horizontal speed cap after slide jump / wall bounce
 const AIR_CARRY_DECEL := 0.3  # air braking multiplier while overspeed is carried
 const SLIDE_LOOP_DB := -9.0
+## Loudness of the steps by what is under his feet (MapBuilder.surface); the recordings are levelled to each other.
+const STEP_DB := {&"snow": -9.0, &"asphalt": -10.0, &"stone": -10.0, &"tile": -11.0, &"lino": -12.0, &"ice": -9.0}
 const SLIDE_FADE := 0.12  # seconds to fade the slide loop in/out
 const SLAM_DIP := 0.34
 const SLIDE_FX_AHEAD := 1.2  # slide spray distance in front of the player (fixed, not speed-dependent)
@@ -147,6 +149,7 @@ var _mired_t := 0.0
 var _dash_weak := false    # begun in brine
 var _dash_dir := Vector3.ZERO
 var _step_acc := 0.0
+var _step_no := 0          # the variant heard last: never the same twice in a row
 var _bob_t := 0.0
 var _trauma := 0.0
 var _recoil := 0.0
@@ -486,13 +489,16 @@ func _physics_process(delta: float) -> void:
 		_bob_t += hspeed * delta * 1.3
 		if _step_acc > 2.3:
 			_step_acc = 0.0
-			if _indoors:
-				Audio.play("land", -18.0, 0.15)
-			else:
-				Audio.play(Audio.pick("footstep_snow", 4), -12.0, 0.1)
+			_step(map)
 	_update_camera(delta, hspeed, input)
 	_mired_t = maxf(_mired_t - delta, 0.0)
 	_act(delta, dash_ended)
+
+
+func _step(map: MapBuilder) -> void:
+	var kind := map.surface(global_position) if map else &"snow"
+	_step_no = (_step_no + randi_range(1, Audio.STEP_VARIANTS - 1)) % Audio.STEP_VARIANTS
+	Audio.play("footstep_%s_%d" % [kind, _step_no + 1], STEP_DB[kind], 0.05)
 
 
 ## The end of a tick: a grab in a rage, then the piss stream or the queued shots and reloads. Flight runs it too.

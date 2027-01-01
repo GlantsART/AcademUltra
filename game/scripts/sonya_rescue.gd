@@ -394,8 +394,8 @@ func _physics_process(dt: float) -> void:
 	if gunner.global_position.distance_squared_to(flat) > 0.01:
 		gunner.look_at(flat)
 	rig.pose(loading, aim)
-	if old < 4.6 and loading >= 4.6:
-		Audio.play_at("ak_reload", gunner.global_position, 2)
+	if old < 3.9 and loading >= 3.9:   # she pushes the grenade in, it seats at 4.6 (Rig.PUSH)
+		Audio.play_at("launcher_reload", gunner.global_position, 2)
 	Game.hud.set_objective_sub("Перезарядка   %.1f с" % (RELOAD-loading) if loading < 6.5 else "Прицелилась! Уклоняйся!")
 	if loading >= RELOAD:
 		var start := tube.to_global(Vector3.FORWARD*0.95)

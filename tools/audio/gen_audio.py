@@ -371,66 +371,6 @@ def _clack(r, d=0.12, f=(900, 1700, 2600), g=1.0):
     y += thud(n, 220, 90, 0.01, 0.03, 0, None) * 0.8
     return y * g
 
-def shotgun_pump():
-    r = rngs(103); buf = np.zeros(N(0.6))
-    add(buf, _clack(r, 0.15, (700, 1300, 2100), 0.9), 0.02)
-    add(buf, bp(white(N(0.1), r), 800, 3500) * np.hanning(N(0.1)) * 0.25, 0.1)
-    add(buf, _clack(r, 0.15, (1000, 1900, 2900), 1.1), 0.30)
-    return buf
-
-def ak_reload():
-    r = rngs(104); buf = np.zeros(N(1.65))
-    # mag release click + mag out
-    add(buf, _clack(r, 0.08, (2200, 3300), 0.7), 0.05)
-    sl = bp(white(N(0.25), r), 1000, 5000) * np.hanning(N(0.25)) * 0.3
-    add(buf, sl, 0.12)
-    add(buf, thud(N(0.15), 160, 80, 0.02, 0.05, 0.3, r) * 0.7, 0.25)
-    # mag in clunk
-    add(buf, sl * 0.8, 0.62)
-    add(buf, _clack(r, 0.15, (1400, 2300, 3200), 1.0), 0.84)
-    add(buf, thud(N(0.2), 130, 60, 0.02, 0.07, 0.3, r), 0.84)
-    # bolt rack
-    ra = bp(white(N(0.22), r), 1500, 6000) * np.hanning(N(0.22)) * 0.4
-    add(buf, ra, 1.12)
-    add(buf, _clack(r, 0.15, (900, 1800, 2700), 1.1), 1.30)
-    add(buf, _clack(r, 0.15, (1100, 2000, 3000), 1.0), 1.46)
-    return buf
-
-def shotgun_reload():
-    r = rngs(105); buf = np.zeros(N(1.45))
-    for i, tt in enumerate((0.06, 0.34, 0.62)):
-        s = metal_hit((1500 + 150 * i, 2400), (0.02, 0.012), N(0.12), r, 0.5, (2000, 7000), 0.006)
-        s += thud(N(0.12), 300, 140, 0.01, 0.03, 0, None) * 0.6
-        add(buf, s, tt, 0.9)
-        add(buf, bp(white(N(0.06), r), 600, 2500) * np.hanning(N(0.06)) * 0.2, tt - 0.04)
-    add(buf, _clack(r, 0.15, (700, 1300, 2100), 0.9), 0.92)
-    add(buf, _clack(r, 0.15, (1000, 1900, 2900), 1.1), 1.18)
-    return buf
-
-def shell_insert():
-    # brass and plastic slide into the port, then the latch clicks
-    r = rngs(108); buf = np.zeros(N(0.24))
-    add(buf, bp(white(N(0.07), r), 700, 2600) * np.hanning(N(0.07)) * 0.3, 0.0)
-    s = metal_hit((1600, 2450), (0.018, 0.011), N(0.12), r, 0.5, (2000, 7000), 0.006)
-    s += thud(N(0.12), 300, 140, 0.01, 0.03, 0, None) * 0.6
-    add(buf, s, 0.035, 0.9)
-    return buf
-
-def ak_mag_out():
-    r = rngs(109); buf = np.zeros(N(0.42))
-    add(buf, _clack(r, 0.08, (2200, 3300), 0.7), 0.0)
-    add(buf, bp(white(N(0.2), r), 1000, 5000) * np.hanning(N(0.2)) * 0.28, 0.07)
-    add(buf, thud(N(0.15), 160, 80, 0.02, 0.05, 0.3, r) * 0.6, 0.13)
-    return buf
-
-def ak_mag_in():
-    # the lug scrapes in, the latch snaps
-    r = rngs(110); buf = np.zeros(N(0.40))
-    add(buf, bp(white(N(0.07), r), 1000, 5000) * np.hanning(N(0.07)) * 0.3, 0.0)
-    add(buf, _clack(r, 0.15, (1400, 2300, 3200), 1.0), 0.05)
-    add(buf, thud(N(0.2), 130, 60, 0.02, 0.07, 0.3, r), 0.05)
-    return buf
-
 def dry_fire():
     r = rngs(106); n = N(0.18)
     y = metal_hit((3100, 4700, 1900), (0.004, 0.003, 0.008), n, r, 0.4, (3000, 9000), 0.002)
@@ -696,24 +636,9 @@ def granny_blind(i):
     return buf
 
 # Keep explosion_finale.wav and other offline mixes out of registry().
-# See game/assets/audio/SOURCES.md for their sources.
+# See game/assets/audio/SOURCES.md for their sources. Steps and reloads are real recordings: cut_recordings.py.
 
 # ------------------------------------------------------------------- player
-def footstep_snow(i):
-    r = rngs(300 + i); n = N(0.28); t = T(n)
-    y = np.zeros(n)
-    nb = 26 + 3 * i
-    for _ in range(nb):
-        tt = abs(r.normal(0.045, 0.045)) + 0.003
-        m = N(r.uniform(0.003, 0.012))
-        g = bp(white(m, r), r.uniform(2500, 5000), r.uniform(8000, 12000)) * np.hanning(m)
-        j = N(tt)
-        if j + m < n:
-            y[j:j + m] += g * r.uniform(0.3, 1.0) * np.exp(-tt / 0.07)
-    body = lp(white(n, r), 380 + 40 * i) * np.exp(-t / 0.05) * np.minimum(1, t / 0.004) * 1.6
-    sq = bp(white(n, r), 1500, 3500) * np.exp(-t / 0.08) * np.minimum(1, t / 0.01) * 0.25
-    return y * 2.2 + body + sq
-
 def jump():
     r = rngs(310); n = N(0.32); t = T(n)
     y = sweep(white(n, r), "bp", 400, 2500, 8) * np.sin(np.pi * t / 0.32) ** 1.5 * 0.9
@@ -1405,9 +1330,7 @@ def registry():
     reg = {
         "sword_slash": sword_slash,
         "bone_crack": bone_crack, "rage_breath_loop": rage_breath_loop,
-        "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "shotgun_pump": shotgun_pump,
-        "ak_reload": ak_reload, "shotgun_reload": shotgun_reload, "dry_fire": dry_fire,
-        "shell_insert": shell_insert, "ak_mag_out": ak_mag_out, "ak_mag_in": ak_mag_in,
+        "ak_shot": ak_shot, "shotgun_shot": shotgun_shot, "dry_fire": dry_fire,
         "weapon_switch": weapon_switch, "limb_rip": limb_rip, "head_pop": head_pop, "blood_drip": blood_drip,
         "granny_jump": granny_jump, "granny_mutter_loop": granny_mutter_loop,
         "jump": jump, "land": land, "dash": dash, "slam_snow": slam_snow,
@@ -1426,7 +1349,6 @@ def registry():
         reg[f"gore_splat_{i}"] = (lambda i=i: gore_splat(i))
     for i in (1, 2, 3, 4):
         reg[f"granny_scream_{i}"] = (lambda i=i: granny_scream(i))
-        reg[f"footstep_snow_{i}"] = (lambda i=i: footstep_snow(i))
     for i in (1, 2, 3):
         reg[f"granny_blind_{i}"] = (lambda i=i: granny_blind(i))
     for i in (1, 2):

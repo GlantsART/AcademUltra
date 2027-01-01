@@ -128,6 +128,11 @@ func indoors(p: Vector3) -> bool:
 	return in_cellar(p)
 
 
+## What he walks on at `p`: one of Audio.STEP_KINDS.
+func surface(_p: Vector3) -> StringName:
+	return &"snow"
+
+
 ## Does a capsule of this radius at `p` overlap a closed house? The old map has no such houses.
 func in_building(_p: Vector3, _radius: float) -> bool:
 	return false

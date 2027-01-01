@@ -53,6 +53,7 @@ var one_handed := false
 var _rigs: Array[Rig] = []   # per weapon: the left hand and what it carries
 var _reload_mag := 0         # rounds in the gun when the reload began
 var _shells_in := 0          # cartridges put in during this reload
+var _shells_heard := 0       # and those whose sound has begun
 var _shells_end := -1.0      # reload time at which the loading ends and the hand goes back
 var _shells_w := 0.0         # how far the gun was turned at that moment
 var _shells_left := false    # the drawn hand has begun its way back
@@ -73,10 +74,10 @@ var _sleeve_k := 0.0   # how far the right arm of a gun is aimed at the elbow (0
 
 ## Sounds a shot can trigger (incl. hits and kills): loaded in _ready, never on the first shot.
 const SHOT_SOUNDS := [
-	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "shell_insert", "ak_mag_out", "ak_mag_in", "weapon_switch",
+	"shotgun_shot", "ak_shot", "shotgun_pump", "shotgun_reload", "ak_mag_out", "ak_mag_in", "weapon_switch",
 	"dry_fire", "jump", "head_pop", "limb_rip",
 ]
-const SHOT_SOUND_VARIANTS := {"hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2}
+const SHOT_SOUND_VARIANTS := {"shell_insert": 3, "hit_flesh": 3, "gore_splat": 3, "granny_scream": 4, "granny_death": 2}
 
 
 func _ready() -> void:
@@ -268,6 +269,7 @@ func reload() -> void:
 	_reload_mag = mags[current]
 	_reload_sounds = 0
 	_shells_in = 0
+	_shells_heard = 0
 	_shells_end = -1.0
 	_shells_left = false
 	_shells_stop = false
@@ -300,10 +302,12 @@ func _load_shells(clicked: bool) -> void:
 		_fire_queued = true
 	if _shells_end < 0.0:
 		var cycle := (_reload_t - Rig.SHELL_IN) / Rig.SHELL_CYCLE
+		if cycle >= _shells_heard + Rig.SHELL_SOUND and mags[0] < full:
+			_shells_heard += 1
+			Audio.play("shell_insert_%d" % (_shells_heard % 3 + 1), -4.0, 0.04)
 		if cycle >= _shells_in + Rig.SHELL_SEATED and mags[0] < full:
 			_shells_in += 1
 			mags[0] += 1
-			Audio.play("shell_insert", -4.0, 0.04)
 			_emit_ammo()
 		var done := mags[0] >= full or _shells_stop
 		var part := cycle - floorf(cycle)
@@ -340,7 +344,7 @@ func _physics_process(delta: float) -> void:
 		_reload_t += delta
 		if current == 1:
 			for i in 2:
-				if _reload_sounds == i and _reload_t >= [Rig.AK_UNLOCK, Rig.AK_SEATED - 0.05][i]:
+				if _reload_sounds == i and _reload_t >= [Rig.AK_UNLOCK, Rig.AK_SEATED - Rig.AK_IN_LEAD][i]:
 					_reload_sounds += 1
 					Audio.play(["ak_mag_out", "ak_mag_in"][i], -3.0, 0.02)
 		if _by_shell():

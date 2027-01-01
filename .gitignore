@@ -8,6 +8,9 @@ game/.godot/
 # Записанные видео (финал и т.п.) — смотреть локально, в репозиторий не нужны
 captures/
 
+# Исходные записи Freesound, их скачивает tools/audio/cut_recordings.py
+tools/audio/_src/
+
 # Python
 __pycache__/
 *.pyc

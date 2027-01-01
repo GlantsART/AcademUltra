@@ -23,6 +23,7 @@ const SHELL_OUT := 0.30
 const SHELL_SEATED := 0.74           # part of the cycle: the cartridge counts from here on
 const SHELL_FREE := 0.84             # and here the hand has left the port
 const SHELL_AIM := 0.45              # up to here an interrupted cycle is simply dropped
+const SHELL_SOUND := 0.52            # the scrape begins, the latch clicks when the cartridge is seated
 ## AK, seconds.
 const AK_GRAB := 0.28
 const AK_UNLOCK := 0.34
@@ -33,6 +34,7 @@ const AK_LUG := 1.12
 const AK_SEATED := 1.25
 const AK_LET_GO := 1.33
 const AK_TIME := 1.8
+const AK_IN_LEAD := 0.19             # ak_mag_in: from its start to the click of the latch
 
 const SHELL_GUN_POS := Vector3(-0.03, 0.05, 0.10)
 const SHELL_GUN_ROT := Vector3(0.16, 0.52, -1.18)

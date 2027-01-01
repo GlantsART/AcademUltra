@@ -287,6 +287,9 @@ Enter пропускает текущую реплику. Выйти из кру
 - `game/assets/models/*.glb` — модели из Blender. Скрипты в `blender/scripts/` (писал GPT-6.2 Astra через DeepSeek Harness),
   контракт имён и осей — `blender/ASSET_SPEC.md`. Превью — `blender/previews/`.
 - Звуки и голос агента: `python tools/audio/gen_audio.py` (голос — `tools/audio/gen_voice.ps1`, Silero).
+- Шаги и перезарядка — настоящие записи CC0: `python tools/audio/cut_recordings.py` (нужны numpy и ffmpeg, исходники скачает сам).
+  Звук шага зависит от того, что под ногами: снег, асфальт дорог и парковок, плиты тротуаров и крылец, плитка «Ярче!», линолеум СУНЦ,
+  лёд катков (`MapBuilder.surface()`, на улице — `akadem/surfaces.gd`). Громкость — `STEP_DB` в `player.gd`.
 - Реплики миссий 3–4 (Антон, Ильдар), звуки минигана и пистолета Ильдара: текст — `tools/audio/mission_lines.tsv`, голос —
   `tools/audio/gen_mission_voice.ps1`, обработка и `game/data/mission_lines.json` — `python tools/audio/gen_mission_audio.py`.
 - «Приказ 67»: `order_67.gd` (ход этапа), `light_saber.gd` (меч и приёмы), `saber_hud.gd`,

@@ -5,6 +5,7 @@ extends Node
 
 const DevMode := preload("res://scripts/dev_mode.gd")
 const Difficulty := preload("res://scripts/difficulty.gd")
+const PARKING := Vector2(603.5, -305.7)   # a lot drawn only on the ground picture, far from the roads
 var errors := 0
 var d: Director
 var p: Player
@@ -60,6 +61,8 @@ func run() -> void:
 	await hunters()
 	drone()
 	await school()
+	steps()
+	await shells()
 	await death_music()
 	print("REVIEW FIXES FAILURES ", errors)
 	await load("res://tests/test_exit.gd").quit(get_tree(), errors, p)
@@ -364,6 +367,68 @@ func school() -> void:
 
 
 ## Dead, and out to the menu at once: the music of death does not follow.
+## The sound of his steps goes by the ground under him, and every kind has all its recordings.
+func steps() -> void:
+	var map := Game.map as AkademMap
+	var w := map.world
+	var near := func(p: Vector2) -> Vector3: return Vector3(p.x, 0.0, p.y)
+	var mid := func(cls: String) -> Vector3:
+		for r: Dictionary in w.data.roads:
+			var a := Vector2(r.pts[0][0], r.pts[0][1])
+			var b := Vector2(r.pts[1][0], r.pts[1][1])
+			if r.cls == cls and w.in_play(near.call((a + b) / 2)) and a.distance_to(b) > 20.0:
+				return near.call((a + b) / 2)
+		return Vector3.INF
+	var rink: Array = w.data.rinks.filter(func(r: Array) -> bool: return int(r[5]) == 0)[0]
+	var store := map.yarche.global_transform * map.yarche_box.get_center()
+	var bar: Dictionary = map.mission_props.bar
+	var places := {
+		"a street": [mid.call("residential"), &"asphalt"], "the avenue": [mid.call("secondary"), &"asphalt"],
+		"a parking lot": [Vector3(PARKING.x, 0.0, PARKING.y), &"asphalt"],
+		"a footway": [mid.call("footway"), &"stone"], "a forest path": [mid.call("path"), &"snow"],
+		"the snow by the start": [Vector3(-500.0, 0.0, 20.0), &"snow"], "a roof": [Vector3(0.0, 12.0, 0.0), &"snow"],
+		"a porch": [mid.call("path") + Vector3.UP * 0.6, &"stone"], "a rink": [Vector3(rink[0], 0.0, rink[1]), &"ice"],
+		"the store": [Vector3(store.x, 0.1, store.z), &"tile"], "the bar": [bar.center, &"stone"],
+		"SUNC": [w.sunc.to_global(Vector3(0.0, 0.2, 10.0)), &"lino"],
+		"SUNC's square": [w.sunc.to_global(Vector3(22.0, 0.0, 12.0)), &"stone"],
+	}
+	for place: String in places:
+		var kind := map.surface(places[place][0])
+		check(kind == places[place][1], "%s sounds as %s: %s" % [place, places[place][1], kind])
+	for kind: String in Audio.STEP_KINDS:
+		check(Player.STEP_DB.has(StringName(kind)), "the steps on %s have a level" % kind)
+		for i in Audio.STEP_VARIANTS:
+			if Audio.get_stream("footstep_%s_%d" % [kind, i + 1]) == null:
+				check(false, "footstep_%s_%d is there" % [kind, i + 1])
+	p.global_position = map.spawn_xf.origin
+	p._step_acc = 0.0
+	var last := -1
+	var same := false
+	for i in 40:
+		p._step(map)
+		same = same or p._step_no == last
+		last = p._step_no
+	check(not same, "no step sounds twice in a row")
+
+
+## Every cartridge is heard once, just before it counts.
+func shells() -> void:
+	Audio.stop_all()
+	p.controls_enabled = true
+	p.sword_only = false
+	p.weapons.set_holstered(false)
+	p.weapons.switch_to(0)
+	await phys(40)
+	p.weapons.mags[0] = 3
+	p.weapons.reload()
+	var early := 0
+	for i in 150:
+		await phys(1)
+		early = maxi(early, p.weapons._shells_heard - p.weapons._shells_in)
+	check(p.weapons.mags[0] == 6 and p.weapons._shells_heard == 3 and early == 1,
+		"three cartridges, three sounds: %d, %d" % [p.weapons.mags[0], p.weapons._shells_heard])
+
+
 func death_music() -> void:
 	Game.dev.god = false
 	p.invulnerable_until = 0.0

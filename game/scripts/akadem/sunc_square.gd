@@ -5,15 +5,15 @@ const Kit := preload("res://scripts/akadem/sunc_kit.gd")
 const G := 0.084   # over the map's paths, just below the finished floor
 const INK := Color("262b2d")
 const CURB := Color("a6a7a3")
+const PAVING := [Rect2(10.58, -2.15, 26.5, 25.8), Rect2(10.58, 23.65, 7.5, 24.7), Rect2(27.65, -18.0, 5.6, 15.85),
+	Rect2(37.08, 7.85, 15.0, 4.85)]
 var k: Kit
 
 
 func build(kit: Kit) -> void:
 	k = kit
-	_paving(Rect2(10.58, -2.15, 26.5, 25.8))
-	_paving(Rect2(10.58, 23.65, 7.5, 24.7))
-	_paving(Rect2(27.65, -18.0, 5.6, 15.85))
-	_paving(Rect2(37.08, 7.85, 15.0, 4.85))
+	for r: Rect2 in PAVING:
+		_paving(r)
 	# Snow on the edge of the cleared footpath, low enough to step across.
 	k.detail.box(Vector3(18.11, 0.047, 36), Vector3(0.24, 0.10, 24.7), Kit.SNOW)
 	k.detail.box(Vector3(27.69, 0.047, 23.76), Vector3(19.2, 0.10, 0.24), Kit.SNOW)

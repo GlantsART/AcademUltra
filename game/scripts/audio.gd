@@ -6,12 +6,15 @@ const POOL_2D := 16
 const POOL_3D := 40
 const GAME_SOUNDS := [
 	"granny_cackle_1", "granny_cackle_2", "granny_jump", "granny_blind_1", "granny_blind_2", "granny_blind_3",
-	"footstep_snow_1", "footstep_snow_2", "footstep_snow_3", "footstep_snow_4", "land", "dash", "hint",
+	"land", "dash", "hint",
 	"car_door", "car_start", "car_hit", "car_crash", "door_bang", "door_open", "cider_gulp", "hiccup",
 	"minigun_spin_up", "minigun_spin_down", "pistol_shot", "heartbeat", "hero_whoosh", "bone_crack",
 	"rocket_launch", "sword_slash", "zipper_up", "zipper_down",
 	"jar_throw", "jar_smash", "basin_clang_1", "basin_clang_2", "basin_drop", "moon_blast", "megaphone_1", "megaphone_2",
 ]
+## His steps: footstep_<kind>_1..STEP_VARIANTS.
+const STEP_KINDS := ["snow", "asphalt", "stone", "tile", "lino", "ice"]
+const STEP_VARIANTS := 6
 const GAME_LOOPS := ["car_engine_loop", "minigun_fire_loop", "rage_breath_loop", "drone_buzz_loop", "fuse_loop"]
 
 var _cache := {}
@@ -51,7 +54,11 @@ var _loading: Dictionary[String, String] = {}
 
 
 func prepare_game() -> void:
-	for sound: String in GAME_SOUNDS + GAME_LOOPS:
+	var steps := []
+	for kind: String in STEP_KINDS:
+		for i in STEP_VARIANTS:
+			steps.append("footstep_%s_%d" % [kind, i + 1])
+	for sound: String in GAME_SOUNDS + GAME_LOOPS + steps:
 		var key := sound + ("#loop" if sound in GAME_LOOPS else "")
 		if _cache.has(key) or _loading.has(sound):
 			continue
