@@ -104,7 +104,7 @@ func rules() -> void:
 	var ids := {}
 	for a in Achievements.LIST:
 		ids[a.id] = true
-	check(ids.size() == 23 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 5, "23 different ones, 5 hidden")
+	check(ids.size() == 24 and Achievements.LIST.filter(func(a): return a.get("hidden", false)).size() == 6, "24 different ones, 6 hidden")
 
 
 ## The easiest level gives nothing, its kills do not go to the counters either.
@@ -243,6 +243,11 @@ func story() -> void:
 	check(has("stop"), "the bus stop")
 	d._advance()
 	check(has("yards"), "the yards")
+	d.order._lock_in()
+	d.order._cleared()
+	check(not has("chosen"), "Order 67: the last granny is dead, he is still inside")
+	d.order._finish()
+	check(has("chosen") and Achievements.find(&"chosen").hidden, "out of SUNC: the chosen one")
 	for i in Game.map.waypoints.size():
 		var kind := String(Game.map.waypoints[i].get("mission", ""))
 		var id: String = {"altar": "ticket", "dorm": "dorm", "bar": "bar"}.get(kind, "")
@@ -487,7 +492,7 @@ func percents() -> void:
 	check(Achievements.summary().percent == 0, "nothing: 0%")
 	for id in hidden:
 		Achievements.done[id] = 1
-	check(Achievements.summary().percent == 0 and Achievements.summary().hidden == 5, "only the hidden ones: still 0%")
+	check(Achievements.summary().percent == 0 and Achievements.summary().hidden == 6, "only the hidden ones: still 0%")
 	Achievements.done = {}
 	for id in open:
 		Achievements.done[id] = 1

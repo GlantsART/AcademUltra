@@ -32,6 +32,7 @@ const LIST: Array[Dictionary] = [
 	{"id": "forest", "title": "Грибник", "text": "Погибнуть в лесу", "hidden": true},
 	{"id": "inspect", "title": "Нашёл время", "text": "Осматривать оружие, когда бабка ближе 5 м", "hidden": true},
 	{"id": "fiend", "title": "Изверг", "text": "Обоссать Ильдара и горящую машину Сони", "hidden": true},
+	{"id": "chosen", "title": "Ты был Избранником!", "text": "Выполнить приказ 67 в СУНЦ", "hidden": true},
 ]
 const BULK_KILLS := 5
 const BULK_TIME := 2.0

@@ -567,6 +567,7 @@ func _cleared() -> void:
 
 func _finish() -> void:
 	_go(St.DONE)
+	Achievements.unlock(&"chosen")
 	Audio.play("saber_off", -2.0, 0.0)
 	_shut(true)
 	_remove_dwarfs()   # the street's fights end when nobody is left alive
