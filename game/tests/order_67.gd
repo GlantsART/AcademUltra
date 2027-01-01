@@ -212,6 +212,14 @@ func _run() -> void:
 	_check(on3.all(func(g): return g.state == Granny.S.WANDER), "без меча его не трогают")
 	_o._prop.position.y -= 50.0
 
+	var idle := Granny.new()
+	idle._repath_t = 0.3
+	idle.state = Granny.S.WANDER
+	add_child(idle)
+	idle.start_chase(false)
+	_check(is_equal_approx(idle._repath_t, 0.3), "бабки без маршрута ищут путь вразнобой, как раньше")
+	idle.queue_free()
+
 	# no way out
 	_place(Vector3(6.5, Kit.GROUND, Kit.DOOR_Z), Vector3(20, 0, Kit.DOOR_Z))
 	Input.action_press("move_forward")
@@ -369,6 +377,25 @@ func _run() -> void:
 	await _step(3)
 	_check(_o._shown == [1, 2] and _o.dwarfs[1].all(func(d): return not is_instance_valid(d) or d.visible)
 		and _o.dwarfs[2].all(func(d): return not is_instance_valid(d) or d.visible), "с лестницы видны оба этажа")
+
+	# he follows her down and steps out into the hall: she is still there on the flight
+	var flight := Vector3(-4.6, y2 - Kit.RISE + 0.95, Kit.DOOR_Z + 1.45)
+	runner.global_position = _s.to_global(flight)
+	runner.state = Granny.S.WANDER
+	_place(Vector3(-3.0, y2 - Kit.RISE, Kit.DOOR_Z + 1.45), Vector3(-9, 0, Kit.DOOR_Z + 1.45))
+	await _step(8)
+	var seen := PackedStringArray()
+	for x: float in [-2.0, -1.0, 0.5]:
+		runner.global_position = _s.to_global(flight)
+		_place(Vector3(x, y2 - Kit.RISE, Kit.DOOR_Z + 1.45), Vector3(-9, 0, Kit.DOOR_Z + 1.45))
+		await _step(8)
+		if not runner.visible or _o._shown != [1]:
+			seen.append("x=%.1f" % x)
+	_check(seen.is_empty(), "из холла нижнего этажа карлик на лестнице виден %s" % seen)
+	runner.global_position = _s.to_global(flight)
+	_place(Vector3(0, y2 + Kit.RISE, 20), Vector3(0, 0, 40))
+	await _step(8)
+	_check(not runner.visible and not runner.is_physics_processing() and _o._shown == [3], "а за два этажа — скрыт и стоит")
 
 	# choked, dead and freed while he is on another floor: the floor must live on when he comes back
 	_place(Vector3(0, y2, 20), Vector3(0, 0, 40))

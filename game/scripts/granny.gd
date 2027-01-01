@@ -368,8 +368,9 @@ func start_chase(alarm := false) -> void:
 	if state == S.WANDER:
 		state = S.CHASE
 		_state_t = 0.0
-		_path = PackedVector3Array()   # not the one of her walk
-		_repath_t = 0.0
+		if not beat.is_empty():
+			_path = PackedVector3Array()   # not the one of her walk
+			_repath_t = 0.0
 		Audio.play_at(Audio.pick("granny_scream", 4), global_position, -3.0, 0.2)
 	wake_delay = -1.0
 	# she screams and the grannies around her join in

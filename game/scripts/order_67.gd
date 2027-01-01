@@ -23,6 +23,7 @@ const WAKE_R := 10.0           # she notices him this close, if she sees him
 const NOTICE := 0.4            # s before she charges: he has only just come in...
 const LEAP_WAIT := 1.0         # ...and no leap in the first second after that
 const LEVELS := 5
+const STAIRS := LEVELS         # the last list of dwarfs: those between two floors
 const CLEAR_R := 1.3           # this far from the glass doors they can shut behind him without touching him
 const EMPTY := ["2.2", "2.3"]   # nobody in these: the first pair of the straight corridor, right of the stairs
 const DWARFS := 15            # to one ordinary granny...
@@ -38,13 +39,13 @@ var director: Director
 var state := St.WAIT
 var total := 0
 var squad: Array[Granny] = []  # those of the order, alive
-var dwarfs: Array = [[], [], [], [], []]   # alive, by the floor they are on
+var dwarfs: Array = [[], [], [], [], [], []]   # alive, by the floor they are on, then STAIRS
 var dwarfs_total := 0
 var dwarfs_killed := 0
 var _nests: Array = [[], [], [], [], []]   # by floor: rooms whose dwarfs are not all there yet
 var _here := 0                 # his floor
 var _shown: Array[int] = [0]   # the floors whose dwarfs are drawn and moved
-var _moved := []               # [dwarf, her new floor], within _herd
+var _moved := []               # [dwarf, her new list], within _herd
 var awake := 0                 # those after him or running from him: the mutter of the crowd
 var saber: LightSaber
 var _sunc: Node3D
@@ -324,25 +325,37 @@ func _look_round(at: Vector3) -> void:
 	_here = _level(at.y)
 	var shown: Array[int] = [_here]
 	if _in_stairwell(at):
-		var low := clampi(floori((at.y - Kit.GROUND + 0.1) / Kit.RISE), 0, LEVELS - 2)
-		shown = [low, low + 1]
+		shown = [_flight(at.y), _flight(at.y) + 1]
 	if shown == _shown:
 		return
-	for l in LEVELS:
-		if (l in shown) == (l in _shown):
+	var before := _shown
+	_shown = shown
+	for l in dwarfs.size():
+		if l != STAIRS and (l in shown) == (l in before):
 			continue
 		# those choked or cut down after he left the floor are long gone: freed bodies must not stay in the list
 		dwarfs[l] = dwarfs[l].filter(func(d): return is_instance_valid(d) and d.is_alive())
 		for d in dwarfs[l]:
 			if d.state != Granny.S.CHOKED:
-				d.visible = l in shown
+				d.visible = _drawn(l, _sunc.to_local(d.global_position))
 				d.set_physics_process(false)   # _herd wakes those close to him
-	_shown = shown
 
 
 ## at: in the school's frame. Nothing but the two flights and the half landings is there.
 static func _in_stairwell(at: Vector3) -> bool:
 	return at.x < Structure.FRONT and absf(at.z - Kit.DOOR_Z) < Structure.WIDTH
+
+
+## The floor the flights at this height lead up from.
+static func _flight(y: float) -> int:
+	return clampi(floori((y - Kit.GROUND + 0.1) / Kit.RISE), 0, LEVELS - 2)
+
+
+## Is a dwarf of this list drawn? One on the stairs is, from either of the two floors they join.
+func _drawn(list: int, at: Vector3) -> bool:
+	if list != STAIRS:
+		return list in _shown
+	return _flight(at.y) in _shown or _flight(at.y) + 1 in _shown
 
 
 ## The dwarfs of his floor, the nearest rooms first, then ahead of time those of the next one up.
@@ -406,22 +419,21 @@ func _hatch_one(nest: Dictionary, level: int) -> void:
 func _herd(pp: Vector3) -> void:
 	var near := []
 	awake = 0
-	for l in _shown:
+	for l: int in _shown + ([STAIRS] as Array[int]):
 		var stay := []
 		for d in dwarfs[l]:
 			if not is_instance_valid(d) or not d.is_alive():
 				continue
-			# on the stairs she still belongs to the floor she has left: he may be looking at her
 			var at := _sunc.to_local(d.global_position)
-			var level: int = l if _in_stairwell(at) else _level(at.y)
-			if level != l:
-				_moved.append([d, level])
+			var list := STAIRS if _in_stairwell(at) else _level(at.y)
+			if list != l:
+				_moved.append([d, list])
 			else:
 				stay.append(d)
 			if d.state == Granny.S.CHOKED:
 				continue
-			if not level in _shown:
-				d.visible = false
+			d.visible = _drawn(list, at)
+			if not d.visible:
 				d.set_physics_process(false)
 				continue
 			if d.state == Granny.S.FLEE:
@@ -441,11 +453,12 @@ func _herd(pp: Vector3) -> void:
 
 
 func _remove_dwarfs() -> void:
-	for l in LEVELS:
+	for l in dwarfs.size():
 		for d in dwarfs[l]:
 			if is_instance_valid(d) and d.is_alive():
 				d.queue_free()
 		dwarfs[l] = []
+	for l in LEVELS:
 		_nests[l] = []
 
 
