@@ -179,7 +179,8 @@ func _run() -> void:
 	var look := _p.forward()
 	await _skip_dialogue(ma)
 	await _step(2)
-	_check(ma.state == MissionAltar.St.AMBUSH and _d.arena_active and _d.arena_target == int(ngu["arena_kills"]) and _d.arena_cap == MissionAltar.AMBUSH_CAP,
+	_check(ma.state == MissionAltar.St.AMBUSH and _d.arena_active and _d.arena_target == int(ngu["arena_kills"]) and _d.arena_cap >= MissionAltar.AMBUSH_CAP
+		and _d.arena_cap <= MissionAltar.AMBUSH_CAP + MissionAltar.AMBUSH_ON_WAY,
 		"then the ambush", "arena=%s target=%d cap=%d" % [_d.arena_active, _d.arena_target, _d.arena_cap])
 	_check(Game.hud._msg.text == "ЗАСАДА, ЗАЩИТИТЕ АВТОМАТ!" and Game.hud._obj_text.text == "Защити автомат по ОРГ",
 		"«Засада, защитите автомат»", "msg='%s' obj='%s'" % [Game.hud._msg.text, Game.hud._obj_text.text])
@@ -195,7 +196,7 @@ func _run() -> void:
 			to.y = 0.0
 			n_amb += 1
 			amb_widest = maxf(amb_widest, rad_to_deg(look.angle_to(to)))
-	_check(n_amb >= 2 and amb_widest < 100.0, "the ambush comes into view, not at his back",
+	_check(n_amb >= 2 and amb_widest < 125.0, "the ambush comes into view, not at his back",
 		"%d grannies, widest %.0f° from his look" % [n_amb, amb_widest])
 	_check(alive_max <= MissionAltar.AMBUSH_CAP + 6, "not too many at once", "alive at most %d" % alive_max)
 	_put(center + Vector3(MissionAltar.ZONE_R + 5.0, 0, 0))

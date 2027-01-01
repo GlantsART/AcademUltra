@@ -2,7 +2,7 @@ class_name MissionAltar
 extends Node3D
 ## Stage 3, the new NSU building. In the middle of its inner courtyard stands an altar with an exam ticket on
 ## it: «Автомат по ОРГ». A few grannies wait on the approach. At the altar Anton reads the ticket and swears
-## to keep it, then the ambush comes from every side. He has to stay by the altar (the ring): while he is out
+## to keep it, then the ambush runs in through the four passages. He has to stay by the altar (the ring): while he is out
 ## of it, every granny runs for the ticket, and the one that gets there takes it — "Билет утрачен, всё
 ## пропало", which counts as a death (the game starts again). When the ambush is dead he takes the ticket.
 ## The director hands the route point to this node (route "mission": "altar") and calls tick() every frame.
@@ -22,9 +22,18 @@ const AMBUSH_CAP := 5           # alive at once
 const AMBUSH_PACK := Vector2i(1, 2)
 const AMBUSH_WAVE := Vector2(3.2, 4.8)   # seconds between packs
 const AMBUSH_FIRST := 2         # the pack that comes when the ambush starts
-const PACK_FRONT := 1.1         # a pack comes from within this angle (rad) of where he looks, so he sees it coming
-const FRONT_COS := -0.1         # ... and no granny of it appears farther than ~95° from where he looks
-const YARD_MAX := 60.0          # the courtyard walls are 43-72 m from the altar; farther is a gap in them
+const AMBUSH_ON_WAY := 3        # and this many more while they are still outside: the run from there is long
+const OUTSIDE_R := 45.0         # farther from the altar than this is not in the yard yet
+const FRONT_COS := -0.1         # a pack comes through a passage no farther than ~95° from where he looks
+## The ways into the courtyard: where each opens into it, and the corners outside, out of sight from the ring.
+const PASSAGES := [
+	[Vector2(-463.8, -231.7), [Vector2(-484, -235), Vector2(-480, -219)]],   # the arch of the west wing
+	[Vector2(-438.5, -279.5), [Vector2(-451, -298), Vector2(-437, -301)]],   # the arch of the north wing
+	[Vector2(-371, -245), [Vector2(-347, -266), Vector2(-344, -212)]],       # under the gallery, north of the tower
+	[Vector2(-391, -190), [Vector2(-355, -192), Vector2(-404, -163)]],       # under the gallery, south of it
+]
+const SCATTER := 1.2            # m round a corner
+const CLEAR_R := 20.0           # no granny appears this close to him
 
 enum St { APPROACH, READING, AMBUSH, TAKE, DONE }
 
@@ -39,9 +48,9 @@ var _kit: Dictionary
 var _guards_done := false
 var _ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
-var _last_side := 0.0
+var passage := -1               # the one the last pack came through
 var _pack_base := INF           # the director's angle of the pack being placed: a new value is a new pack
-var _look := 0.0                # where he looked when the pack was placed (angle round the altar)
+var _pack_from: Array = []      # corners to start from, the best first
 
 
 ## Altar facing "face" (towards the courtyard's open side) with the ticket on the cloth, and a warm light.
@@ -179,55 +188,47 @@ func _start_ambush() -> void:
 	_watch_ticket(_dist(), 0.0)
 
 
-## One granny of the ambush. The whole pack comes from one side, picked in front of him (not at his back),
-## and not the side of the last pack: out of a door of the building if there is one there, else at the foot
-## of the courtyard wall, as if she came out of it.
+## One granny of the ambush. The whole pack comes through one passage, picked in front of him (not at his back) and
+## not the last one again: it starts round the corner behind it and runs in.
 func _spawn_one(base: float) -> bool:
 	if base != _pack_base:
 		_pack_base = base
-		var f := director.player.forward()
-		_look = atan2(f.z, f.x)
-		var side := _look + randf_range(-PACK_FRONT, PACK_FRONT)
-		if absf(wrapf(side - _last_side, -PI, PI)) < 0.6:
-			side = _look + (PACK_FRONT if wrapf(_last_side - _look, -PI, PI) < 0.0 else -PACK_FRONT)
-		_last_side = side
-	var angle := _last_side + randf_range(-0.25, 0.25)
-	var pp := director.player.global_position
-	var best := -1
-	var best_score := 0.3
-	for i in director._spots_near(center, 12.0, YARD_MAX):
-		var sp: Vector3 = director.map.spots[i][0]
-		if sp.distance_to(pp) < 14.0 or int(director.map.spots[i][2]) != 0:
-			continue
-		var a_sp := atan2(sp.z - center.z, sp.x - center.x)
-		if cos(a_sp - _look) < FRONT_COS:
-			continue
-		var score := cos(a_sp - angle) + randf() * 0.4
-		if score > best_score:
-			best_score = score
-			best = i
-	if best >= 0 and director._spawn_at_spot(best, 1, Granny.S.CHASE, true) > 0:
-		return true
-	var space := director.map.get_world_3d().direct_space_state
-	for attempt in 6:
-		var a := angle + randf_range(-0.4, 0.4) * (attempt + 1)
-		if cos(a - _look) < FRONT_COS:
-			a = angle
-		var dir := Vector3(cos(a), 0, sin(a))
-		var q := PhysicsRayQueryParameters3D.create(center + Vector3(0, 1.0, 0) + dir * 3.0, center + Vector3(0, 1.0, 0) + dir * YARD_MAX, Game.LAYER_WORLD)
-		var hit := space.intersect_ray(q)
-		var wall := YARD_MAX if hit.is_empty() else center.distance_to(Vector3(hit.position.x, 0, hit.position.z))
-		var r := randf_range(maxf(16.0, wall - 6.0), maxf(16.5, wall - 1.5))
-		var p := center + dir * r
-		if p.distance_to(pp) < 14.0 or not director.map.in_town(p):
-			continue
-		var s := director._snap_nav(p)
-		if s != Vector3.INF:
+		_pick_passage()
+	for from: Vector2 in _pack_from:
+		for attempt in 4:
+			var p := Vector3(from.x, 0.0, from.y) + Vector3(randf_range(-SCATTER, SCATTER), 0.0, randf_range(-SCATTER, SCATTER))
+			if p.distance_to(director.player.global_position) < CLEAR_R or director._visible_from_player(p):
+				continue   # he has walked out there himself: round another corner
+			var s := director._snap_nav(p)
+			if s == Vector3.INF or not director.nearby_grannies(s, 0.9).is_empty():
+				continue
 			var g := director.spawn_granny(s, director.pick_variant())
 			g.arena = true
 			return true
 	return false
 
+
+## Fills _pack_from: the corners of the chosen passage, then those of the others in case he stands there.
+func _pick_passage() -> void:
+	var look := director.player.forward() * Vector3(1, 0, 1)
+	var order := range(PASSAGES.size())
+	var score := {}
+	for i: int in order:
+		var ahead := look.normalized().dot(mouth_dir(i))
+		score[i] = ahead + randf() * 0.6 - (0.9 if i == passage else 0.0) - (10.0 if ahead < FRONT_COS else 0.0)
+	order.sort_custom(func(a: int, b: int) -> bool: return score[a] > score[b])
+	passage = order[0]
+	_pack_from.clear()
+	for i: int in order:
+		var corners: Array = PASSAGES[i][1].duplicate()
+		corners.shuffle()
+		_pack_from.append_array(corners)
+
+
+## From the altar to where passage i opens into the courtyard.
+func mouth_dir(i: int) -> Vector3:
+	var at: Vector2 = PASSAGES[i][0]
+	return (Vector3(at.x, 0.0, at.y) - center * Vector3(1, 0, 1)).normalized()
 
 ## While he is out of the ring every granny runs for the ticket; the first one there takes it.
 func _watch_ticket(d: float, delta: float) -> void:
@@ -240,15 +241,18 @@ func _watch_ticket(d: float, delta: float) -> void:
 		if out:
 			Game.hud.flash_message("БАБКИ БЕГУТ К БИЛЕТУ!", 2.0)
 			Audio.play("heartbeat", -2.0, 0.0)
+	var on_way := 0
 	for g in director.grannies:
 		if not is_instance_valid(g) or not g.is_alive():
 			continue
+		on_way += int(Director._flat_dist(g.global_position, center) > OUTSIDE_R)
 		g.goal_override = center if out else Vector3.INF
 		# developer immortality: the ticket stays in his hands, the grannies only run at it
 		if out and not g.blinded and _away_t >= AWAY_GRACE and not Game.cheat(&"god") \
 				and Vector2(g.global_position.x - center.x, g.global_position.z - center.z).length() < GRAB_R:
 			_lose(g)
 			return
+	director.arena_cap = AMBUSH_CAP + mini(on_way, AMBUSH_ON_WAY)
 
 
 ## She grabs the ticket and runs off with it; for him it is the end.
